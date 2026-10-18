@@ -123,3 +123,26 @@ src/
 - 载具、电脑等其他物品的孪生属于二期，本版本只做衣物。
 
 这些限制都写在对应页面的文案里，不做「看起来像 AI」的包装。
+
+---
+
+## 协作约定
+
+仓库：<https://gitee.com/lilili_22/clothes-digital-twin-archive>
+
+- 主干是 `main`，**不要直接往 main 推**。每人开 `feat/xxx`、`fix/xxx` 分支，走 Pull Request。
+- 提交信息用 `feat:` / `fix:` / `docs:` / `refactor:` / `chore:` 前缀。
+- 改 `src/three/` 下的几何参数前，先跑一遍页面截图对比，几何改动很容易出现穿模且不易察觉。
+- `node_modules/`、`dist/`、`*.tsbuildinfo`、`.env.local` 已在 `.gitignore` 中，不要强行 `git add -f`。
+- 换行符由 `.gitattributes` 统一为 LF，不要改本机 `core.autocrlf` 去覆盖它。
+
+### 队友首次上手
+
+```bash
+git clone https://gitee.com/lilili_22/clothes-digital-twin-archive.git
+cd clothes-digital-twin-archive
+npm install
+npm run dev          # 打开 http://localhost:5180
+```
+
+数据全在浏览器 IndexedDB 里，首次打开会自动灌入示例衣物，不需要后端或数据库。
