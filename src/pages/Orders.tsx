@@ -1,0 +1,221 @@
+import { useState } from 'react'
+import { ArrowRight, MapPin, Package, User } from 'lucide-react'
+import { useStore } from '../store/useStore'
+import { GarmentFlat } from '../components/GarmentFlat'
+import { PageHeader } from '../components/Shell'
+import { Badge, Button, Card, Empty, Sheet } from '../components/ui'
+import { SERVICE_LABEL, STATUS_LABEL, type OrderStatus } from '../types'
+import { cn, dateTime, money } from '../lib/utils'
+
+const FLOW: OrderStatus[] = ['pending', 'accepted', 'picked', 'processing', 'ready', 'delivering', 'done']
+
+const STATUS_TONE: Record<OrderStatus, 'neutral' | 'accent' | 'warn' | 'danger' | 'ink'> = {
+  pending: 'warn',
+  accepted: 'accent',
+  picked: 'accent',
+  processing: 'ink',
+  ready: 'accent',
+  delivering: 'accent',
+  done: 'neutral',
+  cancelled: 'danger',
+}
+
+export default function Orders() {
+  const orders = useStore((s) => s.orders)
+  const garments = useStore((s) => s.garments)
+  const agents = useStore((s) => s.agents)
+  const advanceOrder = useStore((s) => s.advanceOrder)
+  const assignAgent = useStore((s) => s.assignAgent)
+
+  const [openId, setOpenId] = useState<string | null>(null)
+  const order = orders.find((o) => o.id === openId) ?? null
+  const agent = agents.find((a) => a.id === order?.agentId)
+  const items = order ? garments.filter((g) => order.garmentIds.includes(g.id)) : []
+  const idx = order ? FLOW.indexOf(order.status) : -1
+
+  return (
+    <div className="pb-6">
+      <PageHeader title="我的订单" desc={`${orders.length} 单 · 取件、洗护、送回全链路可追溯`} back={false} />
+
+      <div className="space-y-3 px-4">
+        {orders.map((o) => (
+          <button
+            key={o.id}
+            onClick={() => setOpenId(o.id)}
+            className="block w-full rounded-3xl bg-surface p-4 text-left shadow-card active:scale-[0.99]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="tabular text-[11px] text-faint">{o.code}</span>
+              <Badge tone={STATUS_TONE[o.status]}>{STATUS_LABEL[o.status]}</Badge>
+            </div>
+            <div className="mt-2 flex items-center gap-3">
+              <div className="flex -space-x-2">
+                {garments
+                  .filter((g) => o.garmentIds.includes(g.id))
+                  .slice(0, 3)
+                  .map((g) => (
+                    <div
+                      key={g.id}
+                      className="grid h-11 w-11 place-items-center rounded-2xl bg-studio/80 ring-2 ring-white"
+                    >
+                      <GarmentFlat spec={g.spec} size={30} />
+                    </div>
+                  ))}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[13px] font-medium">
+                  {SERVICE_LABEL[o.service]} · {o.garmentIds.length} 件
+                </div>
+                <div className="mt-0.5 truncate text-[10.5px] text-faint">
+                  {o.pickupWindow} · {dateTime(o.createdAt)}
+                </div>
+              </div>
+              <span className="tabular shrink-0 text-[14px] font-semibold">{money(o.price)}</span>
+            </div>
+          </button>
+        ))}
+        {orders.length === 0 && <Empty title="暂无订单" desc="到洗护估价页发起第一单。" />}
+      </div>
+
+      <Sheet
+        open={!!order}
+        onClose={() => setOpenId(null)}
+        title={order ? `${SERVICE_LABEL[order.service]} · ${items.length} 件` : ''}
+        desc={order ? `${order.code} · ${money(order.price)}` : ''}
+        footer={
+          order && order.status !== 'done' && order.status !== 'cancelled' ? (
+            <Button
+              className="w-full"
+              icon={<ArrowRight size={15} />}
+              onClick={() => advanceOrder(order.id)}
+            >
+              推进到下一步
+            </Button>
+          ) : undefined
+        }
+      >
+        {order && (
+          <div className="space-y-4">
+            {/* 竖排进度 */}
+            <div className="rounded-3xl bg-paper p-4">
+              {FLOW.map((s, i) => {
+                const done = i <= idx
+                const current = i === idx
+                return (
+                  <div key={s} className="flex gap-3">
+                    <div className="flex flex-col items-center">
+                      <div
+                        className={cn(
+                          'grid h-5 w-5 shrink-0 place-items-center rounded-full text-[9px] font-medium',
+                          current
+                            ? 'bg-accent text-white'
+                            : done
+                              ? 'bg-ink text-white'
+                              : 'bg-ink/[0.07] text-faint',
+                        )}
+                      >
+                        {i + 1}
+                      </div>
+                      {i < FLOW.length - 1 && (
+                        <div className={cn('my-0.5 w-px flex-1', done ? 'bg-ink/30' : 'bg-line')} />
+                      )}
+                    </div>
+                    <div className={cn('pb-3 text-[12px]', done ? 'text-ink' : 'text-faint')}>
+                      {STATUS_LABEL[s]}
+                      {current && <span className="ml-1.5 text-[10px] text-accent">当前</span>}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+
+            <div className="rounded-3xl bg-paper p-4">
+              <div className="mb-2.5 flex items-center gap-1.5 text-[12px] font-medium">
+                <Package size={13} /> 衣物
+              </div>
+              <div className="space-y-2">
+                {items.map((g) => (
+                  <div key={g.id} className="flex items-center gap-3">
+                    <div className="flex h-11 w-9 items-center justify-center rounded-xl bg-white">
+                      <GarmentFlat spec={g.spec} size={26} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[12px]">{g.name}</div>
+                      <div className="text-[10px] text-faint">{g.brand}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-3xl bg-paper p-4">
+              <div className="mb-2.5 flex items-center gap-1.5 text-[12px] font-medium">
+                <User size={13} /> 服务信息
+              </div>
+              <div className="space-y-2 text-[11.5px]">
+                <div className="flex justify-between">
+                  <span className="text-faint">代理</span>
+                  <span>{agent ? `${agent.name} · ${agent.campus}` : '待分配'}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-faint">取件时段</span>
+                  <span>{order.pickupWindow}</span>
+                </div>
+                <div className="flex items-start justify-between gap-4">
+                  <span className="shrink-0 text-faint">地址</span>
+                  <span className="text-right">{order.address}</span>
+                </div>
+                {order.note && (
+                  <div className="flex items-start justify-between gap-4">
+                    <span className="shrink-0 text-faint">备注</span>
+                    <span className="text-right">{order.note}</span>
+                  </div>
+                )}
+              </div>
+
+              {!order.agentId && order.status === 'pending' && (
+                <div className="mt-3 border-t border-line pt-3">
+                  <div className="mb-2 text-[10.5px] text-faint">指派代理</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {agents.map((a) => (
+                      <button
+                        key={a.id}
+                        onClick={() => assignAgent(order.id, a.id)}
+                        className="rounded-full bg-white px-3 py-1.5 text-[11px] text-muted shadow-card"
+                      >
+                        {a.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-3xl bg-paper p-4">
+              <div className="mb-2.5 text-[12px] font-medium">流转记录</div>
+              <div className="space-y-2.5">
+                {order.stops.map((s, i) => (
+                  <div key={i} className="flex items-start gap-2.5">
+                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11.5px] font-medium">{STATUS_LABEL[s.status]}</div>
+                      <div className="text-[10.5px] leading-relaxed text-faint">
+                        {s.note} · {s.by}
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-[10px] text-faint">{dateTime(s.at)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-start gap-1.5 px-1 text-[10px] leading-relaxed text-faint">
+              <MapPin size={11} className="mt-0.5 shrink-0" />
+              演示环境：推进按钮模拟代理端与洗护中心的实际流转，正式版由各角色分别触发。
+            </div>
+          </div>
+        )}
+      </Sheet>
+    </div>
+  )
+}

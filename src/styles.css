@@ -1,0 +1,225 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: #f3f0f8;
+  color: #17151f;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+::selection {
+  background: #6c5ce7;
+  color: #fff;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #ddd7ea;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #cbc3e0;
+}
+
+/* ---- 应用外壳：桌面端呈现为居中的手机画框，移动端铺满 ---- */
+.app-bg {
+  min-height: 100%;
+  background:
+    radial-gradient(120% 60% at 12% 0%, #ffe7ef 0%, rgba(255, 231, 239, 0) 58%),
+    radial-gradient(110% 55% at 92% 4%, #e3e6ff 0%, rgba(227, 230, 255, 0) 60%),
+    radial-gradient(120% 60% at 82% 96%, #dff4ee 0%, rgba(223, 244, 238, 0) 62%),
+    radial-gradient(100% 60% at 6% 92%, #eae2ff 0%, rgba(234, 226, 255, 0) 60%),
+    #f7f5fb;
+}
+
+.app-frame {
+  position: relative;
+  margin: 0 auto;
+  width: 100%;
+  max-width: 440px;
+  height: 100dvh;
+  background: #fbfafd;
+}
+
+@media (min-width: 640px) {
+  .app-frame {
+    margin: 22px auto;
+    height: calc(100dvh - 44px);
+    border-radius: 34px;
+    box-shadow: 0 30px 90px -30px rgba(52, 40, 96, 0.35), 0 0 0 1px rgba(23, 21, 31, 0.05);
+    overflow: hidden;
+  }
+}
+
+/* ---- 3D 舞台：柔光底 + 水印 ---- */
+.stage {
+  position: relative;
+  background:
+    radial-gradient(70% 62% at 50% 42%, #ffffff 0%, rgba(255, 255, 255, 0) 70%),
+    linear-gradient(180deg, #f6f2ff 0%, #f3f7fb 52%, #f7f5fb 100%);
+}
+.stage::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 4%;
+  width: 78%;
+  height: 62%;
+  transform: translateX(-50%);
+  background: radial-gradient(closest-side, rgba(108, 92, 231, 0.13), rgba(108, 92, 231, 0));
+  filter: blur(2px);
+  pointer-events: none;
+}
+.stage-watermark {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 74px;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  color: rgba(108, 92, 231, 0.055);
+  user-select: none;
+  pointer-events: none;
+}
+
+.canvas-host {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.canvas-host canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* ---- 滑杆 ---- */
+input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: #ece8f6;
+  outline: none;
+}
+
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  border: 5px solid #6c5ce7;
+  box-shadow: 0 2px 8px rgba(108, 92, 231, 0.35);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+input[type='range']::-webkit-slider-thumb:hover {
+  transform: scale(1.08);
+}
+
+input[type='range']::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  border: 4px solid #6c5ce7;
+  cursor: pointer;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 动效 ---- */
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.fade-up {
+  animation: fade-up 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+.sheet-in {
+  animation: sheet-up 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes veil-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.veil-in {
+  animation: veil-in 0.2s ease both;
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+  100% {
+    opacity: 0;
+  }
+}

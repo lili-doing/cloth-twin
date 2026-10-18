@@ -1,0 +1,125 @@
+# ClothTwin · 衣物全周期数字孪生档案
+
+给一件衣服拍张照，得到它的 3D 孪生体；把这个孪生体穿到自己的数字形象上；
+此后洗护、转卖、二手估价都沿着同一份档案往下走。
+
+讯飞杯参赛版本，Web 端，**纯前端、离线可跑**，数据存在本地 IndexedDB。
+
+```bash
+npm install
+npm run dev          # http://localhost:5180
+npm run build        # 产出 dist/
+npm run typecheck
+```
+
+---
+
+## 它解决什么
+
+一件衣服的信息现在散落在四个互不相通的地方：吊牌（洗护方式）、相册（磨损情况）、
+订单（购买记录）、二手平台（残值）。ClothTwin 把这条链收敛成**一份随实物同步更新的数字档案**。
+
+档案里存的不是网格文件，而是**参数化定义**（约 1KB）：
+
+```ts
+interface GarmentSpec {
+  category: 'tee' | 'shirt' | 'hoodie' | 'pants' | 'skirt'
+  length: number; chest: number; shoulder: number; sleeve: number
+  hem: number; waist: number; hip: number; ease: number
+  collar: CollarKind; color: string; pattern: PatternKind
+  patternScale: number; material: MaterialKind; pleats: number
+}
+```
+
+3D 模型在打开时按**当前体型**实时生成。改一次身材参数，所有衣物同步合身——
+这是参数化路线相对「照片重建网格」的核心优势。
+
+---
+
+## 页面结构
+
+底部五个 Tab：**首页 · 衣橱 · 试穿 · 商城 · 我的**
+
+| 路由 | 说明 |
+| --- | --- |
+| `/` | 3D 数字人舞台 + 三项指标 + 快捷入口 + 今日搭配 + 进行中订单 |
+| `/wardrobe` | 数字衣橱，搜索 / 筛选 / 拍照建档入口 |
+| `/wardrobe/new` | 三步建档向导：拍照 → 版型面料 → 元数据，全程 3D 实时预览 |
+| `/wardrobe/:id` | 单件档案：参数、瑕疵记录、洗护时间线、单次穿着成本 |
+| `/try-on` | 3D 空间：上身预览 + 合身分析 + 搭配得分 |
+| `/shop` | 商城：品牌数字档案入口、同款推荐、**一键试穿（自动建档）** |
+| `/orders` | 订单列表 + 流转详情弹层 |
+| `/care` | 面料识别 → 养护建议 → 透明报价 |
+| `/resale` | 残值估价与挂售 |
+| `/outfits` | 可解释的搭配推荐 |
+| `/body` | 体型精调：预设、八项周长、照片估算 |
+| `/agent` | 代理端：接单、核验拍照、地理围栏 |
+| `/admin` | 后台：订单分布、品类构成、代理绩效、档案完整度 |
+
+---
+
+## 3D 是怎么生成的
+
+没有用神经网络重建网格。整条链路是**参数化纸样**：
+
+```
+周长(cm) ──逆解椭圆──► 截面半轴 ──► 截面栈 ──► 蒙皮网格
+                          │
+                          └── 人体与衣物共用同一套半径函数
+```
+
+**关键点：人体和衣物共用同一个参数。**
+
+- `ellipseFromCircumference` 用 Ramanujan 近似反解椭圆半轴（`C = π(a+b)(1+3h/(10+√(4-3h)))`）；
+- `BodyRig.radiusAt(y)` 是一条平滑过的躯干截面曲线，人体网格和衣物网格都从这里取半径；
+- 骨骼权重按**同一个归一化参数**分配：躯干用 `torsoT(y)`，手臂用 `armT`，腿用 `legT`。
+  衣物上任意一点和它覆盖的身体表面拿到的是同一组权重，所以抬手、走路时两层网格同步形变，
+  不需要做权重迁移。
+
+衣物的松量、下摆、袖长、领型都是独立可调项。裤装是「单筒髋部 + 分腿」的常规拓扑，
+上衣腰线以下有与自身松量无关的最小垂坠量，保证永远压在下装外面。
+
+渲染层：Three.js + `MeshPhysicalMaterial`（sheen / clearcoat 按面料分档），
+图案用 Canvas 程序化生成，不依赖任何贴图资源。
+
+---
+
+## 目录
+
+```
+src/
+├─ three/            参数化建模与渲染
+│  ├─ skeleton.ts    椭圆反解、landmark、骨骼、截面曲线
+│  ├─ builder.ts     累加式几何构建（position/uv/skinIndex/skinWeight 一次成型）
+│  ├─ mannequin.ts   人体网格
+│  ├─ garment.ts     上衣 / 裤装 / 半裙
+│  ├─ fabric.ts      面料材质与程序化图案
+│  └─ viewer.ts      场景、灯光、姿态、相机、截图
+├─ pages/            13 个页面
+├─ components/       UI 基础件、3D 画布、衣物平铺图、底部弹层
+├─ services/ai/      AiProvider 接口 + 本地规则引擎 + 网关转发
+├─ store/            Zustand + IndexedDB 持久化
+├─ lib/              图片压缩、主色提取、体型估算、格式化
+└─ data/seed.ts      默认体型、8 件种子衣物、代理、订单
+```
+
+---
+
+## AI 层
+
+四个能力（面料识别、洗护报价、残值估价、搭配推荐）统一在 `AiProvider` 接口后面。
+配置 `VITE_AI_GATEWAY` 即走远端，未配置或调用失败时**静默退回本地规则引擎**，
+保证断网也能完整演示。契约与接入方式见 [`docs/AI_INTEGRATION.md`](docs/AI_INTEGRATION.md)。
+
+---
+
+## 诚实的边界
+
+- **拍照建档**目前做的是主色提取 + 参数预填，不是从单张照片重建网格。
+  单张平铺照无法还原背面与内里，界面上也这么写了。
+- **照片估体型**给的是几何估算（前景包围盒长宽比 → 身高与体型）并附带置信度，
+  不是三维重建，需要用户确认。
+- **面料识别**是规则先验，不是视觉模型；置信度反映的是规则命中强度。
+- 载具、电脑等其他物品的孪生属于二期，本版本只做衣物。
+
+这些限制都写在对应页面的文案里，不做「看起来像 AI」的包装。

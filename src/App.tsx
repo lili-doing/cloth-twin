@@ -1,0 +1,40 @@
+import { Navigate, Route, Routes } from 'react-router-dom'
+import { Shell } from './components/Shell'
+import Dashboard from './pages/Dashboard'
+import Me from './pages/Me'
+import BodyPage from './pages/Body'
+import Wardrobe from './pages/Wardrobe'
+import GarmentNew from './pages/GarmentNew'
+import GarmentDetail from './pages/GarmentDetail'
+import TryOn from './pages/TryOn'
+import Outfits from './pages/Outfits'
+import Shop from './pages/Shop'
+import Care from './pages/Care'
+import Orders from './pages/Orders'
+import Resale from './pages/Resale'
+import Agent from './pages/Agent'
+import Admin from './pages/Admin'
+
+export default function App() {
+  return (
+    <Routes>
+      <Route element={<Shell />}>
+        <Route index element={<Dashboard />} />
+        <Route path="me" element={<Me />} />
+        <Route path="body" element={<BodyPage />} />
+        <Route path="wardrobe" element={<Wardrobe />} />
+        <Route path="wardrobe/new" element={<GarmentNew />} />
+        <Route path="wardrobe/:id" element={<GarmentDetail />} />
+        <Route path="try-on" element={<TryOn />} />
+        <Route path="outfits" element={<Outfits />} />
+        <Route path="shop" element={<Shop />} />
+        <Route path="care" element={<Care />} />
+        <Route path="orders" element={<Orders />} />
+        <Route path="resale" element={<Resale />} />
+        <Route path="agent" element={<Agent />} />
+        <Route path="admin" element={<Admin />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  )
+}

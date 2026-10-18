@@ -1,0 +1,240 @@
+import { create } from 'zustand'
+import { createJSONStorage, persist } from 'zustand/middleware'
+import { idbStorage } from '../lib/db'
+import { uid } from '../lib/utils'
+import { DEFAULT_BODY, seedAgents, seedGarments, seedOrders, seedOutfits } from '../data/seed'
+import type {
+  Agent,
+  BodyParams,
+  CareEvent,
+  Garment,
+  GarmentIssue,
+  Order,
+  OrderStatus,
+  Outfit,
+  ServiceKind,
+} from '../types'
+
+const FLOW: OrderStatus[] = ['pending', 'accepted', 'picked', 'processing', 'ready', 'delivering', 'done']
+
+interface NewOrderInput {
+  service: ServiceKind
+  garmentIds: string[]
+  address: string
+  note: string
+  price: number
+  pickupWindow: string
+}
+
+interface AppState {
+  ready: boolean
+  body: BodyParams
+  garments: Garment[]
+  orders: Order[]
+  agents: Agent[]
+  outfits: Outfit[]
+  tryOnIds: string[]
+  activeAgentId: string
+
+  setReady: (v: boolean) => void
+  updateBody: (patch: Partial<BodyParams>) => void
+  resetBody: () => void
+
+  addGarment: (g: Garment) => void
+  updateGarment: (id: string, patch: Partial<Garment>) => void
+  addIssue: (garmentId: string, issue: GarmentIssue) => void
+  addCareEvent: (garmentId: string, event: CareEvent) => void
+  removeGarment: (id: string) => void
+
+  setTryOn: (ids: string[]) => void
+  toggleTryOn: (id: string) => void
+
+  createOrder: (input: NewOrderInput) => Order
+  advanceOrder: (id: string) => void
+  assignAgent: (orderId: string, agentId: string) => void
+  setActiveAgent: (id: string) => void
+
+  addOutfit: (o: Outfit) => void
+  resetAll: () => void
+}
+
+const healthFromIssues = (issues: GarmentIssue[], base = 100) =>
+  Math.max(20, Math.round(base - issues.reduce((s, i) => s + i.severity * 8, 0)))
+
+export const useStore = create<AppState>()(
+  persist(
+    (set, get) => ({
+      ready: false,
+      body: DEFAULT_BODY,
+      garments: seedGarments(),
+      orders: seedOrders(),
+      agents: seedAgents(),
+      outfits: seedOutfits(),
+      tryOnIds: [],
+      activeAgentId: 'a_lin',
+
+      setReady: (v) => set({ ready: v }),
+      updateBody: (patch) => set((s) => ({ body: { ...s.body, ...patch } })),
+      resetBody: () => set({ body: DEFAULT_BODY }),
+
+      addGarment: (g) => set((s) => ({ garments: [g, ...s.garments] })),
+      updateGarment: (id, patch) =>
+        set((s) => ({
+          garments: s.garments.map((g) => (g.id === id ? { ...g, ...patch } : g)),
+        })),
+      addIssue: (garmentId, issue) =>
+        set((s) => ({
+          garments: s.garments.map((g) => {
+            if (g.id !== garmentId) return g
+            const issues = [issue, ...g.issues]
+            return { ...g, issues, healthScore: healthFromIssues(issues, 100) }
+          }),
+        })),
+      addCareEvent: (garmentId, event) =>
+        set((s) => ({
+          garments: s.garments.map((g) =>
+            g.id === garmentId ? { ...g, careLog: [event, ...g.careLog] } : g,
+          ),
+        })),
+      removeGarment: (id) =>
+        set((s) => ({ garments: s.garments.filter((g) => g.id !== id) })),
+
+      setTryOn: (ids) => set({ tryOnIds: ids }),
+      toggleTryOn: (id) =>
+        set((s) => ({
+          tryOnIds: s.tryOnIds.includes(id)
+            ? s.tryOnIds.filter((x) => x !== id)
+            : [...s.tryOnIds, id],
+        })),
+
+      createOrder: (input) => {
+        const order: Order = {
+          id: uid('o'),
+          code: `CT${new Date().toISOString().slice(2, 10).replace(/-/g, '')}${Math.floor(Math.random() * 9000 + 1000)}`,
+          service: input.service,
+          garmentIds: input.garmentIds,
+          agentId: null,
+          status: 'pending',
+          price: input.price,
+          address: input.address,
+          note: input.note,
+          createdAt: new Date().toISOString(),
+          pickupWindow: input.pickupWindow,
+          stops: [
+            {
+              at: new Date().toISOString(),
+              status: 'pending',
+              note: '订单已创建，等待附近代理接单',
+              by: '系统',
+            },
+          ],
+        }
+        set((s) => ({ orders: [order, ...s.orders] }))
+        return order
+      },
+
+      advanceOrder: (id) => {
+        const state = get()
+        const order = state.orders.find((o) => o.id === id)
+        if (!order) return
+        const idx = FLOW.indexOf(order.status)
+        if (idx < 0 || idx >= FLOW.length - 1) return
+        const next = FLOW[idx + 1]
+        const noteMap: Record<OrderStatus, string> = {
+          pending: '订单已创建',
+          accepted: '代理已接单',
+          picked: '已取件，实物核验通过',
+          processing: '进入洗护流程',
+          ready: '洗护完成，等待送回',
+          delivering: '配送中',
+          done: '已完成，衣物档案已同步更新',
+          cancelled: '订单已取消',
+        }
+        const agent = state.agents.find((a) => a.id === (order.agentId ?? state.activeAgentId))
+        set({
+          orders: state.orders.map((o) =>
+            o.id === id
+              ? {
+                  ...o,
+                  status: next,
+                  agentId: o.agentId ?? agent?.id ?? null,
+                  stops: [
+                    ...o.stops,
+                    {
+                      at: new Date().toISOString(),
+                      status: next,
+                      note: noteMap[next],
+                      by: agent?.name ?? '系统',
+                    },
+                  ],
+                }
+              : o,
+          ),
+        })
+        if (next === 'done') {
+          set((s) => ({
+            garments: s.garments.map((g) =>
+              order.garmentIds.includes(g.id)
+                ? {
+                    ...g,
+                    washCount: order.service === 'wash' ? g.washCount + 1 : g.washCount,
+                    healthScore: Math.min(100, g.healthScore + (order.service === 'repair' ? 12 : 4)),
+                    careLog: [
+                      {
+                        id: uid('c'),
+                        at: new Date().toISOString(),
+                        kind: order.service === 'repair' ? 'repair' : 'wash',
+                        note: `${order.service === 'repair' ? '修补' : '洗护'}完成，健康分已更新`,
+                        by: agent?.name ?? '系统',
+                      },
+                      ...g.careLog,
+                    ],
+                  }
+                : g,
+            ),
+          }))
+        }
+      },
+
+      assignAgent: (orderId, agentId) =>
+        set((s) => ({
+          orders: s.orders.map((o) => (o.id === orderId ? { ...o, agentId } : o)),
+        })),
+
+      setActiveAgent: (id) => set({ activeAgentId: id }),
+      addOutfit: (o) => set((s) => ({ outfits: [o, ...s.outfits] })),
+
+      resetAll: () =>
+        set({
+          body: DEFAULT_BODY,
+          garments: seedGarments(),
+          orders: seedOrders(),
+          agents: seedAgents(),
+          outfits: seedOutfits(),
+          tryOnIds: [],
+          activeAgentId: 'a_lin',
+        }),
+    }),
+    {
+      name: 'clothtwin-v1',
+      storage: createJSONStorage(() => idbStorage),
+      partialize: (s) => ({
+        body: s.body,
+        garments: s.garments,
+        orders: s.orders,
+        agents: s.agents,
+        outfits: s.outfits,
+        tryOnIds: s.tryOnIds,
+        activeAgentId: s.activeAgentId,
+      }),
+      onRehydrateStorage: () => (state) => {
+        state?.setReady(true)
+      },
+    },
+  ),
+)
+
+// IndexedDB 不可用时也要放行渲染
+setTimeout(() => {
+  if (!useStore.getState().ready) useStore.getState().setReady(true)
+}, 400)

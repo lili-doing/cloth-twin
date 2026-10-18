@@ -1,0 +1,115 @@
+import { useId } from 'react'
+import type { GarmentSpec } from '../types'
+import { cn } from '../lib/utils'
+
+function shade(hex: string, amount: number) {
+  const h = hex.replace('#', '')
+  const r = Math.min(255, Math.round(parseInt(h.slice(0, 2), 16) * amount))
+  const g = Math.min(255, Math.round(parseInt(h.slice(2, 4), 16) * amount))
+  const b = Math.min(255, Math.round(parseInt(h.slice(4, 6), 16) * amount))
+  return `rgb(${r},${g},${b})`
+}
+
+const SILHOUETTE: Record<string, string> = {
+  tee: 'M44 16 Q60 27 76 16 L90 21 L109 47 L97 57 L85 45 L85 123 Q60 129 35 123 L35 45 L23 57 L11 47 L30 21 Z',
+  shirt:
+    'M44 16 L53 29 L60 20 L67 29 L76 16 L90 21 L109 47 L97 57 L85 45 L85 123 Q60 129 35 123 L35 45 L23 57 L11 47 L30 21 Z',
+  hoodie:
+    'M38 12 Q60 26 82 12 L97 19 L112 50 L99 60 L88 47 L88 124 Q60 131 32 124 L32 47 L21 60 L8 50 L23 19 Z',
+  pants: 'M36 14 L84 14 L89 126 L66 126 L60 60 L54 126 L31 126 Z',
+  skirt: 'M39 16 L81 16 L97 122 Q60 132 23 122 Z',
+}
+
+export function GarmentFlat({
+  spec,
+  className,
+  size = 120,
+}: {
+  spec: GarmentSpec
+  className?: string
+  size?: number
+}) {
+  const raw = useId()
+  const pid = `p${raw.replace(/[:]/g, '')}`
+  const base = spec.color
+  const dark = shade(base, 0.78)
+  const light = shade(base, 1.14)
+  const d = SILHOUETTE[spec.category] ?? SILHOUETTE.tee
+
+  return (
+    <svg
+      viewBox="0 0 120 140"
+      width={size}
+      height={(size * 140) / 120}
+      className={cn('overflow-visible', className)}
+      role="img"
+      aria-label={`${spec.category} ${spec.color}`}
+    >
+      <defs>
+        <pattern id={pid} width="10" height="10" patternUnits="userSpaceOnUse">
+          <rect width="10" height="10" fill={base} />
+          {spec.pattern === 'stripe' && <rect x="0" y="0" width="5" height="10" fill={dark} />}
+          {spec.pattern === 'check' && (
+            <>
+              <rect x="0" y="0" width="5" height="10" fill={dark} opacity="0.75" />
+              <rect x="0" y="0" width="10" height="5" fill={dark} opacity="0.45" />
+            </>
+          )}
+          {spec.pattern === 'denim' && (
+            <>
+              <line x1="0" y1="10" x2="10" y2="0" stroke={light} strokeWidth="1.6" opacity="0.55" />
+              <line x1="-2" y1="8" x2="8" y2="-2" stroke={light} strokeWidth="1.6" opacity="0.55" />
+            </>
+          )}
+          {spec.pattern === 'knit' && (
+            <>
+              <rect x="1" y="0" width="1.6" height="10" fill={dark} opacity="0.8" />
+              <rect x="6" y="0" width="1.6" height="10" fill={light} opacity="0.5" />
+            </>
+          )}
+          {spec.pattern === 'dot' && <circle cx="5" cy="5" r="1.6" fill={dark} opacity="0.8" />}
+        </pattern>
+      </defs>
+
+      <path d={d} fill={`url(#${pid})`} stroke="rgba(22,19,15,0.16)" strokeWidth="0.8" />
+
+      {spec.category === 'shirt' && (
+        <>
+          <line x1="60" y1="30" x2="60" y2="122" stroke="rgba(22,19,15,0.16)" strokeWidth="0.7" />
+          <path d="M44 16 L53 29 L60 20 L67 29 L76 16" fill="none" stroke="rgba(22,19,15,0.2)" strokeWidth="0.7" />
+        </>
+      )}
+      {spec.category === 'hoodie' && (
+        <>
+          <path d="M40 14 Q60 4 80 14" fill="none" stroke="rgba(22,19,15,0.22)" strokeWidth="1.1" />
+          <line x1="52" y1="30" x2="52" y2="48" stroke="rgba(22,19,15,0.18)" strokeWidth="0.7" />
+          <line x1="68" y1="30" x2="68" y2="48" stroke="rgba(22,19,15,0.18)" strokeWidth="0.7" />
+        </>
+      )}
+      {spec.category === 'pants' && (
+        <>
+          <line x1="36" y1="22" x2="84" y2="22" stroke="rgba(22,19,15,0.18)" strokeWidth="0.7" />
+          <line x1="60" y1="22" x2="60" y2="60" stroke="rgba(22,19,15,0.14)" strokeWidth="0.7" />
+        </>
+      )}
+      {spec.category === 'skirt' &&
+        Array.from({ length: 7 }).map((_, i) => {
+          const t = i / 6
+          return (
+            <line
+              key={i}
+              x1={39 + t * 42}
+              y1={18}
+              x2={23 + t * 74}
+              y2={124}
+              stroke="rgba(22,19,15,0.13)"
+              strokeWidth="0.7"
+            />
+          )
+        })}
+      {spec.category === 'tee' && (
+        <path d="M44 16 Q60 27 76 16" fill="none" stroke="rgba(22,19,15,0.18)" strokeWidth="1.4" />
+      )}
+    </svg>
+  )
+}

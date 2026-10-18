@@ -1,0 +1,319 @@
+import * as THREE from 'three'
+import type { BodyParams } from '../types'
+
+export interface Vec2 {
+  rx: number
+  rz: number
+}
+
+export interface Landmarks {
+  H: number
+  shoulderHalf: number
+  ankleY: number
+  kneeY: number
+  crotchY: number
+  hipY: number
+  waistY: number
+  chestY: number
+  shoulderY: number
+  neckY: number
+  headCenterY: number
+  headR: number
+  armLen: number
+  legLen: number
+  chestR: Vec2
+  waistR: Vec2
+  hipR: Vec2
+  shoulderR: Vec2
+  neckR: Vec2
+}
+
+export interface SkinWeight {
+  bone: string
+  w: number
+}
+
+/** 由周长与截面扁平比反解椭圆半轴。解 C = π(a+b)(1+3h/(10+√(4-3h)))，h=((a-b)/(a+b))² */
+export function ellipseFromCircumference(circumference: number, depthRatio: number): Vec2 {
+  const k = Math.min(0.95, Math.max(0.4, depthRatio))
+  let rx = circumference / (2 * Math.PI) / Math.sqrt(k)
+  for (let i = 0; i < 32; i++) {
+    const a = rx
+    const b = rx * k
+    const h = ((a - b) / (a + b)) ** 2
+    const est = Math.PI * (a + b) * (1 + (3 * h) / (10 + Math.sqrt(4 - 3 * h)))
+    rx *= circumference / est
+  }
+  return { rx, rz: rx * k }
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+
+export function landmarks(p: BodyParams): Landmarks {
+  const H = p.height / 100
+  // 周长以厘米输入，几何一律用米——这里统一换算
+  const chestR = ellipseFromCircumference(p.chest / 100, 0.68)
+  const waistR = ellipseFromCircumference(p.waist / 100, 0.72)
+  const hipR = ellipseFromCircumference(p.hip / 100, 0.76)
+  const shoulderHalf = p.shoulder / 100 / 2
+
+  const legLen = clamp(p.leg / 100, 0.34 * H, 0.55 * H)
+  const crotchY = legLen
+  const kneeY = ankleKnee(legLen, H)
+
+  return {
+    H,
+    shoulderHalf,
+    ankleY: 0.042 * H,
+    kneeY,
+    crotchY,
+    hipY: crotchY + 0.062 * H,
+    waistY: crotchY + 0.145 * H,
+    chestY: crotchY + 0.255 * H,
+    shoulderY: crotchY + 0.345 * H,
+    neckY: crotchY + 0.385 * H,
+    headCenterY: crotchY + 0.455 * H,
+    headR: 0.044 * H,
+    armLen: clamp(p.arm / 100, 0.24 * H, 0.42 * H),
+    legLen,
+    chestR,
+    waistR,
+    hipR,
+    // 肩线截面是胸廓截面，不是双肩峰宽——双肩宽由三角肌外沿补足
+    shoulderR: { rx: chestR.rx * 1.03, rz: chestR.rz * 0.9 },
+    neckR: { rx: 0.034 * H, rz: 0.032 * H },
+  }
+}
+
+function ankleKnee(legLen: number, H: number) {
+  return 0.042 * H + (legLen - 0.042 * H) * 0.48
+}
+
+/** 手臂轴线：人体与袖子共用，保证两者永远同轴 */
+export function armFrame(lm: Landmarks, side: 'L' | 'R') {
+  const sign = side === 'L' ? 1 : -1
+  const angle = 0.36
+  const dir = new THREE.Vector3(Math.sin(angle) * sign, -Math.cos(angle), 0.02).normalize()
+  // 肱骨头并不在肩峰上：双肩峰宽的一半是外沿，骨头要往里收
+  const origin = new THREE.Vector3(sign * lm.shoulderHalf * 0.78, lm.shoulderY - 0.014 * lm.H, 0)
+  return { sign, dir, origin, length: lm.armLen }
+}
+
+const ANCHORS = ['hips', 'spine', 'chest', 'neck', 'head'] as const
+
+const smoothstep = (t: number) => t * t * (3 - 2 * t)
+
+/** 沿骨骼链按归一化位置 t 做平滑混合，返回最多两个影响 */
+export function chainWeights(chain: string[], t: number): SkinWeight[] {
+  const n = chain.length
+  if (n === 1) return [{ bone: chain[0], w: 1 }]
+  const x = clamp(t, 0, 1) * (n - 1)
+  const i0 = Math.min(n - 2, Math.floor(x))
+  const f = smoothstep(x - i0)
+  if (f <= 0.0001) return [{ bone: chain[i0], w: 1 }]
+  if (f >= 0.9999) return [{ bone: chain[i0 + 1], w: 1 }]
+  return [
+    { bone: chain[i0], w: 1 - f },
+    { bone: chain[i0 + 1], w: f },
+  ]
+}
+
+export class BodyRig {
+  readonly params: BodyParams
+  readonly lm: Landmarks
+  readonly bones: THREE.Bone[] = []
+  readonly boneIndex = new Map<string, number>()
+  readonly skeleton: THREE.Skeleton
+  readonly root = new THREE.Group()
+  private profile: { y: number[]; rx: number[]; rz: number[] }
+
+  constructor(params: BodyParams) {
+    this.params = params
+    this.lm = landmarks(params)
+    this.profile = buildProfile(this.lm, params.build)
+    const specs = boneSpecs(this.lm, params.build)
+    const byName = new Map<string, THREE.Bone>()
+    const worldPos = new Map<string, THREE.Vector3>()
+
+    for (const s of specs) {
+      const bone = new THREE.Bone()
+      bone.name = s.name
+      const pos = new THREE.Vector3(...s.pos)
+      worldPos.set(s.name, pos)
+      if (s.parent) {
+        const parentPos = worldPos.get(s.parent)!
+        bone.position.copy(pos).sub(parentPos)
+        byName.get(s.parent)!.add(bone)
+      } else {
+        bone.position.copy(pos)
+        this.root.add(bone)
+      }
+      byName.set(s.name, bone)
+      this.boneIndex.set(s.name, this.bones.length)
+      this.bones.push(bone)
+    }
+
+    this.root.updateMatrixWorld(true)
+    this.skeleton = new THREE.Skeleton(this.bones)
+  }
+
+  /** 身体截面半轴（米）。已做平滑，供人体与衣物共用 */
+  radiusAt(y: number): Vec2 {
+    const { y: ys, rx, rz } = this.profile
+    if (y <= ys[0]) return { rx: rx[0], rz: rz[0] }
+    if (y >= ys[ys.length - 1]) return { rx: rx[rx.length - 1], rz: rz[rz.length - 1] }
+    let lo = 0
+    let hi = ys.length - 1
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1
+      if (ys[mid] <= y) lo = mid
+      else hi = mid
+    }
+    const f = (y - ys[lo]) / (ys[hi] - ys[lo] || 1)
+    return { rx: rx[lo] + (rx[hi] - rx[lo]) * f, rz: rz[lo] + (rz[hi] - rz[lo]) * f }
+  }
+
+  /** 躯干归一化位置：从胯到头顶。衣物与人体共用，保证同步形变 */
+  torsoT(y: number): number {
+    return clamp((y - this.lm.crotchY) / (this.lm.headCenterY - this.lm.crotchY), 0, 1)
+  }
+
+  torsoWeights(y: number): SkinWeight[] {
+    return chainWeights([...ANCHORS], this.torsoT(y))
+  }
+
+  armAxis(side: 'L' | 'R') {
+    return armFrame(this.lm, side)
+  }
+
+  armT(point: THREE.Vector3, side: 'L' | 'R'): number {
+    const { origin, dir, length } = this.armAxis(side)
+    return clamp(point.clone().sub(origin).dot(dir) / length, -0.1, 1.2)
+  }
+
+  armWeights(t: number, side: 'L' | 'R'): SkinWeight[] {
+    return chainWeights(
+      [`shoulder${side}`, `upperArm${side}`, `foreArm${side}`, `hand${side}`],
+      t,
+    )
+  }
+
+  legAxis(side: 'L' | 'R') {
+    const sign = side === 'L' ? 1 : -1
+    const { lm } = this
+    const x = sign * lm.hipR.rx * 0.52
+    const origin = new THREE.Vector3(x, lm.crotchY + 0.012 * lm.H, 0)
+    const length = origin.y - lm.ankleY
+    return { origin, dir: new THREE.Vector3(0, -1, 0), length, x }
+  }
+
+  legT(y: number): number {
+    const { lm } = this
+    return clamp((lm.crotchY + 0.012 * lm.H - y) / (lm.crotchY + 0.012 * lm.H - lm.ankleY), 0, 1)
+  }
+
+  legWeights(y: number, side: 'L' | 'R'): SkinWeight[] {
+    return chainWeights([`thigh${side}`, `shin${side}`, `foot${side}`], this.legT(y))
+  }
+}
+
+function buildProfile(lm: Landmarks, build: number) {
+  const anchors: { y: number; r: Vec2 }[] = [
+    { y: lm.ankleY, r: { rx: 0.036 * lm.H * (1 + build * 0.1), rz: 0.032 * lm.H } },
+    { y: lm.kneeY, r: { rx: 0.058 * lm.H * (1 + build * 0.12), rz: 0.054 * lm.H } },
+    { y: lm.crotchY - 0.04 * lm.H, r: { rx: 0.078 * lm.H * (1 + build * 0.12), rz: 0.074 * lm.H } },
+    { y: lm.crotchY, r: { rx: lm.hipR.rx * 0.93, rz: lm.hipR.rz * 0.93 } },
+    { y: lm.hipY, r: lm.hipR },
+    { y: lm.waistY, r: lm.waistR },
+    { y: lm.chestY, r: lm.chestR },
+    { y: lm.shoulderY, r: lm.shoulderR },
+    // 斜方肌：从肩峰到颈根要有过渡，否则躯干收得太快，整段看起来都是"脖子"
+    { y: lm.shoulderY + 0.018 * lm.H, r: { rx: lm.shoulderR.rx * 0.62, rz: lm.shoulderR.rz * 0.68 } },
+    { y: lm.neckY, r: { rx: lm.neckR.rx * 1.22, rz: lm.neckR.rz * 1.3 } },
+    { y: lm.headCenterY, r: { rx: lm.headR * 0.94, rz: lm.headR * 0.9 } },
+  ]
+  anchors.sort((a, b) => a.y - b.y)
+
+  const N = 96
+  const y0 = anchors[0].y
+  const y1 = anchors[anchors.length - 1].y
+  const ys: number[] = []
+  const rx: number[] = []
+  const rz: number[] = []
+  for (let i = 0; i < N; i++) {
+    const y = y0 + ((y1 - y0) * i) / (N - 1)
+    ys.push(y)
+    rx.push(piecewise(anchors, y, 'rx'))
+    rz.push(piecewise(anchors, y, 'rz'))
+  }
+  for (let pass = 0; pass < 3; pass++) smooth(rx)
+  for (let pass = 0; pass < 3; pass++) smooth(rz)
+  return { y: ys, rx, rz }
+}
+
+function piecewise(anchors: { y: number; r: Vec2 }[], y: number, key: 'rx' | 'rz') {
+  if (y <= anchors[0].y) return anchors[0].r[key]
+  const last = anchors[anchors.length - 1]
+  if (y >= last.y) return last.r[key]
+  for (let i = 0; i < anchors.length - 1; i++) {
+    const a = anchors[i]
+    const b = anchors[i + 1]
+    if (y >= a.y && y <= b.y) {
+      const f = smoothstep((y - a.y) / (b.y - a.y || 1))
+      return a.r[key] + (b.r[key] - a.r[key]) * f
+    }
+  }
+  return last.r[key]
+}
+
+function smooth(arr: number[]) {
+  const copy = arr.slice()
+  for (let i = 1; i < arr.length - 1; i++) {
+    arr[i] = copy[i - 1] * 0.25 + copy[i] * 0.5 + copy[i + 1] * 0.25
+  }
+}
+
+interface BoneSpec {
+  name: string
+  parent: string | null
+  pos: [number, number, number]
+}
+
+function boneSpecs(lm: Landmarks, build: number): BoneSpec[] {
+  const specs: BoneSpec[] = [
+    { name: 'hips', parent: null, pos: [0, lm.hipY, 0] },
+    { name: 'spine', parent: 'hips', pos: [0, lm.waistY, 0] },
+    { name: 'chest', parent: 'spine', pos: [0, lm.chestY, 0] },
+    { name: 'neck', parent: 'chest', pos: [0, lm.neckY, 0] },
+    { name: 'head', parent: 'neck', pos: [0, lm.headCenterY, 0] },
+  ]
+
+  for (const side of ['L', 'R'] as const) {
+    const sign = side === 'L' ? 1 : -1
+    const { origin, dir, length } = armFrame(lm, side)
+    const shoulder = origin
+    const elbow = shoulder.clone().addScaledVector(dir, length * 0.47)
+    const wrist = elbow.clone().addScaledVector(dir, length * 0.45)
+    const handEnd = wrist.clone().addScaledVector(dir, length * 0.1)
+
+    specs.push(
+      { name: `shoulder${side}`, parent: 'chest', pos: [sign * lm.shoulderHalf * 0.28, lm.shoulderY - 0.006 * lm.H, 0] },
+      { name: `upperArm${side}`, parent: `shoulder${side}`, pos: [shoulder.x, shoulder.y, shoulder.z] },
+      { name: `foreArm${side}`, parent: `upperArm${side}`, pos: [elbow.x, elbow.y, elbow.z] },
+      { name: `hand${side}`, parent: `foreArm${side}`, pos: [wrist.x, wrist.y, wrist.z] },
+    )
+    void handEnd
+
+    const hipX = sign * lm.hipR.rx * 0.52
+    const kneeY = lm.kneeY
+    const kneeX = hipX * 0.94
+    specs.push(
+      { name: `thigh${side}`, parent: 'hips', pos: [hipX, lm.crotchY + 0.012 * lm.H, 0] },
+      { name: `shin${side}`, parent: `thigh${side}`, pos: [kneeX, kneeY, 0.004 * lm.H] },
+      { name: `foot${side}`, parent: `shin${side}`, pos: [kneeX * 0.96, lm.ankleY, 0] },
+    )
+  }
+
+  void build
+  return specs
+}
