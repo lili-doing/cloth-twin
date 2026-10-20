@@ -1,4 +1,5 @@
 import type { CareQuote, Garment, MaterialKind, MaterialReading, OutfitSuggestion, ResaleQuote } from '../../types'
+import { layerOf } from '../../types'
 import { hexToHsl, hueDistance, isNeutral } from '../../lib/utils'
 import type { AiProvider, CareInput, MaterialInput, OutfitInput } from './types'
 
@@ -44,8 +45,12 @@ const CATEGORY_BASE: Record<string, number> = {
   tee: 12,
   shirt: 18,
   hoodie: 22,
+  dress: 28,
+  coat: 32,
+  vest: 14,
   pants: 20,
   skirt: 18,
+  shorts: 12,
 }
 
 const MATERIAL_FACTOR: Record<MaterialKind, number> = {
@@ -79,8 +84,17 @@ function guessMaterial(input: MaterialInput): { material: MaterialKind; confiden
   if (input.category === 'hoodie') {
     return { material: 'blend', confidence: 0.7, why: '卫衣多为棉涤混纺' }
   }
-  if (input.category === 'pants') {
+  if (input.category === 'pants' || input.category === 'shorts') {
     return { material: 'polyester', confidence: 0.62, why: '裤装品类先验，垂坠感指向化纤' }
+  }
+  if (input.category === 'dress') {
+    return { material: 'silk', confidence: 0.58, why: '连衣裙先验，垂坠光泽常见真丝/雪纺' }
+  }
+  if (input.category === 'coat') {
+    return { material: 'wool', confidence: 0.72, why: '外套品类先验，呢料/羊毛最常见' }
+  }
+  if (input.category === 'vest') {
+    return { material: 'blend', confidence: 0.6, why: '马甲品类先验，混纺居多' }
   }
   const [, s] = hexToHsl(input.color)
   return { material: 'cotton', confidence: s > 0.25 ? 0.68 : 0.71, why: '常见 T 恤面料先验' }
@@ -155,8 +169,8 @@ export const localProvider: AiProvider = {
   },
 
   async suggestOutfits(input: OutfitInput): Promise<OutfitSuggestion[]> {
-    const tops = input.garments.filter((g) => ['tee', 'shirt', 'hoodie'].includes(g.category))
-    const bottoms = input.garments.filter((g) => ['pants', 'skirt'].includes(g.category))
+    const tops = input.garments.filter((g) => layerOf(g.category) === 'top')
+    const bottoms = input.garments.filter((g) => layerOf(g.category) === 'bottom')
     const results: OutfitSuggestion[] = []
 
     for (const top of tops) {

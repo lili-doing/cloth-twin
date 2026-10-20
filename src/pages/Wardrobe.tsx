@@ -5,6 +5,7 @@ import { useStore } from '../store/useStore'
 import { GarmentCard } from '../components/GarmentCard'
 import { PageHeader } from '../components/Shell'
 import { Button, Empty, Tabs, inputCls } from '../components/ui'
+import { layerOf } from '../types'
 import { money } from '../lib/utils'
 
 type Filter = 'all' | 'top' | 'bottom'
@@ -17,8 +18,8 @@ export default function Wardrobe() {
   const list = useMemo(() => {
     return garments
       .filter((g) => {
-        if (filter === 'top') return ['tee', 'shirt', 'hoodie'].includes(g.category)
-        if (filter === 'bottom') return ['pants', 'skirt'].includes(g.category)
+        if (filter === 'top') return layerOf(g.category) === 'top' || layerOf(g.category) === 'outer' || layerOf(g.category) === 'onepiece'
+        if (filter === 'bottom') return layerOf(g.category) === 'bottom'
         return true
       })
       .filter((g) => {

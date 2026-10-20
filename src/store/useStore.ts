@@ -217,7 +217,18 @@ export const useStore = create<AppState>()(
     }),
     {
       name: 'clothtwin-v1',
+      version: 2,
       storage: createJSONStorage(() => idbStorage),
+      // v2：新增连衣裙/外套品类，把对应种子衣物合并进已有档案（按 id 查重）
+      migrate: (persisted, version) => {
+        if (version < 2 && persisted && typeof persisted === 'object') {
+          const s = persisted as Partial<Pick<AppState, 'garments'>>
+          const have = new Set((s.garments ?? []).map((g) => g.id))
+          const added = seedGarments().filter((g) => !have.has(g.id))
+          return { ...(persisted as object), garments: [...(s.garments ?? []), ...added] }
+        }
+        return persisted
+      },
       partialize: (s) => ({
         body: s.body,
         garments: s.garments,

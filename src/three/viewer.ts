@@ -5,6 +5,7 @@ import { BodyRig } from './skeleton'
 import { buildMannequin } from './mannequin'
 import { buildGarment } from './garment'
 import { createFabricMaterial, mannequinMaterial } from './fabric'
+import { ClothSim, type PhysicsMode } from './cloth'
 import type { BodyParams, GarmentSpec } from '../types'
 
 export type PoseName = 'a' | 't' | 'walk' | 'reach'
@@ -49,7 +50,10 @@ export class TwinViewer {
   private rig: BodyRig | null = null
   private mannequin: THREE.SkinnedMesh | null = null
   private garments: THREE.SkinnedMesh[] = []
+  private garmentSpecs: GarmentSpec[] = []
   private specs: GarmentSpec[] = []
+  private sims: ClothSim[] = []
+  private physics: PhysicsMode = 'hem'
   private poseTargets = new Map<string, THREE.Euler>()
   private clock = new THREE.Clock()
   private raf = 0
@@ -161,12 +165,39 @@ export class TwinViewer {
       g.geometry.dispose()
     }
     this.garments = []
+    this.garmentSpecs = []
     if (!this.rig) return
     for (const spec of this.specs) {
-      const mesh = buildGarment(this.rig, spec, createFabricMaterial(spec))
-      mesh.bind(this.rig.skeleton, new THREE.Matrix4())
-      this.garments.push(mesh)
-      this.model.add(mesh)
+      const meshes = buildGarment(this.rig, spec, createFabricMaterial(spec))
+      for (const mesh of meshes) {
+        mesh.bind(this.rig.skeleton, new THREE.Matrix4())
+        this.garments.push(mesh)
+        this.garmentSpecs.push(spec)
+        this.model.add(mesh)
+      }
+    }
+    this.rebuildCloth()
+  }
+
+  /** 布料物理模式：off 关闭 / hem 下摆轻摆 / full 全物理模拟 */
+  setPhysics(mode: PhysicsMode) {
+    if (this.physics === mode) return
+    this.physics = mode
+    this.rebuildCloth()
+  }
+
+  getPhysics(): PhysicsMode {
+    return this.physics
+  }
+
+  private rebuildCloth() {
+    for (const s of this.sims) s.dispose()
+    this.sims = []
+    if (!this.rig || this.physics === 'off') return
+    for (const [i, g] of this.garments.entries()) {
+      const spec = this.garmentSpecs[i]
+      if (!spec) continue
+      this.sims.push(new ClothSim(g, this.model, this.rig, this.physics, spec.material))
     }
   }
 
@@ -209,11 +240,14 @@ export class TwinViewer {
   }
 
   private clearModel() {
+    for (const s of this.sims) s.dispose()
+    this.sims = []
     for (const g of this.garments) {
       this.model.remove(g)
       g.geometry.dispose()
     }
     this.garments = []
+    this.garmentSpecs = []
     if (this.mannequin) {
       this.model.remove(this.mannequin)
       this.mannequin.geometry.dispose()
@@ -245,6 +279,7 @@ export class TwinViewer {
       if (this.autoRotate) {
         this.model.rotation.y += dt * 0.35
       }
+      for (const sim of this.sims) sim.update(dt)
       this.controls.update()
       this.renderer.render(this.scene, this.camera)
     }

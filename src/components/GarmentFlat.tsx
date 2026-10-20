@@ -16,7 +16,14 @@ const SILHOUETTE: Record<string, string> = {
     'M44 16 L53 29 L60 20 L67 29 L76 16 L90 21 L109 47 L97 57 L85 45 L85 123 Q60 129 35 123 L35 45 L23 57 L11 47 L30 21 Z',
   hoodie:
     'M38 12 Q60 26 82 12 L97 19 L112 50 L99 60 L88 47 L88 124 Q60 131 32 124 L32 47 L21 60 L8 50 L23 19 Z',
+  dress:
+    'M46 16 Q60 27 74 16 L84 22 L88 56 Q97 120 60 128 Q23 120 32 56 L36 22 Z',
+  coat:
+    'M42 14 L60 23 L78 14 L96 20 L115 50 L101 60 L90 48 L90 126 Q60 133 30 126 L30 48 L19 60 L5 50 L24 20 Z',
+  vest:
+    'M46 18 Q60 30 74 18 L86 24 L101 47 L90 55 L84 47 L84 120 Q60 127 36 120 L36 47 L30 55 L19 47 L34 24 Z',
   pants: 'M36 14 L84 14 L89 126 L66 126 L60 60 L54 126 L31 126 Z',
+  shorts: 'M36 14 L84 14 L90 76 L63 76 L60 42 L57 76 L30 76 Z',
   skirt: 'M39 16 L81 16 L97 122 Q60 132 23 122 Z',
 }
 
@@ -109,6 +116,44 @@ export function GarmentFlat({
         })}
       {spec.category === 'tee' && (
         <path d="M44 16 Q60 27 76 16" fill="none" stroke="rgba(22,19,15,0.18)" strokeWidth="1.4" />
+      )}
+      {spec.category === 'dress' && (
+        <>
+          <path d="M33 58 Q60 64 87 58" fill="none" stroke="rgba(22,19,15,0.15)" strokeWidth="0.7" />
+          {Array.from({ length: 5 }).map((_, i) => {
+            const t = i / 4
+            return (
+              <line
+                key={i}
+                x1={37 + t * 46}
+                y1={62}
+                x2={27 + t * 66}
+                y2={124}
+                stroke="rgba(22,19,15,0.12)"
+                strokeWidth="0.7"
+              />
+            )
+          })}
+        </>
+      )}
+      {spec.category === 'coat' && (
+        <>
+          <path d="M42 14 L60 23 L78 14" fill="none" stroke="rgba(22,19,15,0.2)" strokeWidth="0.9" />
+          <line x1="55" y1="30" x2="55" y2="126" stroke="rgba(22,19,15,0.16)" strokeWidth="0.7" />
+          <line x1="65" y1="30" x2="65" y2="126" stroke="rgba(22,19,15,0.16)" strokeWidth="0.7" />
+        </>
+      )}
+      {spec.category === 'vest' && (
+        <>
+          <path d="M46 18 L60 34 L74 18" fill="none" stroke="rgba(22,19,15,0.2)" strokeWidth="0.9" />
+          <line x1="60" y1="36" x2="60" y2="120" stroke="rgba(22,19,15,0.16)" strokeWidth="0.7" />
+        </>
+      )}
+      {spec.category === 'shorts' && (
+        <>
+          <line x1="36" y1="22" x2="84" y2="22" stroke="rgba(22,19,15,0.18)" strokeWidth="0.7" />
+          <line x1="60" y1="22" x2="60" y2="40" stroke="rgba(22,19,15,0.14)" strokeWidth="0.7" />
+        </>
       )}
     </svg>
   )

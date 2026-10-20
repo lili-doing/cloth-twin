@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { MeshBuilder } from './builder'
 import { armRadius, legRadius } from './mannequin'
 import type { BodyRig, SkinWeight } from './skeleton'
-import type { GarmentSpec } from '../types'
+import type { Category, GarmentDetails, GarmentSpec } from '../types'
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
@@ -11,7 +11,26 @@ const smooth = (t: number) => {
   return x * x * (3 - 2 * x)
 }
 
-export const isTop = (c: GarmentSpec['category']) => c === 'tee' || c === 'shirt' || c === 'hoodie'
+export const isTop = (c: GarmentSpec['category']) =>
+  c === 'tee' || c === 'shirt' || c === 'hoodie' || c === 'dress' || c === 'coat' || c === 'vest'
+
+/** 各品类的可见细节默认值。spec.details 里的显式设置优先 */
+const DETAIL_DEFAULTS: Record<Category, Partial<GarmentDetails>> = {
+  tee: {},
+  shirt: { buttons: true },
+  hoodie: { pockets: true, ribbedHem: true, ribbedCuffs: true },
+  dress: {},
+  coat: { buttons: true, pockets: true },
+  vest: { buttons: true },
+  pants: {},
+  skirt: {},
+  shorts: {},
+}
+
+export function resolveDetails(spec: GarmentSpec): GarmentDetails {
+  const base = { buttons: false, pockets: false, ribbedHem: false, ribbedCuffs: false }
+  return { ...base, ...DETAIL_DEFAULTS[spec.category], ...spec.details }
+}
 
 interface RingResult {
   indices: number[]
@@ -58,15 +77,23 @@ function hemFromLength(rig: BodyRig, spec: GarmentSpec) {
   return clamp(lm.shoulderY - spec.length / 100, lm.crotchY - 0.14 * lm.H, lm.shoulderY - 0.12 * lm.H)
 }
 
+/**
+ * 建造一件衣物。返回 [主网格, ...细节网格]——纽扣这类需要独立材质的细节
+ * 会生成跟随同一骨架的附加网格，渲染层把它们一并加入场景。
+ */
 export function buildGarment(
   rig: BodyRig,
   spec: GarmentSpec,
   material: THREE.Material,
-): THREE.SkinnedMesh {
+): THREE.SkinnedMesh[] {
   const b = new MeshBuilder(rig.boneIndex)
-  if (isTop(spec.category)) buildTop(b, rig, spec)
-  else if (spec.category === 'pants') buildPants(b, rig, spec)
-  else buildSkirt(b, rig, spec)
+  const details = resolveDetails(spec)
+  const extraMeshes: THREE.SkinnedMesh[] = []
+
+  if (spec.category === 'dress') buildDress(b, rig, spec)
+  else if (spec.category === 'pants' || spec.category === 'shorts') buildPants(b, rig, spec)
+  else if (spec.category === 'skirt') buildSkirt(b, rig, spec)
+  else buildTop(b, rig, spec, details)
 
   const geometry = b.build()
   const mesh = new THREE.SkinnedMesh(geometry, material)
@@ -75,10 +102,29 @@ export function buildGarment(
   mesh.castShadow = true
   mesh.receiveShadow = true
   mesh.bind(rig.skeleton)
-  return mesh
+
+  // 纽扣需要自己的材质（塑料/牛角质感），并入主 mesh 会变成布料色
+  if (details.buttons && isTop(spec.category) && spec.category !== 'dress') {
+    const btnGeo = buildButtonStrip(rig, spec)
+    if (btnGeo) {
+      const btnMat = new THREE.MeshStandardMaterial({
+        color: spec.material === 'denim' ? '#C8A96A' : '#2E2B28',
+        roughness: 0.38,
+        metalness: 0.08,
+      })
+      const btnMesh = new THREE.SkinnedMesh(btnGeo, btnMat)
+      btnMesh.name = `garment-${spec.category}-buttons`
+      btnMesh.frustumCulled = false
+      btnMesh.castShadow = true
+      btnMesh.bind(rig.skeleton)
+      extraMeshes.push(btnMesh)
+    }
+  }
+
+  return [mesh, ...extraMeshes]
 }
 
-function buildTop(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
+function buildTop(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, details: GarmentDetails) {
   const lm = rig.lm
   const H = lm.H
   const SEG = 48
@@ -86,6 +132,8 @@ function buildTop(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
   const hemY = hemFromLength(rig, spec)
   const shoulderY = lm.shoulderY
   const rows = 26
+  const isCoat = spec.category === 'coat'
+  const isVest = spec.category === 'vest'
 
   const weightAt = (y: number) => rig.torsoWeights(y)
 
@@ -97,9 +145,14 @@ function buildTop(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
     const r = garmentRadius(rig, spec, y)
     const drape = smooth((lm.hipY - y) / (0.22 * H)) * 0.018
     const points: THREE.Vector3[] = []
+    // 下摆罗纹：最后 10% 行做环向沟槽调制
+    const rib =
+      details.ribbedHem && t > 0.9 ? 0.045 * smooth((t - 0.9) / 0.1) : 0
     for (let i = 0; i < SEG; i++) {
       const theta = (i / SEG) * Math.PI * 2
-      const m = 1 + drape * Math.sin(theta * 7 + 0.6)
+      const m =
+        (1 + drape * Math.sin(theta * 7 + 0.6)) *
+        (1 - rib * (0.5 + 0.5 * Math.cos(theta * 26)))
       points.push(
         new THREE.Vector3(Math.sin(theta) * r.rx * m, y, Math.cos(theta) * r.rz * m),
       )
@@ -120,7 +173,8 @@ function buildTop(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
 
   for (let k = 1; k <= capRows; k++) {
     const s = k / capRows
-    const e = smooth(s)
+    // 马甲肩带窄：截面收得更快，露出肩头
+    const e = isVest ? smooth(s) ** 0.72 : smooth(s)
     const y = shoulderY + rise * e
     const rx = lerp(shR.rx, neckX, e)
     const rz = lerp(shR.rz, neckZ, e)
@@ -136,7 +190,7 @@ function buildTop(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
     last = ring
   }
 
-  // 领口滚边：三圈向上并先外扩再收，形成有厚度的领圈
+  // 领口滚边 / 立体兜帽
   if (last) {
     const bandH = spec.collar === 'band' ? 0.018 * H : spec.collar === 'hood' ? 0.026 * H : 0.008 * H
     const flare = spec.collar === 'band' ? 1.18 : spec.collar === 'hood' ? 1.1 : 1.06
@@ -155,69 +209,302 @@ function buildTop(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
     }
 
     if (spec.collar === 'hood') {
-      addRollCollar(b, rig, ribPrev.points, weightAt(shoulderY))
+      addHood(b, rig, ribPrev.points)
     }
   }
 
-  // 袖子
-  const sleeveLen = spec.sleeve / 100
+  // 袖子（马甲 sleeve=0 自然无袖）
+  const sleeveLen = isCoat ? Math.max(spec.sleeve, 56) / 100 : spec.sleeve / 100
   if (sleeveLen > 0.02) {
-    for (const side of ['L', 'R'] as const) {
-      const { origin, dir, length } = rig.armAxis(side)
-      const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), dir).normalize()
-      const up = new THREE.Vector3().crossVectors(dir, right).normalize()
-      const tEnd = clamp(sleeveLen / lm.armLen, 0.18, 1.04)
-      const rowsS = 16
-      let prevS: RingResult | null = null
-      let firstS: RingResult | null = null
-      for (let j = 0; j <= rowsS; j++) {
-        const t = lerp(-0.02, tEnd, j / rowsS)
-        const base = armRadius(H, lm, t)
-        const r = base + ease * 0.85 + 0.005
-        const center = origin.clone().addScaledVector(dir, t * length)
-        const points: THREE.Vector3[] = []
-        for (let i = 0; i < 22; i++) {
-          const theta = (i / 22) * Math.PI * 2
-          points.push(
-            center
-              .clone()
-              .addScaledVector(right, Math.cos(theta) * r)
-              .addScaledVector(up, Math.sin(theta) * r),
-          )
-        }
-        const ring = makeRing(b, points, rig.armWeights(Math.max(0, t), side), j / rowsS)
-        if (prevS) b.bridge(prevS.indices, ring.indices)
-        else firstS = ring
-        prevS = ring
-      }
-      if (firstS) b.cap(firstS.indices, rig.armWeights(0, side), true)
-      if (prevS) b.cap(prevS.indices, rig.armWeights(tEnd, side))
-    }
+    addSleeves(b, rig, spec, ease, sleeveLen, details.ribbedCuffs)
+  }
+
+  // 前片贴袋
+  if (details.pockets) {
+    const pokTop = Math.min(shoulderY - 0.13 * H, hemY + 0.16 * H)
+    addPocket(b, rig, spec, pokTop)
   }
 }
 
-function addRollCollar(b: MeshBuilder, rig: BodyRig, edge: THREE.Vector3[], weights: SkinWeight[]) {
+/** 袖筒：人体与袖子共用 armFrame 轴线，末端可做罗纹收口 */
+function addSleeves(
+  b: MeshBuilder,
+  rig: BodyRig,
+  spec: GarmentSpec,
+  ease: number,
+  sleeveLen: number,
+  ribbedCuffs: boolean,
+) {
   const lm = rig.lm
-  const tubeR = 0.022 * lm.H
-  const segs = 12
-  let prev: number[] | null = null
-  for (let i = 0; i < edge.length; i++) {
-    const p = edge[i]
-    const next = edge[(i + 1) % edge.length]
-    const tangent = next.clone().sub(p).normalize()
-    const outward = new THREE.Vector3(p.x, 0, p.z).normalize()
-    const normal = new THREE.Vector3().crossVectors(tangent, outward).normalize()
-    const ring: number[] = []
-    for (let k = 0; k < segs; k++) {
-      const a = (k / segs) * Math.PI * 2
-      const pos = p
-        .clone()
-        .addScaledVector(outward, Math.cos(a) * tubeR * 0.6)
-        .addScaledVector(normal, Math.sin(a) * tubeR)
-      ring.push(b.addVertex(pos, i / edge.length, k / segs, weights))
+  const H = lm.H
+  for (const side of ['L', 'R'] as const) {
+    const { origin, dir, length } = rig.armAxis(side)
+    const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), dir).normalize()
+    const up = new THREE.Vector3().crossVectors(dir, right).normalize()
+    const tEnd = clamp(sleeveLen / lm.armLen, 0.18, 1.04)
+    const rowsS = 16
+    let prevS: RingResult | null = null
+    let firstS: RingResult | null = null
+    for (let j = 0; j <= rowsS; j++) {
+      const t = lerp(-0.02, tEnd, j / rowsS)
+      const base = armRadius(H, lm, t)
+      const r = base + ease * 0.85 + 0.005
+      const center = origin.clone().addScaledVector(dir, t * length)
+      // 袖口罗纹：末端 15% 行做环向沟槽
+      const cuffT = j / rowsS
+      const rib = ribbedCuffs && cuffT > 0.85 ? 0.05 * smooth((cuffT - 0.85) / 0.15) : 0
+      const points: THREE.Vector3[] = []
+      for (let i = 0; i < 22; i++) {
+        const theta = (i / 22) * Math.PI * 2
+        const m = 1 - rib * (0.5 + 0.5 * Math.cos(theta * 24))
+        points.push(
+          center
+            .clone()
+            .addScaledVector(right, Math.cos(theta) * r * m)
+            .addScaledVector(up, Math.sin(theta) * r * m),
+        )
+      }
+      const ring = makeRing(b, points, rig.armWeights(Math.max(0, t), side), j / rowsS)
+      if (prevS) b.bridge(prevS.indices, ring.indices)
+      else firstS = ring
+      prevS = ring
     }
-    if (prev) b.bridge(prev, ring, false)
+    if (firstS) b.cap(firstS.indices, rig.armWeights(0, side), true)
+    if (prevS) b.cap(prevS.indices, rig.armWeights(tEnd, side))
+  }
+}
+
+/**
+ * 立体兜帽：从领圈后半段出发，绕头部中心向后上方卷起的壳。
+ * 旋转扫掠保证壳面永远与头部椭球保持间隙，不穿模。
+ */
+function addHood(b: MeshBuilder, rig: BodyRig, edge: THREE.Vector3[]) {
+  const lm = rig.lm
+  const H = lm.H
+  const cy = lm.headCenterY
+  const cz = 0.004 * H
+  const rows = 10
+  const arc = 2.05
+
+  // 后半段领圈（z 略偏后也算），保证兜帽盖到耳侧
+  const back = edge.filter((p) => p.z < 0.028 * H)
+  if (back.length < 4) return
+
+  let prev: number[] | null = null
+  for (let k = 0; k <= rows; k++) {
+    const s = k / rows
+    const rot = arc * s
+    const ring: number[] = []
+    for (let i = 0; i < back.length; i++) {
+      const p = back[i]
+      const r0 = Math.hypot(p.y - cy, p.z - cz)
+      const rk = lerp(r0, lm.headR * 1.34, smooth(s))
+      let a0 = Math.atan2(p.z - cz, p.y - cy)
+      if (a0 < 0) a0 += Math.PI * 2
+      const a = a0 + rot
+      const x = p.x * lerp(1, 0.84, s)
+      const pos = new THREE.Vector3(x, cy + Math.cos(a) * rk, cz + Math.sin(a) * rk)
+      const w = smooth(s)
+      const weights: SkinWeight[] =
+        w < 0.02
+          ? [{ bone: 'neck', w: 1 }]
+          : [{ bone: 'neck', w: 1 - w }, { bone: 'head', w: w }]
+      ring.push(b.addVertex(pos, i / back.length, s, weights))
+    }
+    if (prev) b.bridge(prev, ring)
     prev = ring
+  }
+  if (prev) b.cap(prev, [{ bone: 'head', w: 1 }])
+}
+
+/** 前片贴袋：以 θ=±0.5 为中心的小片微凸网格，贴着筒身表面 */
+function addPocket(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, topY: number) {
+  const lm = rig.lm
+  const H = lm.H
+  const rows = 5
+  const cols = 4
+  const h = 0.062 * H
+  const arcW = 0.16 // 口袋覆盖的弧度宽度
+
+  for (const thetaC of [-0.5, 0.5]) {
+    let prev: number[] | null = null
+    for (let j = 0; j <= rows; j++) {
+      const t = j / rows
+      const y = topY - h * t
+      const r = garmentRadius(rig, spec, y)
+      const ring: number[] = []
+      for (let i = 0; i <= cols; i++) {
+        const u = i / cols
+        const theta = thetaC + (u - 0.5) * arcW
+        // 边缘贴身、中心外凸，像一块缝上去的贴袋
+        const bulge = Math.sin(u * Math.PI) * Math.sin(t * Math.PI) * 0.0045
+        const pos = new THREE.Vector3(
+          Math.sin(theta) * (r.rx + bulge),
+          y,
+          Math.cos(theta) * (r.rz + bulge),
+        )
+        ring.push(b.addVertex(pos, 0, 0, rig.torsoWeights(y)))
+      }
+      if (prev) b.bridge(prev, ring, false)
+      prev = ring
+    }
+  }
+  void lm
+}
+
+/** 前中纽扣条：独立几何，返回 BufferGeometry 或 null（无纽扣位时） */
+function buildButtonStrip(rig: BodyRig, spec: GarmentSpec): THREE.BufferGeometry | null {
+  const lm = rig.lm
+  const H = lm.H
+  const isCoat = spec.category === 'coat'
+  const hemY = hemFromLength(rig, spec)
+  const yStart = lm.shoulderY - 0.075 * H
+  const yEnd = hemY + 0.055 * H
+  if (yEnd >= yStart - 0.02) return null
+
+  const b = new MeshBuilder(rig.boneIndex)
+  const count = Math.max(3, Math.round((yStart - yEnd) / (0.068 * H)))
+  const cols = isCoat ? [-0.055, 0.055] : [0]
+  const segs = 10
+  const rBtn = 0.0062 * H
+
+  for (const col of cols) {
+    for (let n = 0; n < count; n++) {
+      const y = lerp(yStart, yEnd, count === 1 ? 0.5 : n / (count - 1))
+      const r = garmentRadius(rig, spec, y)
+      const thetaC = col
+      const weights = rig.torsoWeights(y)
+      // 纽扣 = 贴着筒身的小圆盘，法线沿径向朝外
+      const center = new THREE.Vector3(
+        Math.sin(thetaC) * (r.rx + 0.003),
+        y,
+        Math.cos(thetaC) * (r.rz + 0.003),
+      )
+      const outward = new THREE.Vector3(Math.sin(thetaC), 0, Math.cos(thetaC)).normalize()
+      const refUp = new THREE.Vector3(0, 1, 0)
+      const side = new THREE.Vector3().crossVectors(outward, refUp).normalize()
+      const upv = new THREE.Vector3().crossVectors(side, outward).normalize()
+      const ring: number[] = []
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2
+        const p = center
+          .clone()
+          .addScaledVector(side, Math.cos(a) * rBtn)
+          .addScaledVector(upv, Math.sin(a) * rBtn)
+        ring.push(b.addVertex(p, i / segs, 0, weights))
+      }
+      const front: number[] = []
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2
+        const p = center
+          .clone()
+          .addScaledVector(outward, rBtn * 0.22)
+          .addScaledVector(side, Math.cos(a) * rBtn)
+          .addScaledVector(upv, Math.sin(a) * rBtn)
+        front.push(b.addVertex(p, i / segs, 1, weights))
+      }
+      b.bridge(ring, front, false)
+      b.cap(front, weights)
+    }
+  }
+  return b.build()
+}
+
+/** 连衣裙：上身筒 + 腰线以下接裙摆，一体生成 */
+function buildDress(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
+  const lm = rig.lm
+  const H = lm.H
+  const SEG = 48
+  const ease = spec.ease / 100 / (2 * Math.PI)
+  const shoulderY = lm.shoulderY
+  const waistY = lm.waistY
+  // 连衣裙衣长从肩点量到裙摆，最长到踝上
+  const hemY = clamp(
+    shoulderY - spec.length / 100,
+    lm.ankleY + 0.06 * H,
+    waistY - 0.1 * H,
+  )
+  const hemR = Math.max(spec.hem / 100 / (2 * Math.PI), lm.hipR.rx + 0.05)
+  const pleats = Math.max(0, Math.round(spec.pleats))
+
+  const weightAt = (y: number) => rig.torsoWeights(y)
+
+  // 主筒身：肩到腰走上衣轮廓，腰以下展开为裙摆
+  const rows = 34
+  let prev: RingResult | null = null
+  for (let j = 0; j <= rows; j++) {
+    const t = j / rows
+    const y = lerp(hemY, shoulderY, t)
+    const points: THREE.Vector3[] = []
+    let rx: number
+    let rz: number
+    if (y > waistY) {
+      const r = garmentRadius(rig, spec, y)
+      rx = r.rx
+      rz = r.rz
+    } else {
+      const ts = clamp((waistY - y) / (waistY - hemY || 1), 0, 1)
+      const spread = Math.pow(ts, 0.9)
+      rx = lerp(lm.waistR.rx * 0.98 + ease, hemR, spread)
+      rz = lerp(lm.waistR.rz * 0.98 + ease, hemR * 0.86, spread)
+    }
+    const pleatAmp = pleats > 0 ? 0.05 * smooth(clamp((waistY - y) / (0.12 * H), 0, 1)) : 0
+    for (let i = 0; i < SEG; i++) {
+      const theta = (i / SEG) * Math.PI * 2
+      const m = 1 + pleatAmp * Math.cos(theta * pleats)
+      points.push(new THREE.Vector3(Math.sin(theta) * rx * m, y, Math.cos(theta) * rz * m))
+    }
+    const ring = makeRing(b, points, weightAt(y), t)
+    if (prev) b.bridge(prev.indices, ring.indices)
+    prev = ring
+  }
+
+  // 肩部收口 → 领口（连衣裙通常圆领/V 领，不做兜帽）
+  const capRows = 9
+  const shR = garmentRadius(rig, spec, shoulderY)
+  const neckX = lm.neckR.rx + ease * 0.55 + 0.008
+  const neckZ = lm.neckR.rz + ease * 0.55 + 0.008
+  const rise = Math.max(0.03 * H, lm.neckY - shoulderY)
+  const vDepth = spec.collar === 'v' ? 0.075 * H : 0
+  let last: RingResult | null = prev
+  for (let k = 1; k <= capRows; k++) {
+    const s = k / capRows
+    const e = smooth(s)
+    const y = shoulderY + rise * e
+    const rx = lerp(shR.rx, neckX, e)
+    const rz = lerp(shR.rz, neckZ, e)
+    const points: THREE.Vector3[] = []
+    for (let i = 0; i < SEG; i++) {
+      const theta = (i / SEG) * Math.PI * 2
+      const front = Math.max(0, Math.cos(theta))
+      const dip = k === capRows ? vDepth * front ** 2.2 : 0
+      points.push(new THREE.Vector3(Math.sin(theta) * rx, y - dip, Math.cos(theta) * rz))
+    }
+    const ring = makeRing(b, points, weightAt(shoulderY), s)
+    if (last) b.bridge(last.indices, ring.indices)
+    last = ring
+  }
+
+  // 领口滚边
+  if (last) {
+    const bandH = 0.008 * H
+    let ribPrev = last
+    for (let k = 1; k <= 3; k++) {
+      const s = k / 3
+      const scale = 1 + 0.06 * Math.sin(s * Math.PI * 0.8)
+      const points = last.points.map(
+        (p) => new THREE.Vector3(p.x * scale, p.y + bandH * s, p.z * scale),
+      )
+      const ring = makeRing(b, points, weightAt(shoulderY), 1 + s * 0.05)
+      b.bridge(ribPrev.indices, ring.indices)
+      ribPrev = ring
+    }
+  }
+
+  // 吊带/短袖
+  const sleeveLen = spec.sleeve / 100
+  if (sleeveLen > 0.02) {
+    addSleeves(b, rig, spec, ease, sleeveLen, false)
   }
 }
 
@@ -226,13 +513,19 @@ function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
   const H = lm.H
   const SEG = 40
   const ease = spec.ease / 100 / (2 * Math.PI)
+  const isShorts = spec.category === 'shorts'
   const waistY = lm.waistY + 0.01 * H
-  const hemY = clamp(waistY - spec.length / 100, lm.ankleY - 0.02 * H, lm.kneeY)
+  // 短裤最短到大腿上部，长裤到脚踝
+  const hemFloor = isShorts ? lm.crotchY + 0.1 * H : lm.ankleY - 0.02 * H
+  const hemCeil = isShorts ? lm.kneeY + 0.06 * H : lm.kneeY
+  const hemY = clamp(waistY - spec.length / 100, hemFloor, hemCeil)
   const splitY = lm.crotchY + 0.02 * H
+  // 短裤太短时分腿点以下没有空间，把分腿点抬高
+  const split = Math.min(splitY, hemY - 0.015 * H)
 
   // ---- 髋部：单筒，从腰到分腿点 ----
   const hipRows = 12
-  const hipBottom = splitY - 0.05 * H
+  const hipBottom = split - 0.05 * H
   let prev: RingResult | null = null
   let hipFirst: RingResult | null = null
   for (let j = 0; j <= hipRows; j++) {
@@ -262,21 +555,23 @@ function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
   const rows = 26
   const xLeg = lm.hipR.rx * 0.46
   const thighR = 0.052 * H * (1 + rig.params.build * 0.14)
-  const cuffR = 0.036 * H
+  const cuffR = isShorts ? 0.058 * H : 0.036 * H
   for (const side of ['L', 'R'] as const) {
     const sign = side === 'L' ? 1 : -1
     let prevLeg: RingResult | null = null
     let legFirst: RingResult | null = null
     for (let j = 0; j <= rows; j++) {
       const t = j / rows
-      const y = lerp(splitY, hemY, t)
+      const y = lerp(split, hemY, t)
       const st = smooth(t)
       // 裤管不能贴着腿收，直筒版型靠这条下限维持
       const straight = lerp(thighR, cuffR, Math.pow(st, 0.85))
       const base = Math.max(legRadius(H, rig.params.build, lm, y, t), straight)
       const cx = sign * lerp(xLeg, xLeg * 0.92, st)
       const r = base + ease + 0.002
-      const kneePinch = Math.exp(-Math.pow((y - lm.kneeY) / (0.06 * H), 2)) * 0.04
+      const kneePinch = isShorts
+        ? 0
+        : Math.exp(-Math.pow((y - lm.kneeY) / (0.06 * H), 2)) * 0.04
       const points: THREE.Vector3[] = []
       for (let i = 0; i < SEG; i++) {
         const theta = (i / SEG) * Math.PI * 2
@@ -289,7 +584,7 @@ function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
       else legFirst = ring
       prevLeg = ring
     }
-    if (legFirst) b.cap(legFirst.indices, pantsWeights(rig, splitY, side, waistY, hemY))
+    if (legFirst) b.cap(legFirst.indices, pantsWeights(rig, split, side, waistY, hemY))
     if (prevLeg) b.cap(prevLeg.indices, pantsWeights(rig, hemY, side, waistY, hemY), true)
   }
 }
@@ -340,7 +635,7 @@ function buildSkirt(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
       points.push(new THREE.Vector3(Math.sin(theta) * r * m, y, Math.cos(theta) * rz * m))
     }
     const ring = makeRing(b, points, weights, t)
-    if (prev) b.bridge(ring.indices, prev.indices)
+    if (prev) b.bridge(prev.indices, ring.indices)
     prev = ring
   }
 }

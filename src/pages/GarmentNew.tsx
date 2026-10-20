@@ -8,24 +8,39 @@ import { dominantColor, fileToCompressedDataUrl } from '../lib/image'
 import { uid } from '../lib/utils'
 import {
   CATEGORY_LABEL,
+  LAYER_LABEL,
   MATERIAL_LABEL,
   PATTERN_LABEL,
+  layerOf,
   type Category,
   type CollarKind,
   type Garment,
+  type GarmentDetails,
   type GarmentSpec,
   type MaterialKind,
   type PatternKind,
 } from '../types'
+import { resolveDetails } from '../three/garment'
 import { cn } from '../lib/utils'
 
 const CATEGORY_DEFAULTS: Record<Category, Partial<GarmentSpec>> = {
   tee: { length: 68, chest: 106, shoulder: 46, sleeve: 22, ease: 8, collar: 'crew' },
   shirt: { length: 74, chest: 108, shoulder: 47, sleeve: 58, ease: 9, collar: 'band' },
   hoodie: { length: 72, chest: 118, shoulder: 50, sleeve: 62, ease: 16, collar: 'hood' },
+  dress: { length: 95, chest: 100, shoulder: 42, sleeve: 12, hem: 150, pleats: 10, ease: 7, collar: 'crew' },
+  coat: { length: 88, chest: 120, shoulder: 50, sleeve: 60, ease: 18, collar: 'band' },
+  vest: { length: 62, chest: 104, shoulder: 44, sleeve: 0, ease: 8, collar: 'v' },
   pants: { length: 98, waist: 80, hip: 100, ease: 6 },
   skirt: { length: 58, waist: 70, hem: 168, pleats: 14, ease: 4 },
+  shorts: { length: 40, waist: 80, hip: 100, ease: 8 },
 }
+
+const DETAIL_ITEMS: { key: keyof GarmentDetails; label: string }[] = [
+  { key: 'buttons', label: '纽扣' },
+  { key: 'pockets', label: '贴袋' },
+  { key: 'ribbedHem', label: '下摆罗纹' },
+  { key: 'ribbedCuffs', label: '袖口罗纹' },
+]
 
 const SWATCHES = [
   '#F2EFE9', '#D9CBB4', '#8C8578', '#3B5A7A', '#2F5D46',
@@ -78,9 +93,19 @@ export default function GarmentNew() {
   })
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const isTop = ['tee', 'shirt', 'hoodie'].includes(spec.category)
+  const layer = layerOf(spec.category)
+  const isTop = layer === 'top' || layer === 'outer'
+  const isDress = layer === 'onepiece'
+  const hasDetails = isTop || isDress
+  const details = resolveDetails(spec)
 
   const patch = (p: Partial<GarmentSpec>) => setSpec((s) => ({ ...s, ...p }))
+
+  const patchDetail = (key: keyof GarmentDetails) =>
+    setSpec((s) => ({
+      ...s,
+      details: { ...resolveDetails(s), [key]: !resolveDetails(s)[key] },
+    }))
 
   function pickCategory(c: Category) {
     setSpec((s) => ({ ...s, ...CATEGORY_DEFAULTS[c], category: c }))
@@ -255,8 +280,15 @@ export default function GarmentNew() {
             <div>
               <SectionTitle title="尺寸" desc="按尺码表填写，3D 模型按这些值实时生成" />
               <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-                <Slider label="衣长 / 裤长" value={spec.length} min={40} max={110} unit="cm" onChange={(v) => patch({ length: v })} />
-                {isTop ? (
+                <Slider
+                  label={isTop || isDress ? '衣长' : '裤长'}
+                  value={spec.length}
+                  min={spec.category === 'shorts' ? 28 : 40}
+                  max={110}
+                  unit="cm"
+                  onChange={(v) => patch({ length: v })}
+                />
+                {isTop || isDress ? (
                   <>
                     <Slider label="胸围" value={spec.chest} min={80} max={140} unit="cm" onChange={(v) => patch({ chest: v })} />
                     <Slider label="肩宽" value={spec.shoulder} min={36} max={60} unit="cm" onChange={(v) => patch({ shoulder: v })} />
@@ -266,19 +298,19 @@ export default function GarmentNew() {
                   <>
                     <Slider label="腰围" value={spec.waist} min={56} max={120} unit="cm" onChange={(v) => patch({ waist: v })} />
                     <Slider label="臀围" value={spec.hip} min={70} max={140} unit="cm" onChange={(v) => patch({ hip: v })} />
-                    {spec.category === 'skirt' && (
-                      <Slider label="下摆围" value={spec.hem} min={100} max={260} unit="cm" onChange={(v) => patch({ hem: v })} />
-                    )}
                   </>
                 )}
+                {(isDress || spec.category === 'skirt') && (
+                  <Slider label="下摆围" value={spec.hem} min={100} max={260} unit="cm" onChange={(v) => patch({ hem: v })} />
+                )}
                 <Slider label="松量" value={spec.ease} min={0} max={24} unit="cm" onChange={(v) => patch({ ease: v })} />
-                {spec.category === 'skirt' && (
+                {(isDress || spec.category === 'skirt') && (
                   <Slider label="褶数" value={spec.pleats} min={0} max={24} unit="道" onChange={(v) => patch({ pleats: v })} />
                 )}
               </div>
             </div>
 
-            {isTop && (
+            {(isTop || isDress) && (
               <div>
                 <SectionTitle title="领型" />
                 <div className="grid grid-cols-4 gap-2">
@@ -296,6 +328,31 @@ export default function GarmentNew() {
                       {c.label}
                     </button>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {hasDetails && (
+              <div>
+                <SectionTitle title="细节" desc="纽扣、贴袋与罗纹收口会直接生成几何，不是贴图" />
+                <div className="grid grid-cols-4 gap-2">
+                  {DETAIL_ITEMS.map((d) => (
+                    <button
+                      key={d.key}
+                      onClick={() => patchDetail(d.key)}
+                      className={cn(
+                        'rounded-xl border py-2.5 text-[12px] transition-colors',
+                        details[d.key]
+                          ? 'border-ink bg-ink text-white'
+                          : 'border-line bg-surface hover:border-ink/30',
+                      )}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-2 text-[11px] text-faint">
+                  当前层级：{LAYER_LABEL[layer]} · 默认细节已按品类预置，可手动开关
                 </div>
               </div>
             )}
