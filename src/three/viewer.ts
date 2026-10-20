@@ -5,6 +5,7 @@ import { BodyRig } from './skeleton'
 import { buildMannequin } from './mannequin'
 import { buildGarment } from './garment'
 import { createFabricMaterial, mannequinMaterial } from './fabric'
+import { buildCap, wearCap } from './accessories'
 import type { BodyParams, GarmentSpec } from '../types'
 
 export type PoseName = 'a' | 't' | 'walk' | 'reach'
@@ -49,6 +50,7 @@ export class TwinViewer {
   private rig: BodyRig | null = null
   private mannequin: THREE.SkinnedMesh | null = null
   private garments: THREE.SkinnedMesh[] = []
+  private cap: THREE.Group | null = null
   private specs: GarmentSpec[] = []
   private poseTargets = new Map<string, THREE.Euler>()
   private clock = new THREE.Clock()
@@ -167,6 +169,23 @@ export class TwinViewer {
       mesh.bind(this.rig.skeleton, new THREE.Matrix4())
       this.garments.push(mesh)
       this.model.add(mesh)
+    }
+  }
+
+  setCap(opts?: { color?: string; distressed?: boolean }) {
+    this.clearCap()
+    if (!this.rig) return
+    const c = buildCap(opts)
+    const head = new THREE.Vector3(0, this.rig.lm.headCenterY, 0)
+    wearCap(c, head, this.rig.lm.headR)
+    this.cap = c
+    this.model.add(c)
+  }
+
+  clearCap() {
+    if (this.cap) {
+      this.model.remove(this.cap)
+      this.cap = null
     }
   }
 
