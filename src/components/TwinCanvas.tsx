@@ -11,6 +11,8 @@ interface Props {
   zoom?: number
   className?: string
   onReady?: (viewer: TwinViewer) => void
+  /** 配饰：帽子参数；不传则隐藏 */
+  cap?: { color?: string; distressed?: boolean } | null
 }
 
 export function TwinCanvas({
@@ -21,6 +23,7 @@ export function TwinCanvas({
   zoom = 1,
   className,
   onReady,
+  cap,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewerRef = useRef<TwinViewer | null>(null)
@@ -67,6 +70,13 @@ export function TwinCanvas({
   useEffect(() => {
     if (viewerRef.current) viewerRef.current.autoRotate = autoRotate
   }, [autoRotate])
+
+  useEffect(() => {
+    const viewer = viewerRef.current
+    if (!viewer) return
+    if (cap) viewer.setCap(cap)
+    else viewer.clearCap()
+  }, [cap])
 
   return <div ref={hostRef} className={className ?? 'canvas-host'} />
 }

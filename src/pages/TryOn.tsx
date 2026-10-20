@@ -54,6 +54,7 @@ export default function TryOn() {
   const [spin, setSpin] = useState(false)
   const [tab, setTab] = useState<'top' | 'bottom'>('top')
   const [poseOpen, setPoseOpen] = useState(false)
+  const [capOn, setCapOn] = useState(false)
 
   const selected = garments.filter((g) => tryOnIds.includes(g.id))
   const top = selected.find(isTop) ?? null
@@ -85,6 +86,7 @@ export default function TryOn() {
           pose={pose}
           autoRotate={spin}
           zoom={1.2}
+          cap={capOn ? { color: '#8a4a56', distressed: true } : null}
           className="canvas-host relative z-10"
         />
 
@@ -166,6 +168,15 @@ export default function TryOn() {
               </button>
             ))}
           </div>
+          <button
+            onClick={() => setCapOn((v) => !v)}
+            className={cn(
+              'rounded-full px-3.5 py-1.5 text-[12px] transition-all',
+              capOn ? 'bg-accent-soft font-medium text-accent ring-1 ring-accent' : 'bg-ink/[0.055] text-muted',
+            )}
+          >
+            帽子
+          </button>
           <button
             onClick={() => setTryOn([])}
             className="flex items-center gap-1 rounded-full bg-ink/[0.055] px-3 py-1.5 text-[11.5px] text-muted"
