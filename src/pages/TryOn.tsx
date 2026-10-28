@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Check, ChevronLeft, RotateCcw, RotateCw, Sparkles, X } from 'lucide-react'
+import { Check, ChevronLeft, RotateCcw, RotateCw, Sparkles, Waves, X } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { TwinCanvas } from '../components/TwinCanvas'
 import { GarmentFlat } from '../components/GarmentFlat'
 import { Badge, Button } from '../components/ui'
 import type { PoseName } from '../three/viewer'
-import { CATEGORY_LABEL, type Garment } from '../types'
-import { cn, hexToHsl, hueDistance, isNeutral } from '../lib/utils'
+import type { PhysicsMode } from '../three/cloth'
+import { CATEGORY_LABEL, LAYER_LABEL, layerOf, type Garment, type GarmentLayer } from '../types'
+import { cn, hemLandmark, hexToHsl, hueDistance, isNeutral } from '../lib/utils'
 
 const POSES: { id: PoseName; label: string }[] = [
   { id: 'a', label: '站姿' },
@@ -16,10 +17,17 @@ const POSES: { id: PoseName; label: string }[] = [
   { id: 'reach', label: '抬手' },
 ]
 
-const isTop = (g: Garment) => ['tee', 'shirt', 'hoodie'].includes(g.category)
+const TABS: GarmentLayer[] = ['top', 'bottom', 'onepiece', 'outer']
+
+const PHYS_MODES: { id: PhysicsMode; label: string }[] = [
+  { id: 'off', label: '静态' },
+  { id: 'hem', label: '下摆' },
+  { id: 'full', label: '全物理' },
+]
 
 function fitOf(g: Garment, bodyChest: number, bodyWaist: number) {
-  const diff = isTop(g) ? g.spec.chest - bodyChest : g.spec.waist - bodyWaist
+  const isBottom = layerOf(g.category) === 'bottom'
+  const diff = isBottom ? g.spec.waist - bodyWaist : g.spec.chest - bodyChest
   if (diff < 1) return { label: '偏紧', pct: 18, tone: 'danger' as const, note: '抬手时可能穿模，建议放大松量' }
   if (diff < 7) return { label: '贴身', pct: 42, tone: 'warn' as const, note: '贴合身体，活动范围有限' }
   if (diff < 14) return { label: '合身', pct: 68, tone: 'mint' as const, note: '标准松量，日常活动无压力' }
@@ -52,27 +60,48 @@ export default function TryOn() {
 
   const [pose, setPose] = useState<PoseName>('a')
   const [spin, setSpin] = useState(false)
-  const [tab, setTab] = useState<'top' | 'bottom'>('top')
+  const [tab, setTab] = useState<GarmentLayer>('top')
   const [poseOpen, setPoseOpen] = useState(false)
   const [capOn, setCapOn] = useState(false)
+  const [physics, setPhysics] = useState<PhysicsMode>('hem')
 
   const selected = garments.filter((g) => tryOnIds.includes(g.id))
-  const top = selected.find(isTop) ?? null
-  const bottom = selected.find((g) => !isTop(g)) ?? null
+  const top = selected.find((g) => layerOf(g.category) === 'top') ?? null
+  const bottom = selected.find((g) => layerOf(g.category) === 'bottom') ?? null
   const score = pairScore(top, bottom)
 
   const options = useMemo(
-    () => garments.filter((g) => (tab === 'top' ? isTop(g) : !isTop(g))),
+    () => garments.filter((g) => layerOf(g.category) === tab),
     [garments, tab],
   )
 
   function pick(g: Garment) {
-    const sameKind = isTop(g) ? isTop : (x: Garment) => !isTop(x)
-    const rest = tryOnIds.filter((id) => {
+    const layer = layerOf(g.category)
+    if (tryOnIds.includes(g.id)) {
+      setTryOn(tryOnIds.filter((id) => id !== g.id))
+      return
+    }
+    const layerOfId = (id: string) => {
       const item = garments.find((x) => x.id === id)
-      return item ? !sameKind(item) : true
-    })
-    setTryOn(tryOnIds.includes(g.id) ? rest : [...rest, g.id])
+      return item ? layerOf(item.category) : null
+    }
+    let keep = tryOnIds
+    if (layer === 'onepiece') {
+      // 连衣裙替换上装与下装，外套可叠穿
+      keep = keep.filter((id) => {
+        const l = layerOfId(id)
+        return l !== 'top' && l !== 'bottom' && l !== 'onepiece'
+      })
+    } else if (layer === 'top' || layer === 'bottom') {
+      // 同层替换，并与连衣裙互斥
+      keep = keep.filter((id) => {
+        const l = layerOfId(id)
+        return l !== layer && l !== 'onepiece'
+      })
+    } else if (layer === 'outer') {
+      keep = keep.filter((id) => layerOfId(id) !== 'outer')
+    }
+    setTryOn([...keep, g.id])
   }
 
   return (
@@ -87,6 +116,7 @@ export default function TryOn() {
           autoRotate={spin}
           zoom={1.2}
           cap={capOn ? { color: '#8a4a56', distressed: true } : null}
+          physics={physics}
           className="canvas-host relative z-10"
         />
 
@@ -97,18 +127,32 @@ export default function TryOn() {
           >
             <ChevronLeft size={18} />
           </button>
-          <div className="rounded-full bg-white/75 px-3.5 py-2 text-[12px] font-medium backdrop-blur-md">
-            3D 空间
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() =>
+                setPhysics((p) => (p === 'off' ? 'hem' : p === 'hem' ? 'full' : 'off'))
+              }
+              className={cn(
+                'flex h-10 items-center gap-1.5 rounded-full px-3 text-[11px] font-medium backdrop-blur-md transition-colors',
+                physics === 'off' ? 'bg-white/75 text-faint' : 'bg-white/75 text-ink',
+              )}
+            >
+              <Waves size={14} className={physics === 'full' ? 'text-accent' : ''} />
+              {PHYS_MODES.find((m) => m.id === physics)?.label}
+            </button>
+            <div className="rounded-full bg-white/75 px-3.5 py-2 text-[12px] font-medium backdrop-blur-md">
+              3D 空间
+            </div>
+            <button
+              onClick={() => setSpin((v) => !v)}
+              className={cn(
+                'grid h-10 w-10 place-items-center rounded-full backdrop-blur-md transition-colors',
+                spin ? 'bg-ink text-white' : 'bg-white/75 text-ink',
+              )}
+            >
+              <RotateCw size={16} className={spin ? 'animate-[spin_6s_linear_infinite]' : ''} />
+            </button>
           </div>
-          <button
-            onClick={() => setSpin((v) => !v)}
-            className={cn(
-              'grid h-10 w-10 place-items-center rounded-full backdrop-blur-md transition-colors',
-              spin ? 'bg-ink text-white' : 'bg-white/75 text-ink',
-            )}
-          >
-            <RotateCw size={16} className={spin ? 'animate-[spin_6s_linear_infinite]' : ''} />
-          </button>
         </div>
 
         {/* 右侧竖排：姿态 / 得分 */}
@@ -155,16 +199,16 @@ export default function TryOn() {
       <div className="relative z-20 shrink-0 rounded-t-[28px] bg-surface px-4 pb-3 pt-3 shadow-nav">
         <div className="mb-2.5 flex items-center justify-between">
           <div className="inline-flex rounded-full bg-ink/[0.055] p-1">
-            {(['top', 'bottom'] as const).map((t) => (
+            {TABS.map((t) => (
               <button
                 key={t}
                 onClick={() => setTab(t)}
                 className={cn(
-                  'rounded-full px-3.5 py-1.5 text-[12px] transition-all',
+                  'rounded-full px-3 py-1.5 text-[12px] transition-all',
                   tab === t ? 'bg-surface font-medium text-ink shadow-card' : 'text-muted',
                 )}
               >
-                {t === 'top' ? '上衣' : '下装'}
+                {LAYER_LABEL[t]}
               </button>
             ))}
           </div>
@@ -247,7 +291,9 @@ export default function TryOn() {
                       style={{ width: `${f.pct}%` }}
                     />
                   </div>
-                  <div className="mt-1 text-[10px] text-faint">{f.note}</div>
+                  <div className="mt-1 text-[10px] text-faint">
+                    {f.note} · 下摆约{hemLandmark(g.spec, body)}
+                  </div>
                 </div>
               )
             })}

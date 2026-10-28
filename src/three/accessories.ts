@@ -43,13 +43,15 @@ function buildCrown(r: number, h: number, color: string, distressed: boolean): T
   const pos = geo.attributes.position
   const n = pos.count
 
-  // 蛋形修正：前高后略扁
+  // 帽冠轮廓：半球略微拔高，顶部压平一点。
+  // 纯半球太像碗，圆锥又不像棒球帽，用幂函数比线性拉伸更接近真实版型。
   for (let i = 0; i < n; i++) {
     const x = pos.getX(i)
     const y = pos.getY(i)
     const z = pos.getZ(i)
-    const ny = y * (1.0 + 0.12 * (y / r))   // 越高越拉长
-    const nz = z * 0.95                        // 前后稍压扁
+    const u = clamp(y / r, 0, 1)
+    const ny = h * Math.pow(u, 0.84)
+    const nz = z * 0.96                        // 前后稍压扁
     pos.setXYZ(i, x, ny, nz)
   }
 
@@ -74,7 +76,7 @@ function buildCrown(r: number, h: number, color: string, distressed: boolean): T
     const ridgeH = 0.0025        // 米
     const bump = ridgeH * Math.exp(-(minD * minD) / (2 * ridgeW * ridgeW))
 
-    const t = y / (r * 1.12)   // 归一化高度
+    const t = y / h   // 归一化高度
     if (t < 0.85) {
       const fall = smooth(1 - t / 0.85)
       pos.setXYZ(i, x + (x / rr) * bump * fall, y, z + (z / rr) * bump * fall)
@@ -83,18 +85,22 @@ function buildCrown(r: number, h: number, color: string, distressed: boolean): T
 
   geo.computeVertexNormals()
 
-  // 做旧：随机顶点色噪声 + 局部 value 偏移
+  // 做旧：按顶点位置取哈希噪声 + 上下渐变。
+  // 早先用 LCG 的 rand()，但 SphereGeometry 的顶点是按纬线环排列的，
+  // LCG 相邻输出相关 → 整圈同值，帽子上出现一圈圈同心条纹。改成按位置哈希。
   const colors = new Float32Array(n * 3)
   const base = new THREE.Color(color)
-  const rand = seeded(distressed ? 42 : 0)
   for (let i = 0; i < n; i++) {
+    const x = pos.getX(i)
     const y = pos.getY(i)
-    const t = y / (r * 1.12)
+    const z = pos.getZ(i)
+    const t = clamp(y / h, 0, 1)
     let v = 1.0
     if (distressed) {
-      v += (rand() - 0.5) * 0.08          // 微噪声
-      v -= smooth(t) * 0.06               // 顶部略褪色
-      v += (1 - smooth(t)) * 0.04         // 底部边缘稍深
+      const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453
+      v += (s - Math.floor(s) - 0.5) * 0.05   // 微噪声
+      v -= smooth(t) * 0.06                   // 顶部略褪色
+      v += (1 - smooth(t)) * 0.04             // 底部边缘稍深
     }
     const c = base.clone().multiplyScalar(v)
     colors[i * 3] = c.r
@@ -116,7 +122,8 @@ function buildCrown(r: number, h: number, color: string, distressed: boolean): T
 }
 
 /* ------------------------------------------------------------------
-   Brim：扇形 disc，前缘下弯 + 侧边微翘
+   Brim：扇形 disc，前缘下弯 + 侧边微翘 + 实体厚度
+   零厚度的单面片侧看就是一张纸，所以上下各生成一层再封边。
    ------------------------------------------------------------------ */
 function buildBrim(
   innerR: number,
@@ -127,10 +134,9 @@ function buildBrim(
   const arc = Math.PI * 0.72          // 约 130°，前向扇形
   const segR = 8
   const segA = 28
+  const THICK = 0.0018                // 内缘厚度，向外缘渐薄
 
-  const vArr: number[] = []
-  const nArr: number[] = []
-  const uvArr: number[] = []
+  const grid: { x: number; y: number; z: number; s: number; t: number; half: number }[] = []
 
   for (let j = 0; j <= segR; j++) {
     const t = j / segR
@@ -147,16 +153,26 @@ function buildBrim(
       const drop = 0.018 * curve * front * t * t
       // 侧边微翘
       const sideCurl = 0.004 * Math.sin(a) * Math.sin(a) * t
-      const y = drop + sideCurl
 
-      vArr.push(x, y, z)
-      nArr.push(0, 1, 0)
-      uvArr.push(s, t)
+      grid.push({ x, y: drop + sideCurl, z, s, t, half: THICK * (1 - 0.65 * t) * 0.5 })
     }
   }
 
-  const idx: number[] = []
   const cols = segA + 1
+  const N = grid.length
+  const vArr: number[] = []
+  const uvArr: number[] = []
+
+  for (const g of grid) { vArr.push(g.x, g.y + g.half, g.z); uvArr.push(g.s, g.t) }
+  for (const g of grid) { vArr.push(g.x, g.y - g.half, g.z); uvArr.push(g.s, g.t) }
+
+  const idx: number[] = []
+  const quad = (a: number, b: number, c: number, d: number) => {
+    // a-b 与 c-d 平行；材质是 DoubleSide，绕序错了也不会黑面
+    idx.push(a, b, c, b, d, c)
+  }
+
+  // 上表面 / 下表面
   for (let j = 0; j < segR; j++) {
     for (let i = 0; i < segA; i++) {
       const a = j * cols + i
@@ -164,12 +180,25 @@ function buildBrim(
       const c = a + cols
       const d = c + 1
       idx.push(a, c, b, b, c, d)
+      idx.push(a + N, b + N, c + N, b + N, d + N, c + N)
     }
+  }
+
+  // 封边：外弧、内弧、左右两条放射边
+  for (let i = 0; i < segA; i++) {
+    const outer = segR * cols + i
+    quad(outer, outer + 1, outer + N, outer + N + 1)
+    quad(i, i + N, i + 1, i + N + 1)
+  }
+  for (let j = 0; j < segR; j++) {
+    const left = j * cols
+    quad(left, left + cols, left + N, left + cols + N)
+    const right = j * cols + segA
+    quad(right, right + N, right + cols, right + cols + N)
   }
 
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.Float32BufferAttribute(vArr, 3))
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nArr, 3))
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2))
   geo.setIndex(idx)
   geo.computeVertexNormals()
@@ -243,46 +272,64 @@ function buildSweatband(r: number, color: string): THREE.Mesh {
    Logo：近似刺绣块（非精确商标字形）
    正前「NY」风格 + 正后「MLB」风格，只做位置与色块轮廓
    ------------------------------------------------------------------ */
-function buildLogoFront(logoColor: string): THREE.Group {
+/**
+ * 把平面字块贴到球面上：字宽 2.7cm 在半径 8.9cm 的帽冠上，
+ * 直板放上去外沿会浮起 1mm 以上，所以逐个按 x 往下压。
+ */
+function wrapToCrown(g: THREE.Group, r: number, y0: number) {
+  const z0 = Math.sqrt(Math.max(1e-6, r * r - y0 * y0))
+  for (const child of g.children) {
+    const x = child.position.x
+    const y = y0 + child.position.y
+    const zs = Math.sqrt(Math.max(1e-6, r * r - x * x - y * y))
+    // 平移到球面 + 绕 x 转到与球面相切。
+    // 只补 y 方向倾角：帽冠在 logo 高度已经后仰 25°，不转会整片浮起来。
+    child.position.z += zs - z0
+    child.rotation.x = -Math.atan2(y, zs)
+  }
+}
+
+function buildLogoFront(logoColor: string, crownR: number, y0: number): THREE.Group {
   const g = new THREE.Group()
   const mat = new THREE.MeshStandardMaterial({ color: logoColor, roughness: 0.7 })
 
-  const barW = 0.0026
-  const thick = 0.0008
+  const barW = 0.0036      // 笔画宽
+  const thick = 0.0028     // 刺绣厚度（埋一半在帽冠里，露出来的部分才像绣花）
+  const H = 0.0088         // 半高（整字 17.6mm）
+  const letterW = 0.0088   // 半宽（整字 17.6mm，方字才不会被看成 И）
 
-  /* ---- N：两竖 + 一斜 ---- */
-  const nLeft = new THREE.Mesh(new THREE.BoxGeometry(barW, 0.016, thick), mat)
-  nLeft.position.set(-0.0075, 0, 0)
-  g.add(nLeft)
-
-  const nRight = new THREE.Mesh(new THREE.BoxGeometry(barW, 0.016, thick), mat)
-  nRight.position.set(-0.0045, 0, 0)
-  g.add(nRight)
-
-  // 斜笔：下端在左竖、上端在右竖，所以要往右倾（rotation.z 为负时顶向右）
-  const nDiag = new THREE.Mesh(new THREE.BoxGeometry(barW * 0.8, 0.0175, thick), mat)
-  nDiag.rotation.z = -0.36
-  nDiag.position.set(-0.006, 0, 0)
+  /* ---- N：左竖 + 右竖 + 左下到右上的斜笔 ---- */
+  const nX = -0.0105
+  for (const dx of [-letterW, letterW]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(barW, H * 2, thick), mat)
+    bar.position.set(nX + dx, 0, 0)
+    g.add(bar)
+  }
+  // 斜笔长度 = 对角线。N 的斜笔是「左上 → 右下」（\），
+  // 写成「左下 → 右上」（/）就是俄文字母 И 了。
+  const nDiag = new THREE.Mesh(
+    new THREE.BoxGeometry(barW * 0.85, Math.hypot(letterW * 2, H * 2), thick),
+    mat,
+  )
+  nDiag.rotation.z = Math.atan2(letterW * 2, H * 2)
+  nDiag.position.set(nX, 0, 0)
   g.add(nDiag)
 
   /* ---- Y：两条斜臂 + 一根竖干 ---- */
-  const yFork = 0.0055   // 分叉点高度
-  const yX = 0.0062     // 整字中心
+  const yX = 0.0105
+  const armLen = Math.hypot(letterW, H)
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(barW * 0.85, armLen, thick), mat)
+    // 顶部向外：左侧臂顶向左（正角度），右侧臂顶向右（负角度）
+    arm.rotation.z = -side * Math.atan2(letterW, H)
+    arm.position.set(yX + (side * letterW) / 2, H / 2, 0)
+    g.add(arm)
+  }
+  const stem = new THREE.Mesh(new THREE.BoxGeometry(barW, H, thick), mat)
+  stem.position.set(yX, -H / 2, 0)
+  g.add(stem)
 
-  const yArmL = new THREE.Mesh(new THREE.BoxGeometry(barW * 0.9, 0.0088, thick), mat)
-  yArmL.rotation.z = 0.72   // 顶部向左
-  yArmL.position.set(yX - 0.0027, yFork, 0)
-  g.add(yArmL)
-
-  const yArmR = new THREE.Mesh(new THREE.BoxGeometry(barW * 0.9, 0.0088, thick), mat)
-  yArmR.rotation.z = -0.72  // 顶部向右
-  yArmR.position.set(yX + 0.0027, yFork, 0)
-  g.add(yArmR)
-
-  const yStem = new THREE.Mesh(new THREE.BoxGeometry(barW, 0.0115, thick), mat)
-  yStem.position.set(yX, yFork - 0.0055, 0)
-  g.add(yStem)
-
+  wrapToCrown(g, crownR, y0)
   return g
 }
 
@@ -318,37 +365,6 @@ function buildStrap(r: number): THREE.Group {
   return g
 }
 
-/* ------------------------------------------------------------------
-   磨损破洞（distress）：用 subtractive boolean 太复杂，
-   改用局部顶点色变浅 + 小圆片（粉色内衬透出）
-   ------------------------------------------------------------------ */
-function buildDistressPatches(r: number): THREE.Group {
-  const g = new THREE.Group()
-  const pink = new THREE.MeshStandardMaterial({
-    color: '#e7b8c0',
-    roughness: 0.92,
-    side: THREE.DoubleSide,
-  })
-
-  // 前左两颗破洞
-  const h1 = new THREE.Mesh(new THREE.CircleGeometry(0.004, 12), pink)
-  h1.position.set(-0.025, r * 0.55, r * 0.78)
-  h1.lookAt(0, r * 0.55, 0)
-  g.add(h1)
-
-  const h2 = new THREE.Mesh(new THREE.CircleGeometry(0.003, 12), pink)
-  h2.position.set(-0.032, r * 0.48, r * 0.72)
-  h2.lookAt(0, r * 0.48, 0)
-  g.add(h2)
-
-  // 后右大片磨损
-  const h3 = new THREE.Mesh(new THREE.CircleGeometry(0.007, 16), pink)
-  h3.position.set(0.03, r * 0.42, -r * 0.78)
-  h3.lookAt(0, r * 0.42, 0)
-  g.add(h3)
-
-  return g
-}
 
 /* ------------------------------------------------------------------
    主入口
@@ -379,10 +395,11 @@ export function buildCap(opts: CapOptions = {}): THREE.Group {
   // 气眼
   group.add(buildEyelets(r))
 
-  // 前 logo
-  const frontLogo = buildLogoFront(o.logoColor)
-  frontLogo.position.set(0, h * 0.38, r * 0.91)
-  frontLogo.rotation.x = -0.12
+  // 前 logo：贴在帽冠球面上，位置按 y0 算出来的实际表面 z
+  const logoY = h * 0.38
+  const logoZ = Math.sqrt(Math.max(1e-6, r * r - logoY * logoY)) + 0.0004
+  const frontLogo = buildLogoFront(o.logoColor, r, logoY)
+  frontLogo.position.set(0, logoY, logoZ)
   group.add(frontLogo)
 
   // 后 logo
@@ -395,10 +412,9 @@ export function buildCap(opts: CapOptions = {}): THREE.Group {
   // 后调节带
   group.add(buildStrap(r))
 
-  // 做旧破洞
-  if (o.distressed) {
-    group.add(buildDistressPatches(r))
-  }
+  // 做旧效果全部走帽冠的顶点色噪声。
+  // 早先另外贴了几片平面圆片当破洞，实际渲染出来是浮在帽面上的浅色斑点，
+  // 既不像磨损也不贴曲面，已经去掉。
 
   return group
 }
@@ -406,23 +422,131 @@ export function buildCap(opts: CapOptions = {}): THREE.Group {
 /* ------------------------------------------------------------------
    把帽子戴到数字人头上（ClothTwin 集成用）
    ------------------------------------------------------------------ */
-export function wearCap(
-  cap: THREE.Group,
-  headCenter: THREE.Vector3,
-  headRadius: number,
-): THREE.Group {
-  cap.position.copy(headCenter)
-  cap.position.y += headRadius * 0.18   // 让帽檐自然落在额头位置
-  const s = headRadius / HEAD_R
-  cap.scale.setScalar(s)
+
+/** 帽冠在局部坐标下的高度，与 buildCap 里 h = r * 1.12 保持一致 */
+const CROWN_H = HEAD_R * 1.12
+
+/**
+ * 帽子贴合参数：从实际头部网格量出来的包围椭球。
+ *
+ * 早先只用一个 headRadius 等比缩放，但头是椭球（前后比左右长 15%~20%），
+ * 等比缩放的圆帽冠两侧被撑爆、前后却缩进头发里。改成三轴独立缩放。
+ */
+export interface HeadFit {
+  /** 帽冠赤道中心（模型空间） */
+  center: THREE.Vector3
+  /** 左右半宽 */
+  halfWidth: number
+  /** 前后半长 */
+  halfDepth: number
+  /** 头顶最高点 */
+  topY: number
+}
+
+/** 布料 + 发量余量：帽子要盖住头发，不能贴着头皮 */
+const CAP_CLEARANCE = 0.009
+
+/**
+ * 帽带高度微调：实测出来的「最宽层」略低于真实佩戴位置，
+ * 不抬一点帽檐会压到眼睛上。
+ */
+export const CAP_BAND_LIFT = 0.010
+
+export function wearCap(cap: THREE.Group, fit: HeadFit): THREE.Group {
+  const crownTop = fit.topY + CAP_CLEARANCE * 0.5 - fit.center.y
+  cap.scale.set(
+    (fit.halfWidth + CAP_CLEARANCE) / HEAD_R,
+    Math.max(0.55, crownTop / CROWN_H),
+    (fit.halfDepth + CAP_CLEARANCE) / HEAD_R,
+  )
+  cap.position.copy(fit.center)
   return cap
 }
 
-/* helper */
-function seeded(s: number) {
-  let state = s >>> 0
-  return () => {
-    state = (state * 1664525 + 1013904223) >>> 0
-    return state / 4294967296
+/**
+ * 从人体网格量出头部椭球。
+ *
+ * 做法：先找头顶最高点，只在「头骨高度范围」内按 y 分桶，
+ * 取左右最宽那一层作为帽檐所在的赤道层。分桶而不是取全体极值，
+ * 是因为下颌、脖子、斜方肌都比头骨宽，直接取 max 会被它们带偏。
+ */
+export function measureHeadFit(
+  geometry: THREE.BufferGeometry,
+  H: number,
+  fallback: HeadFit,
+): HeadFit {
+  const pos = geometry.getAttribute('position')
+  if (!pos || pos.count < 64) return fallback
+
+  let topY = -Infinity
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i)
+    if (y > topY) topY = y
   }
+  if (!Number.isFinite(topY)) return fallback
+
+  // 头骨区间：从头顶往下 1.45 倍「赤道到头顶」的高度，约到下颌线
+  const halfHead = Math.max(topY - fallback.center.y, H * 0.02)
+  const lo = topY - halfHead * 1.45
+  const maxX = H * 0.07          // 头半宽上限，用来剔掉肩膀和手臂
+
+  const BINS = 12
+  const binH = (topY - lo) / BINS || 1
+  const halfW = new Float64Array(BINS)
+  const front = new Float64Array(BINS).fill(-Infinity)
+  const back = new Float64Array(BINS).fill(Infinity)
+  const count = new Int32Array(BINS)
+
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i)
+    if (y < lo || y > topY) continue
+    const x = pos.getX(i)
+    if (Math.abs(x) > maxX) continue
+    const b = Math.min(BINS - 1, Math.max(0, Math.floor((y - lo) / binH)))
+    const ax = Math.abs(x)
+    if (ax > halfW[b]) halfW[b] = ax
+    const z = pos.getZ(i)
+    if (z > front[b]) front[b] = z
+    if (z < back[b]) back[b] = z
+    count[b]++
+  }
+
+  // 取最宽的一层；前后取邻层极值。宽度必须取 max 而不是平均——
+  // 帽子小一毫米就会陷进头里，宁可稍微宽松。
+  let best = -1
+  for (let b = 0; b < BINS; b++) {
+    if (count[b] < 6) continue
+    if (best < 0 || halfW[b] > halfW[best]) best = b
+  }
+  if (best < 0 || halfW[best] < H * 0.012) return fallback
+
+  let w = halfW[best]
+  let fz = front[best]
+  let bz = back[best]
+  for (let d = -1; d <= 1; d += 2) {
+    const b = best + d
+    if (b < 0 || b >= BINS || count[b] < 6) continue
+    if (halfW[b] > w) w = halfW[b]
+    if (front[b] > fz) fz = front[b]
+    if (back[b] < bz) bz = back[b]
+  }
+  if (!Number.isFinite(fz) || !Number.isFinite(bz)) return fallback
+
+  return {
+    center: new THREE.Vector3(0, lo + (best + 0.5) * binH + CAP_BAND_LIFT, (fz + bz) / 2),
+    halfWidth: w,
+    halfDepth: (fz - bz) / 2,
+    topY,
+  }
+}
+
+/** 释放帽子整棵子树的几何与材质（材质都是 buildCap 内新建的，可安全释放） */
+export function disposeCap(cap: THREE.Object3D) {
+  cap.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (!mesh.isMesh) return
+    mesh.geometry.dispose()
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    for (const m of mats) m.dispose()
+  })
 }

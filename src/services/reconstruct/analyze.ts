@@ -882,8 +882,13 @@ const CATEGORY_DEFAULTS: Record<Category, Partial<GarmentSpec>> = {
   tee: { length: 68, chest: 106, shoulder: 46, sleeve: 22, ease: 8, collar: 'crew' },
   shirt: { length: 74, chest: 108, shoulder: 47, sleeve: 58, ease: 9, collar: 'band' },
   hoodie: { length: 72, chest: 118, shoulder: 50, sleeve: 62, ease: 16, collar: 'hood' },
+  dress: { length: 100, chest: 92, waist: 74, hip: 98, sleeve: 20, ease: 6, collar: 'crew' },
+  coat: { length: 92, chest: 118, shoulder: 49, sleeve: 61, ease: 14, collar: 'band' },
+  // 马甲无袖：sleeve 归零，肩宽按无袖版型收窄
+  vest: { length: 60, chest: 102, shoulder: 40, sleeve: 0, ease: 6, collar: 'v' },
   pants: { length: 98, waist: 80, hip: 100, ease: 6 },
   skirt: { length: 58, waist: 70, hem: 168, pleats: 14, ease: 4 },
+  shorts: { length: 45, waist: 78, hip: 98, ease: 5 },
 }
 
 function baseSpec(category: Category): GarmentSpec {

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { TwinViewer, type PoseName } from '../three/viewer'
+import type { PhysicsMode } from '../three/cloth'
 import type { BodyParams, GarmentSpec } from '../types'
 
 interface Props {
@@ -9,6 +10,8 @@ interface Props {
   autoRotate?: boolean
   /** 相机距离系数，1 为全身取景，小于 1 更近 */
   zoom?: number
+  /** 布料物理模式，默认 hem（下摆轻摆） */
+  physics?: PhysicsMode
   className?: string
   onReady?: (viewer: TwinViewer) => void
   /** 配饰：帽子参数；不传则隐藏 */
@@ -21,6 +24,7 @@ export function TwinCanvas({
   pose = 'a',
   autoRotate = false,
   zoom = 1,
+  physics,
   className,
   onReady,
   cap,
@@ -77,6 +81,10 @@ export function TwinCanvas({
     if (cap) viewer.setCap(cap)
     else viewer.clearCap()
   }, [cap])
+
+  useEffect(() => {
+    if (viewerRef.current && physics) viewerRef.current.setPhysics(physics)
+  }, [physics])
 
   return <div ref={hostRef} className={className ?? 'canvas-host'} />
 }

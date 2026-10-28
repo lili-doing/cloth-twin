@@ -1,4 +1,13 @@
-export type Category = 'tee' | 'shirt' | 'hoodie' | 'pants' | 'skirt'
+export type Category =
+  | 'tee'
+  | 'shirt'
+  | 'hoodie'
+  | 'dress'
+  | 'coat'
+  | 'vest'
+  | 'pants'
+  | 'skirt'
+  | 'shorts'
 
 export type PatternKind = 'solid' | 'stripe' | 'check' | 'denim' | 'knit' | 'dot'
 
@@ -45,6 +54,32 @@ export interface GarmentSpec {
   patternScale: number
   material: MaterialKind
   pleats: number
+  details?: Partial<GarmentDetails>
+}
+
+/**
+ * 可见细节开关。全部可选：旧档案（IndexedDB 里已持久化的 spec）没有这个字段，
+ * 运行时按品类默认值兜底，不破坏向后兼容。
+ */
+export interface GarmentDetails {
+  /** 前中一排纽扣（衬衫/外套/马甲） */
+  buttons: boolean
+  /** 前片贴袋 */
+  pockets: boolean
+  /** 下摆罗纹收口 */
+  ribbedHem: boolean
+  /** 袖口罗纹收口 */
+  ribbedCuffs: boolean
+}
+
+/** 穿着层级：一体装与外套有独立的叠穿规则 */
+export type GarmentLayer = 'top' | 'bottom' | 'outer' | 'onepiece'
+
+export function layerOf(c: Category): GarmentLayer {
+  if (c === 'dress') return 'onepiece'
+  if (c === 'coat') return 'outer'
+  if (c === 'pants' || c === 'skirt' || c === 'shorts') return 'bottom'
+  return 'top'
 }
 
 export type IssueKind = 'stain' | 'wear' | 'tear' | 'fade' | 'loose'
@@ -183,8 +218,19 @@ export const CATEGORY_LABEL: Record<Category, string> = {
   tee: 'T 恤',
   shirt: '衬衫',
   hoodie: '卫衣',
+  dress: '连衣裙',
+  coat: '外套',
+  vest: '马甲',
   pants: '长裤',
   skirt: '半裙',
+  shorts: '短裤',
+}
+
+export const LAYER_LABEL: Record<GarmentLayer, string> = {
+  top: '上衣',
+  bottom: '下装',
+  outer: '外套',
+  onepiece: '连衣裙',
 }
 
 export const MATERIAL_LABEL: Record<MaterialKind, string> = {

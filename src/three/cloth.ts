@@ -1,0 +1,462 @@
+import * as THREE from 'three'
+import type { BodyRig } from './skeleton'
+import type { MaterialKind } from '../types'
+
+export type PhysicsMode = 'off' | 'hem' | 'full'
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+
+const STEP = 1 / 60
+
+/**
+ * 面料动态风格。物理只负责"形态表达"，不改变版型：
+ * - 轻飘面料（真丝）摆幅大、回弹快
+ * - 厚重面料（毛呢/丹宁）摆幅小、稳
+ */
+const FABRIC_STYLE: Record<
+  MaterialKind,
+  { wind: number; damp: number; stiff: number }
+> = {
+  silk: { wind: 0.8, damp: 0.958, stiff: 0.5 },
+  polyester: { wind: 0.6, damp: 0.97, stiff: 0.62 },
+  cotton: { wind: 0.5, damp: 0.976, stiff: 0.72 },
+  blend: { wind: 0.55, damp: 0.974, stiff: 0.68 },
+  wool: { wind: 0.36, damp: 0.985, stiff: 0.88 },
+  denim: { wind: 0.3, damp: 0.988, stiff: 0.94 },
+  leather: { wind: 0.26, damp: 0.99, stiff: 1 },
+}
+
+/**
+ * 衣物 Verlet 布料模拟。
+ *
+ * 设计原则（与产品语义对齐）：
+ * 1. 衣长不变——y 轴强锚定到蒙皮目标位，物理只让布料横向（x/z）摆动；
+ *    不加重力，衣服不会被"拉长"或"缩上去"。
+ * 2. 身体永远在衣服里面——躯干用 BodyRig 椭圆截面碰撞，腿区（y < crotchY）
+ *    用左右腿骨骼本地空间的圆柱碰撞：腿摆动时骨骼矩阵跟随，布料被推出。
+ * 3. 面料质感——按 MaterialKind 调整摆幅、阻尼与约束刚度。
+ *
+ * 蒙皮位置用主骨骼近似：pm = (modelInv * bone.matrixWorld * boneInverse) * local，
+ * 模拟在 model 本地坐标系进行（model 只绕 y 自转，方向语义稳定）。
+ */
+export class ClothSim {
+  private posAttr: THREE.BufferAttribute
+  private bones: THREE.Bone[]
+  private boneInv: THREE.Matrix4[]
+
+  /** 参与模拟的顶点（geometry 索引）与主骨骼 */
+  private simIdx: number[] = []
+  private mainBone: number[] = []
+  private locked: boolean[] = []
+  private edges: number[] = [] // [a, b, restLen] * 3，a/b 为 sim 槽位
+  private tmpM = new Map<number, { m: THREE.Matrix4; inv: THREE.Matrix4 }>()
+  /** 腿部碰撞用的骨骼当前 model-local 矩阵 */
+  private tmpB = new Map<number, { m: THREE.Matrix4; inv: THREE.Matrix4 }>()
+  private thighIdx: [number, number] = [-1, -1]
+  private thighAxis: [THREE.Vector3, THREE.Vector3] = [
+    new THREE.Vector3(0, -1, 0),
+    new THREE.Vector3(0, -1, 0),
+  ]
+  private thighLen: [number, number] = [1, 1]
+
+  private style: (typeof FABRIC_STYLE)[MaterialKind]
+
+  private pos: Float32Array
+  private prev: Float32Array
+  private target: Float32Array
+  private acc = 0
+  private time = Math.random() * 20
+  private initialized = false
+
+  constructor(
+    private mesh: THREE.SkinnedMesh,
+    private model: THREE.Object3D,
+    private rig: BodyRig,
+    private mode: PhysicsMode,
+    material: MaterialKind,
+  ) {
+    const geo = mesh.geometry
+    this.posAttr = geo.getAttribute('position') as THREE.BufferAttribute
+    this.bones = mesh.skeleton.bones
+    this.boneInv = mesh.skeleton.boneInverses
+    const count = this.posAttr.count
+    this.pos = new Float32Array(count * 3)
+    this.prev = new Float32Array(count * 3)
+    this.target = new Float32Array(count * 3)
+    this.style = FABRIC_STYLE[material] ?? FABRIC_STYLE.cotton
+
+    // 腿部碰撞体：thigh 骨骼本地空间里，腿轴 = shin 的相对位置（bind 时固定）
+    for (const [k, side] of ['L', 'R'].entries()) {
+      const idx = this.bones.findIndex((b) => b.name === `thigh${side}`)
+      this.thighIdx[k] = idx
+      const thigh = idx >= 0 ? this.bones[idx] : null
+      const shin = thigh?.children.find((c) => c.name === `shin${side}`)
+      if (thigh && shin) {
+        this.thighAxis[k] = shin.position.clone().normalize()
+        this.thighLen[k] = Math.max(0.1, shin.position.length())
+      }
+    }
+    this.selectVertices()
+  }
+
+  /** 选参与顶点：hem 取腰线以下且不属于手臂链的区域（裙摆/衣摆），full 取全部 */
+  private selectVertices() {
+    const geo = this.mesh.geometry
+    const skinIdx = geo.getAttribute('skinIndex') as THREE.BufferAttribute
+    const skinW = geo.getAttribute('skinWeight') as THREE.BufferAttribute
+    const pos = this.posAttr
+    const lm = this.rig.lm
+
+    for (let i = 0; i < pos.count; i++) {
+      if (this.mode === 'hem') {
+        // 几何判据比权重判据可靠：裙子权重是常量，腰部 hips 占比不保证够高
+        if (pos.getY(i) > lm.waistY + 0.02) continue
+        let best = 0
+        let bestW = -1
+        for (let k = 0; k < 4; k++) {
+          const w = skinW.getComponent(i, k)
+          if (w > bestW) {
+            bestW = w
+            best = skinIdx.getComponent(i, k)
+          }
+        }
+        const name = this.bones[best]?.name ?? ''
+        if (/^(upperArm|foreArm|hand)/.test(name)) continue
+        this.simIdx.push(i)
+        this.mainBone.push(best)
+      } else {
+        let best = 0
+        let bestW = -1
+        for (let k = 0; k < 4; k++) {
+          const w = skinW.getComponent(i, k)
+          if (w > bestW) {
+            bestW = w
+            best = skinIdx.getComponent(i, k)
+          }
+        }
+        this.simIdx.push(i)
+        this.mainBone.push(best)
+      }
+    }
+
+    // 锁定带：肩部以上永远跟随蒙皮；hem 模式把参与区顶部锁住防崩边
+    if (this.mode === 'full') {
+      this.locked = this.simIdx.map((i) => {
+        const y = pos.getY(i)
+        return y > lm.shoulderY - 0.03 || y > lm.waistY + 0.015
+      })
+    } else {
+      let maxY = -Infinity
+      for (const i of this.simIdx) maxY = Math.max(maxY, pos.getY(i))
+      const band = maxY - 0.035
+      this.locked = this.simIdx.map((i) => pos.getY(i) > band)
+    }
+
+    this.extractEdges()
+  }
+
+  /** 从三角形索引提取边约束，restLen 取 bind 位形下两点距离 */
+  private extractEdges() {
+    const geo = this.mesh.geometry
+    const index = geo.getIndex()
+    if (!index) return
+    const pos = this.posAttr
+    const slot = new Map<number, number>()
+    this.simIdx.forEach((gi, s) => slot.set(gi, s))
+    const seen = new Set<string>()
+
+    const addEdge = (a: number, b: number) => {
+      const sa = slot.get(a)
+      const sb = slot.get(b)
+      if (sa === undefined || sb === undefined || sa === sb) return
+      const key = sa < sb ? `${sa}_${sb}` : `${sb}_${sa}`
+      if (seen.has(key)) return
+      seen.add(key)
+      const rest = Math.hypot(
+        pos.getX(a) - pos.getX(b),
+        pos.getY(a) - pos.getY(b),
+        pos.getZ(a) - pos.getZ(b),
+      )
+      if (rest < 1e-5) return
+      this.edges.push(sa, sb, rest)
+    }
+
+    for (let t = 0; t < index.count; t += 3) {
+      const a = index.getX(t)
+      const b = index.getX(t + 1)
+      const c = index.getX(t + 2)
+      addEdge(a, b)
+      addEdge(b, c)
+      addEdge(c, a)
+    }
+  }
+
+  update(dt: number) {
+    if (this.simIdx.length === 0) return
+    this.acc = Math.min(this.acc + dt, STEP * 2)
+    while (this.acc >= STEP) {
+      this.acc -= STEP
+      this.step()
+    }
+  }
+
+  private step() {
+    this.time += STEP
+    this.model.updateMatrixWorld(true)
+    const modelInv = this.model.matrixWorld.clone().invert()
+
+    // 参与顶点主骨骼的 model-local 蒙皮矩阵及其逆
+    this.tmpM.clear()
+    for (const bIdx of this.mainBone) {
+      if (this.tmpM.has(bIdx)) continue
+      const bone = this.bones[bIdx]
+      if (!bone) return
+      const m = new THREE.Matrix4()
+        .multiplyMatrices(modelInv, bone.matrixWorld)
+        .multiply(this.boneInv[bIdx])
+      this.tmpM.set(bIdx, { m, inv: m.clone().invert() })
+    }
+
+    // 腿部碰撞矩阵：B = modelInv * bone.matrixWorld（骨骼当前 model-local 位形）
+    this.tmpB.clear()
+    const lm = this.rig.lm
+    for (const idx of this.thighIdx) {
+      if (idx < 0) continue
+      const bone = this.bones[idx]
+      if (!bone) continue
+      const b = new THREE.Matrix4().multiplyMatrices(modelInv, bone.matrixWorld)
+      this.tmpB.set(idx, { m: b, inv: b.clone().invert() })
+    }
+
+    const pos = this.posAttr
+    const arr = pos.array as Float32Array
+    const full = this.mode === 'full'
+    const windAmp = full ? this.style.wind : this.style.wind * 0.5
+    const wx =
+      (Math.sin(this.time * 1.15) * 0.6 + Math.sin(this.time * 2.31 + 1.7) * 0.4) * windAmp
+    const wz = Math.cos(this.time * 0.92 + 0.5) * 0.5 * windAmp
+    const damping = this.style.damp
+    const springXZ = full ? 0.05 : 0.1
+    // y 强锚定：衣长由版型决定，物理不允许改变长度
+    const springY = 0.45
+    const maxOffXZ = full ? 0.075 : 0.05
+    const maxOffY = 0.022
+
+    for (let s = 0; s < this.simIdx.length; s++) {
+      const gi = this.simIdx[s]
+      const { m } = this.tmpM.get(this.mainBone[s])!
+      const lx = arr[gi * 3]
+      const ly = arr[gi * 3 + 1]
+      const lz = arr[gi * 3 + 2]
+      // 蒙皮目标位（model 本地）
+      const e = m.elements
+      const tx = e[0] * lx + e[4] * ly + e[8] * lz + e[12]
+      const ty = e[1] * lx + e[5] * ly + e[9] * lz + e[13]
+      const tz = e[2] * lx + e[6] * ly + e[10] * lz + e[14]
+
+      const i3 = gi * 3
+      if (!this.initialized) {
+        this.pos[i3] = tx
+        this.pos[i3 + 1] = ty
+        this.pos[i3 + 2] = tz
+        this.prev[i3] = tx
+        this.prev[i3 + 1] = ty
+        this.prev[i3 + 2] = tz
+      }
+      this.target[i3] = tx
+      this.target[i3 + 1] = ty
+      this.target[i3 + 2] = tz
+    }
+    this.initialized = true
+
+    // Verlet 积分（锁定顶点直接跟随目标；无重力，y 由强锚定维持）
+    for (let s = 0; s < this.simIdx.length; s++) {
+      const gi = this.simIdx[s]
+      const i3 = gi * 3
+      if (this.locked[s]) {
+        this.pos[i3] = this.target[i3]
+        this.pos[i3 + 1] = this.target[i3 + 1]
+        this.pos[i3 + 2] = this.target[i3 + 2]
+        this.prev[i3] = this.pos[i3]
+        this.prev[i3 + 1] = this.pos[i3 + 1]
+        this.prev[i3 + 2] = this.pos[i3 + 2]
+        continue
+      }
+      const vx = (this.pos[i3] - this.prev[i3]) * damping
+      const vy = (this.pos[i3 + 1] - this.prev[i3 + 1]) * damping
+      const vz = (this.pos[i3 + 2] - this.prev[i3 + 2]) * damping
+      this.prev[i3] = this.pos[i3]
+      this.prev[i3 + 1] = this.pos[i3 + 1]
+      this.prev[i3 + 2] = this.pos[i3 + 2]
+      this.pos[i3] += vx + wx * STEP * STEP
+      this.pos[i3 + 1] += vy
+      this.pos[i3 + 2] += vz + wz * STEP * STEP
+      // 锚定弹簧：xz 弱（允许飘动），y 强（衣长不变）
+      this.pos[i3] += (this.target[i3] - this.pos[i3]) * springXZ
+      this.pos[i3 + 1] += (this.target[i3 + 1] - this.pos[i3 + 1]) * springY
+      this.pos[i3 + 2] += (this.target[i3 + 2] - this.pos[i3 + 2]) * springXZ
+    }
+
+    // 边约束：保持面料不被过度拉伸，full 模式是主要形状保持力
+    const iterations = full ? 2 : 1
+    const stiff = this.style.stiff * (full ? 0.9 : 0.35)
+    for (let it = 0; it < iterations; it++) {
+      for (let e = 0; e < this.edges.length; e += 3) {
+        const ia = this.simIdx[this.edges[e]] * 3
+        const ib = this.simIdx[this.edges[e + 1]] * 3
+        const rest = this.edges[e + 2]
+        const la = this.locked[this.edges[e]]
+        const lb = this.locked[this.edges[e + 1]]
+        if (la && lb) continue
+        let dx = this.pos[ib] - this.pos[ia]
+        let dy = this.pos[ib + 1] - this.pos[ia + 1]
+        let dz = this.pos[ib + 2] - this.pos[ia + 2]
+        const d = Math.hypot(dx, dy, dz)
+        if (d < 1e-6) continue
+        const corr = ((d - rest) / d) * stiff
+        dx *= corr
+        dy *= corr
+        dz *= corr
+        if (!la) {
+          const f = lb ? 1 : 0.5
+          this.pos[ia] += dx * f
+          this.pos[ia + 1] += dy * f
+          this.pos[ia + 2] += dz * f
+        }
+        if (!lb) {
+          const f = la ? 1 : 0.5
+          this.pos[ib] -= dx * f
+          this.pos[ib + 1] -= dy * f
+          this.pos[ib + 2] -= dz * f
+        }
+      }
+    }
+
+    // 位移上限（分轴：y 收得紧，xz 允许摆）+ 解析碰撞 + 地面
+    for (let s = 0; s < this.simIdx.length; s++) {
+      if (this.locked[s]) continue
+      const i3 = this.simIdx[s] * 3
+      // xz 偏移上限
+      let dx = this.pos[i3] - this.target[i3]
+      let dz = this.pos[i3 + 2] - this.target[i3 + 2]
+      const offXZ = Math.hypot(dx, dz)
+      if (offXZ > maxOffXZ) {
+        const k = maxOffXZ / offXZ
+        this.pos[i3] = this.target[i3] + dx * k
+        this.pos[i3 + 2] = this.target[i3 + 2] + dz * k
+      }
+      // y 偏移上限：衣长不允许被物理改变
+      const offY = this.pos[i3 + 1] - this.target[i3 + 1]
+      if (Math.abs(offY) > maxOffY) {
+        this.pos[i3 + 1] = this.target[i3 + 1] + Math.sign(offY) * maxOffY
+      }
+      this.resolveBody(i3, lm)
+      if (this.pos[i3 + 1] < 0.015) this.pos[i3 + 1] = 0.015
+    }
+
+    // 写回 geometry：pos_local = Minv * pm
+    for (let s = 0; s < this.simIdx.length; s++) {
+      const gi = this.simIdx[s]
+      const { inv } = this.tmpM.get(this.mainBone[s])!
+      const e = inv.elements
+      const px = this.pos[gi * 3]
+      const py = this.pos[gi * 3 + 1]
+      const pz = this.pos[gi * 3 + 2]
+      arr[gi * 3] = e[0] * px + e[4] * py + e[8] * pz + e[12]
+      arr[gi * 3 + 1] = e[1] * px + e[5] * py + e[9] * pz + e[13]
+      arr[gi * 3 + 2] = e[2] * px + e[6] * py + e[10] * pz + e[14]
+    }
+    pos.needsUpdate = true
+    this.mesh.geometry.computeVertexNormals()
+  }
+
+  /**
+   * 身体碰撞：身体永远在衣服里面。
+   * - 躯干（y > crotchY）：BodyRig 椭圆截面，点到中轴归一化距离 < 1 视为穿入
+   * - 腿区（y <= crotchY）：左右腿各一根圆柱，在 thigh 骨骼本地空间求解——
+   *   骨骼本地系随走路摆动，圆柱天然跟随腿部动作
+   * 两侧腿都检测，修正穿透更深的一侧。
+   */
+  private resolveBody(i3: number, lm: BodyRig['lm']) {
+    const y = this.pos[i3 + 1]
+    if (y > lm.crotchY + 0.02) {
+      // 躯干椭圆
+      const r = this.rig.radiusAt(clamp(y, lm.crotchY, lm.neckY))
+      const rx = r.rx + 0.012
+      const rz = r.rz + 0.012
+      const d = Math.hypot(this.pos[i3] / rx, this.pos[i3 + 2] / rz)
+      if (d < 1) {
+        this.pos[i3] *= 1 / d
+        this.pos[i3 + 2] *= 1 / d
+      }
+      return
+    }
+    if (y < lm.crotchY - 0.45) return
+
+    const H = lm.H
+    const build = this.rig.params.build
+    const thighR = 0.058 * H * (1 + build * 0.14)
+    const kneeR = 0.036 * H
+    const ankleR = 0.03 * H
+    let bestDepth = 0
+    let fixX = 0
+    let fixZ = 0
+
+    for (let k = 0; k < 2; k++) {
+      const idx = this.thighIdx[k]
+      const entry = this.tmpB.get(idx)
+      if (!entry) continue
+      // model-local → thigh 骨骼本地
+      const e = entry.inv.elements
+      const px = this.pos[i3]
+      const py = this.pos[i3 + 1]
+      const pz = this.pos[i3 + 2]
+      const lx = e[0] * px + e[4] * py + e[8] * pz + e[12]
+      const ly = e[1] * px + e[5] * py + e[9] * pz + e[13]
+      const lz = e[2] * px + e[6] * py + e[10] * pz + e[14]
+      const axis = this.thighAxis[k]
+      const t = clamp(lx * axis.x + ly * axis.y + lz * axis.z, 0, this.thighLen[k] * 1.35)
+      // 轴上最近点
+      const cx = axis.x * t
+      const cy = axis.y * t
+      const cz = axis.z * t
+      // 半径随腿形收窄：髋 → 膝 → 踝
+      const tn = t / this.thighLen[k]
+      const r =
+        (tn <= 1 ? thighR + (kneeR - thighR) * tn : kneeR + (ankleR - kneeR) * (tn - 1) / 0.35) +
+        0.015
+      let ox = lx - cx
+      let oy = ly - cy
+      let oz = lz - cz
+      const d = Math.hypot(ox, oy, oz)
+      if (d >= r) continue
+      const depth = 1 - d / r
+      if (depth <= bestDepth) continue
+      bestDepth = depth
+      // 推到圆柱表面（骨骼本地），再变换回 model 本地
+      const s = r / (d || 1e-6)
+      ox *= s
+      oy *= s
+      oz *= s
+      const nx = cx + ox
+      const ny = cy + oy
+      const nz = cz + oz
+      const me = entry.m.elements
+      const fx = me[0] * nx + me[4] * ny + me[8] * nz + me[12]
+      const fy = me[1] * nx + me[5] * ny + me[9] * nz + me[13]
+      const fz = me[2] * nx + me[6] * ny + me[10] * nz + me[14]
+      fixX = fx - this.pos[i3]
+      fixZ = fz - this.pos[i3 + 2]
+      // 碰撞不改变 y（衣长语义），只横向推
+      void fy
+    }
+    if (bestDepth > 0) {
+      this.pos[i3] += fixX
+      this.pos[i3 + 2] += fixZ
+    }
+  }
+
+  dispose() {
+    // 位置与法线随 geometry 一起由 viewer 释放，这里无需额外清理
+  }
+}

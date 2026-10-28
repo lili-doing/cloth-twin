@@ -14,8 +14,8 @@ import { useStore } from '../store/useStore'
 import { TwinCanvas } from '../components/TwinCanvas'
 import { Timeline } from '../components/Timeline'
 import { Badge, Button, Card, Empty, Field, HealthRing, SectionTitle, inputCls } from '../components/ui'
-import { CATEGORY_LABEL, MATERIAL_LABEL, PATTERN_LABEL, type IssueKind } from '../types'
-import { dateTime, daysAgo, money, uid } from '../lib/utils'
+import { CATEGORY_LABEL, MATERIAL_LABEL, PATTERN_LABEL, layerOf, type IssueKind } from '../types'
+import { dateTime, daysAgo, hemLandmark, money, uid } from '../lib/utils'
 
 const ISSUE_LABEL: Record<IssueKind, string> = {
   stain: '污渍',
@@ -49,8 +49,8 @@ export default function GarmentDetail() {
   }
 
   const spec = garment.spec
-  const isTop = ['tee', 'shirt', 'hoodie'].includes(spec.category)
-  const fit = isTop ? spec.chest - body.chest : spec.waist - body.waist
+  const isBottom = layerOf(spec.category) === 'bottom'
+  const fit = isBottom ? spec.waist - body.waist : spec.chest - body.chest
 
   function submitIssue() {
     if (!issue.region.trim()) return
@@ -83,6 +83,7 @@ export default function GarmentDetail() {
         <div className="pointer-events-none absolute inset-x-4 bottom-3 z-20 flex flex-wrap gap-1.5">
           {[
             ['衣长', `${spec.length} cm`],
+            ['下摆落点', hemLandmark(spec, body)],
             ['胸围', `${spec.chest} cm`],
             ['松量', `${spec.ease} cm`],
             ['与身体差', `${fit >= 0 ? '+' : ''}${fit} cm`],

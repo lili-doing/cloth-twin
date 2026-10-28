@@ -6,7 +6,8 @@ import { buildMannequin } from './mannequin'
 import { buildRealBody, getCachedBodyTemplate, loadBodyTemplate, type BodyTemplate } from './body'
 import { buildGarment } from './garment'
 import { createFabricMaterial, mannequinMaterial } from './fabric'
-import { buildCap, wearCap } from './accessories'
+import { buildCap, disposeCap, measureHeadFit, wearCap, type HeadFit } from './accessories'
+import { ClothSim, type PhysicsMode } from './cloth'
 import type { BodyParams, GarmentSpec } from '../types'
 
 export type PoseName = 'a' | 't' | 'walk' | 'reach'
@@ -54,7 +55,21 @@ export class TwinViewer {
   private bodyToken = 0
   private garments: THREE.SkinnedMesh[] = []
   private cap: THREE.Group | null = null
+  /** 帽子的原始参数，用于换身材后重建 */
+  private capOpts: { color?: string; distressed?: boolean } | null = null
+  /** 头骨骨骼：帽子挂在这上面，摆姿势时跟着头转 */
+  private headBone: THREE.Bone | null = null
+  /** 头发网格：戴帽子时把帽带以上的部分裁掉，否则发型会从帽冠里穿出来 */
+  private hairMesh: THREE.Mesh | null = null
+  private capClipOn = false
+  /** 帽带高度（模型空间 y），头发裁剪面就落在这里 */
+  private capBandY = 0
+  private readonly clipLocal = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0)
+  private readonly clipWorld = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0)
+  private garmentSpecs: GarmentSpec[] = []
   private specs: GarmentSpec[] = []
+  private sims: ClothSim[] = []
+  private physics: PhysicsMode = 'hem'
   private poseTargets = new Map<string, THREE.Euler>()
   private clock = new THREE.Clock()
   private raf = 0
@@ -75,6 +90,8 @@ export class TwinViewer {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    // 戴帽子时要用裁剪面切掉头发上半部分，必须开局部裁剪
+    this.renderer.localClippingEnabled = true
 
     this.camera = new THREE.PerspectiveCamera(30, 1, 0.1, 30)
     this.camera.position.set(0.2, 1.15, 3.6)
@@ -154,6 +171,8 @@ export class TwinViewer {
     this.upgradeBody()
 
     this.rebuildGarments()
+    // 换身材后按新头围把帽子重新戴上
+    if (this.capOpts) this.setCap(this.capOpts)
     this.applyPoseInstant()
   }
 
@@ -181,7 +200,10 @@ export class TwinViewer {
       this.body.geometry.dispose()
     }
     this.body = mesh
+    this.hairMesh = (mesh.children.find((c) => c.name === 'hair') as THREE.Mesh | undefined) ?? null
     this.model.add(mesh)
+    // 写实人体的头比人台大一圈，换完之后帽子必须重新量、重新戴
+    this.placeCap()
   }
 
   setGarments(specs: GarmentSpec[]) {
@@ -195,30 +217,136 @@ export class TwinViewer {
       g.geometry.dispose()
     }
     this.garments = []
+    this.garmentSpecs = []
     if (!this.rig) return
     for (const spec of this.specs) {
-      const mesh = buildGarment(this.rig, spec, createFabricMaterial(spec))
-      mesh.bind(this.rig.skeleton, new THREE.Matrix4())
-      this.garments.push(mesh)
-      this.model.add(mesh)
+      const meshes = buildGarment(this.rig, spec, createFabricMaterial(spec))
+      for (const mesh of meshes) {
+        mesh.bind(this.rig.skeleton, new THREE.Matrix4())
+        this.garments.push(mesh)
+        this.garmentSpecs.push(spec)
+        this.model.add(mesh)
+      }
+    }
+    this.rebuildCloth()
+  }
+
+  /** 布料物理模式：off 关闭 / hem 下摆轻摆 / full 全物理模拟 */
+  setPhysics(mode: PhysicsMode) {
+    if (this.physics === mode) return
+    this.physics = mode
+    this.rebuildCloth()
+  }
+
+  getPhysics(): PhysicsMode {
+    return this.physics
+  }
+
+  private rebuildCloth() {
+    for (const s of this.sims) s.dispose()
+    this.sims = []
+    if (!this.rig || this.physics === 'off') return
+    for (const [i, g] of this.garments.entries()) {
+      const spec = this.garmentSpecs[i]
+      if (!spec) continue
+      this.sims.push(new ClothSim(g, this.model, this.rig, this.physics, spec.material))
     }
   }
 
   setCap(opts?: { color?: string; distressed?: boolean }) {
-    this.clearCap()
+    // 记住参数：改身材会重建整个模型，帽子需要按新头围重新戴上
+    this.capOpts = opts ?? {}
+    this.removeCapMesh()
     if (!this.rig) return
-    const c = buildCap(opts)
-    const head = new THREE.Vector3(0, this.rig.lm.headCenterY, 0)
-    wearCap(c, head, this.rig.lm.headR)
-    this.cap = c
-    this.model.add(c)
+    this.cap = buildCap(this.capOpts)
+    this.placeCap()
   }
 
   clearCap() {
-    if (this.cap) {
-      this.model.remove(this.cap)
-      this.cap = null
+    this.capOpts = null
+    this.removeCapMesh()
+  }
+
+  /**
+   * 把帽子按实测头型套上去，并挂到头骨上。
+   *
+   * 挂在头骨（而不是 this.model）有两个好处：摆姿势时帽子跟着头转；
+   * 头骨静止时朝向与世界轴一致，所以局部偏移就是「模型空间位置 - 头骨原点」。
+   */
+  private placeCap() {
+    const cap = this.cap
+    const rig = this.rig
+    if (!cap || !rig) return
+
+    const fit = this.headFit()
+    wearCap(cap, fit)
+
+    const idx = rig.boneIndex.get('head')
+    this.headBone = idx === undefined ? null : rig.bones[idx]
+    if (this.headBone) {
+      cap.position.sub(new THREE.Vector3(0, rig.lm.headCenterY, 0))
+      if (cap.parent !== this.headBone) this.headBone.add(cap)
+    } else if (cap.parent !== this.model) {
+      this.model.add(cap)
     }
+
+    // 帽带以下 8mm 处切掉头发：剪口藏在帽檐里，下面自然露出鬓角和发尾
+    this.capBandY = fit.center.y - 0.008
+    this.syncCapClip()
+  }
+
+  /** 头部椭球：优先实测网格，测不到就退回骨架的假设值 */
+  private headFit(): HeadFit {
+    const lm = this.rig!.lm
+    const fallback: HeadFit = {
+      center: new THREE.Vector3(0, lm.headCenterY, 0),
+      halfWidth: lm.headR,
+      halfDepth: lm.headR * 1.12,
+      topY: lm.headCenterY + lm.headR * 1.15,
+    }
+    if (!this.body) return fallback
+    return measureHeadFit(this.body.geometry, lm.H, fallback)
+  }
+
+  /**
+   * 戴帽子时把头发沿水平面裁掉上半部分。
+   *
+   * 发型（这里是一顶及肩的 bob）体积比头骨大得多，帽冠是半球、
+   * 发顶却是平的，无论把帽子放多大都会从顶部穿出来——真实世界靠压头发解决，
+   * 这里用裁剪面做同样的事：帽带以上不画。
+   */
+  private syncCapClip() {
+    const hair = this.hairMesh
+    if (!hair) return
+    const mat = hair.material as THREE.Material
+
+    if (!this.cap || !this.headBone) {
+      if (this.capClipOn) {
+        mat.clippingPlanes = null
+        mat.needsUpdate = true
+        this.capClipOn = false
+      }
+      return
+    }
+
+    // 头骨静止时朝向与世界轴一致，局部平面就是 y = capBandY - headCenterY
+    this.clipLocal.constant = this.capBandY - this.rig!.lm.headCenterY
+    this.headBone.updateWorldMatrix(true, false)
+    this.clipWorld.copy(this.clipLocal).applyMatrix4(this.headBone.matrixWorld)
+
+    if (!this.capClipOn) {
+      mat.clippingPlanes = [this.clipWorld]
+      mat.needsUpdate = true
+      this.capClipOn = true
+    }
+  }
+
+  private removeCapMesh() {
+    if (!this.cap) return
+    this.cap.parent?.remove(this.cap)
+    disposeCap(this.cap)
+    this.cap = null
+    this.syncCapClip()
   }
 
   setPose(name: PoseName) {
@@ -260,11 +388,16 @@ export class TwinViewer {
   }
 
   private clearModel() {
+    for (const s of this.sims) s.dispose()
+    this.sims = []
     for (const g of this.garments) {
       this.model.remove(g)
       g.geometry.dispose()
     }
     this.garments = []
+    this.garmentSpecs = []
+    this.removeCapMesh()
+    this.hairMesh = null
     if (this.body) {
       this.model.remove(this.body)
       this.body.geometry.dispose()
@@ -293,9 +426,12 @@ export class TwinViewer {
       this.raf = requestAnimationFrame(loop)
       const dt = Math.min(0.05, this.clock.getDelta())
       this.applyPose(dt)
+      // 裁剪面要跟着头骨走，否则一转头头发就从切口里冒出来
+      if (this.capClipOn) this.syncCapClip()
       if (this.autoRotate) {
         this.model.rotation.y += dt * 0.35
       }
+      for (const sim of this.sims) sim.update(dt)
       this.controls.update()
       this.renderer.render(this.scene, this.camera)
     }
