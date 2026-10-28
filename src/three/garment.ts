@@ -32,13 +32,21 @@ function makeRing(
   return { indices, points }
 }
 
+/**
+ * 面料与皮肤的最小间隙（米，半径方向）。
+ * 只用来避免衣物与人体 z-fighting，不参与「松量」——spec.ease 才是成衣胸围
+ * 与身体胸围的差。早先这里用 0.014（1.4cm/侧），会让椭圆周长凭空多出约
+ * 8.8cm：界面报告 106cm 的胸围，网格实际是 114cm，相当于虚报了一个尺码。
+ */
+const FABRIC_CLEARANCE = 0.002
+
 /** 衣物截面半径：人体半径 + 松量，腰线以下转为盖过下装的垂坠轮廓 */
 function garmentRadius(rig: BodyRig, spec: GarmentSpec, y: number) {
   const lm = rig.lm
   const ease = spec.ease / 100 / (2 * Math.PI)
   const body = rig.radiusAt(y)
-  const baseRx = body.rx + ease + 0.014
-  const baseRz = body.rz + ease + 0.014
+  const baseRx = body.rx + ease + FABRIC_CLEARANCE
+  const baseRz = body.rz + ease + FABRIC_CLEARANCE
   // 上衣要压在下装外面。松量小的上衣（真丝衬衫 4cm）单独靠 ease 盖不住宽松牛仔裤，
   // 所以腰线以下给一个与自身松量无关的最小垂坠量。
   const drapeEase = Math.max(ease, 0.02)

@@ -3,8 +3,11 @@ import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Camera, Check, ImagePlus, Loader2, Sparkles, X } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { TwinCanvas } from '../components/TwinCanvas'
+import { ReconstructReport, specFromReconstruction } from '../components/ReconstructReport'
 import { Badge, Button, Card, Field, SectionTitle, Slider, inputCls } from '../components/ui'
-import { dominantColor, fileToCompressedDataUrl } from '../lib/image'
+import { fileToCompressedDataUrl } from '../lib/image'
+import { reconstructGarmentFromPhoto } from '../services/reconstruct'
+import type { GarmentReconstruction, PhotoKind } from '../services/reconstruct'
 import { uid } from '../lib/utils'
 import {
   CATEGORY_LABEL,
@@ -69,6 +72,11 @@ export default function GarmentNew() {
   const [photo, setPhoto] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [spec, setSpec] = useState<GarmentSpec>(baseSpec)
+  const [photoKind, setPhotoKind] = useState<PhotoKind>('flat')
+  const [knownLength, setKnownLength] = useState('')
+  const [result, setResult] = useState<GarmentReconstruction | null>(null)
+  const [applied, setApplied] = useState(false)
+  const [reconError, setReconError] = useState<string | null>(null)
   const [meta, setMeta] = useState({
     name: '',
     brand: '',
@@ -87,16 +95,46 @@ export default function GarmentNew() {
     if (!meta.name) setMeta((m) => ({ ...m, name: `新建${CATEGORY_LABEL[c]}` }))
   }
 
+  /** 重新分析当前照片；改尺码/衣长/照片类型后都会走这里 */
+  async function analyze(dataUrl: string, kind: PhotoKind, lengthCm: string, sizeLabel: string) {
+    setBusy(true)
+    setReconError(null)
+    setApplied(false)
+    try {
+      const next = await reconstructGarmentFromPhoto(dataUrl, {
+        photoKind: kind,
+        body,
+        sizeLabel,
+        categoryHint: spec.category === 'tee' ? undefined : spec.category,
+        knownLengthCm: Number(lengthCm) > 10 ? Number(lengthCm) : undefined,
+        personHeightCm: kind === 'worn' ? body.height : undefined,
+        workWidth: 180,
+      })
+      setResult(next)
+    } catch (err) {
+      setResult(null)
+      setReconError(err instanceof Error ? err.message : '分析失败，请换一张照片')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function onFile(file: File) {
     setBusy(true)
     try {
       const dataUrl = await fileToCompressedDataUrl(file, 900)
       setPhoto(dataUrl)
-      const color = await dominantColor(dataUrl)
-      patch({ color })
+      await analyze(dataUrl, photoKind, knownLength, meta.sizeLabel)
     } finally {
       setBusy(false)
     }
+  }
+
+  function applyResult() {
+    if (!result) return
+    setSpec((s) => specFromReconstruction(s, result))
+    if (!meta.name) setMeta((m) => ({ ...m, name: `新建${CATEGORY_LABEL[result.category.value]}` }))
+    setApplied(true)
   }
 
   const canNext = step === 1 ? true : step === 2 ? true : meta.name.trim().length > 0
@@ -175,7 +213,7 @@ export default function GarmentNew() {
           <div className="space-y-5">
             <SectionTitle
               title="拍一张衣服的照片"
-              desc="平铺正面图效果最好；也可以跳过照片，直接用参数生成"
+              desc="平铺正面图最准；上身照也能用，但会被身体遮挡一部分版型"
             />
             <input
               ref={fileRef}
@@ -188,24 +226,62 @@ export default function GarmentNew() {
               }}
             />
 
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { id: 'flat' as PhotoKind, title: '平铺 / 挂拍', hint: '能读出袖型、下摆、分腿' },
+                  { id: 'worn' as PhotoKind, title: '真人上身', hint: '按你的身高换算尺寸' },
+                ]
+              ).map((k) => (
+                <button
+                  key={k.id}
+                  onClick={() => {
+                    setPhotoKind(k.id)
+                    if (photo) analyze(photo, k.id, knownLength, meta.sizeLabel)
+                  }}
+                  className={cn(
+                    'rounded-xl border px-3 py-2.5 text-left transition-colors',
+                    photoKind === k.id ? 'border-ink bg-ink text-white' : 'border-line bg-surface hover:border-ink/30',
+                  )}
+                >
+                  <div className="text-[12.5px] font-medium">{k.title}</div>
+                  <div className={cn('mt-0.5 text-[10px]', photoKind === k.id ? 'text-white/60' : 'text-faint')}>
+                    {k.hint}
+                  </div>
+                </button>
+              ))}
+            </div>
+
             {photo ? (
               <div className="relative overflow-hidden rounded-2xl border border-line bg-surface">
                 <img src={photo} alt="衣物" className="max-h-[420px] w-full object-contain" />
                 <button
-                  onClick={() => setPhoto(null)}
+                  onClick={() => {
+                    setPhoto(null)
+                    setResult(null)
+                  }}
                   className="absolute right-3 top-3 grid h-7 w-7 place-items-center rounded-full bg-ink/70 text-white backdrop-blur"
                 >
                   <X size={13} />
                 </button>
                 <div className="flex items-center justify-between border-t border-line px-4 py-3">
                   <div className="flex items-center gap-2 text-[12px] text-muted">
-                    <Sparkles size={13} className="text-accent" />
-                    已提取主色
-                    <span
-                      className="inline-block h-4 w-4 rounded border border-line"
-                      style={{ background: spec.color }}
-                    />
-                    <span className="tabular text-[11px] text-faint">{spec.color}</span>
+                    {busy ? (
+                      <>
+                        <Loader2 size={13} className="animate-spin text-accent" />
+                        正在分析轮廓…
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles size={13} className="text-accent" />
+                        已提取主色
+                        <span
+                          className="inline-block h-4 w-4 rounded border border-line"
+                          style={{ background: spec.color }}
+                        />
+                        <span className="tabular text-[11px] text-faint">{spec.color}</span>
+                      </>
+                    )}
                   </div>
                   <Button variant="ghost" size="sm" onClick={() => fileRef.current?.click()}>
                     重拍
@@ -223,9 +299,51 @@ export default function GarmentNew() {
               </button>
             )}
 
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="尺码" hint="作为绝对尺寸的锚点">
+                <select
+                  value={meta.sizeLabel}
+                  onChange={(e) => {
+                    const v = e.target.value
+                    setMeta((m) => ({ ...m, sizeLabel: v }))
+                    if (photo) analyze(photo, photoKind, knownLength, v)
+                  }}
+                  className={inputCls}
+                >
+                  {['XS', 'S', 'M', 'L', 'XL', 'XXL'].map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="衣长（可选）" hint="填了就优先用它定比例尺">
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  value={knownLength}
+                  placeholder="例如 68"
+                  onChange={(e) => setKnownLength(e.target.value)}
+                  onBlur={() => {
+                    if (photo) analyze(photo, photoKind, knownLength, meta.sizeLabel)
+                  }}
+                  className={inputCls}
+                />
+              </Field>
+            </div>
+
+            {reconError && (
+              <div className="rounded-xl bg-danger/10 px-4 py-3 text-[11.5px] leading-relaxed text-danger">
+                {reconError}
+              </div>
+            )}
+
+            {result && (
+              <ReconstructReport result={result} onApply={applyResult} applied={applied} />
+            )}
+
             <div className="rounded-xl bg-paper p-4 text-[11.5px] leading-relaxed text-muted">
-              照片在这里的作用是提取<strong className="font-medium text-ink">主色与图案基调</strong>，
-              真正的几何来自下一步的参数化版型。单张平铺照无法还原背面与内里，所以我们不假装能。
+              照片被用来<strong className="font-medium text-ink">量轮廓</strong>：平铺宽高比、袖展、分腿空档、
+              主色与图案。绝对尺寸来自你填的衣长或尺码表——单张照片没有比例尺，我们不假装有。
+              每个数字旁边都标了依据与置信度，低置信度的项请对照尺码表核对。
             </div>
           </div>
         )}

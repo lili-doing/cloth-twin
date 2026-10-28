@@ -1,11 +1,14 @@
 import { useRef, useState } from 'react'
-import { Camera, Check, Loader2, RotateCcw, Sparkles, Upload } from 'lucide-react'
+import { Camera, Loader2, RotateCcw } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { TwinCanvas } from '../components/TwinCanvas'
+import { BodyFitReport } from '../components/BodyFitReport'
 import { PageHeader } from '../components/Shell'
-import { Badge, Button, Progress, SectionTitle, Slider } from '../components/ui'
+import { Button, SectionTitle, Slider, inputCls } from '../components/ui'
 import { BODY_PRESETS } from '../data/seed'
-import { estimateBodyFromImage, fileToCompressedDataUrl, type BodyEstimate } from '../lib/image'
+import { fileToCompressedDataUrl } from '../lib/image'
+import { fitBodyFromMeasurements, fitBodyFromPhoto } from '../services/reconstruct'
+import type { BodyFitResult } from '../services/reconstruct'
 import type { PoseName } from '../three/viewer'
 import { cn } from '../lib/utils'
 
@@ -14,6 +17,12 @@ const POSES: { id: PoseName; label: string }[] = [
   { id: 't', label: 'T 型' },
   { id: 'walk', label: '行走' },
   { id: 'reach', label: '抬手' },
+]
+
+const PRESETS = [
+  { id: 'slim' as const, label: '偏瘦' },
+  { id: 'regular' as const, label: '标准' },
+  { id: 'strong' as const, label: '健壮' },
 ]
 
 function sizeFromChest(chest: number) {
@@ -32,19 +41,47 @@ export default function BodyPage() {
   const [pose, setPose] = useState<PoseName>('a')
   const [spin, setSpin] = useState(false)
   const [photo, setPhoto] = useState<string | null>(null)
-  const [estimate, setEstimate] = useState<BodyEstimate | null>(null)
+  const [estimate, setEstimate] = useState<BodyFitResult | null>(null)
   const [busy, setBusy] = useState(false)
   const [applied, setApplied] = useState(false)
+  const [weight, setWeight] = useState('')
+  const [preset, setPreset] = useState<'slim' | 'regular' | 'strong'>('regular')
+  const [known, setKnown] = useState({ chest: '', waist: '', hip: '' })
   const inputRef = useRef<HTMLInputElement>(null)
 
-  async function onFile(file: File) {
+  function knownPatch() {
+    const out: { chest?: number; waist?: number; hip?: number } = {}
+    const c = Number(known.chest)
+    const w = Number(known.waist)
+    const h = Number(known.hip)
+    if (c > 40) out.chest = c
+    if (w > 30) out.waist = w
+    if (h > 40) out.hip = h
+    return out
+  }
+
+  async function runFit(dataUrl: string | null) {
     setBusy(true)
     setApplied(false)
     try {
+      const input = {
+        heightCm: body.height,
+        weightKg: Number(weight) > 20 ? Number(weight) : undefined,
+        preset,
+        known: knownPatch(),
+      }
+      setEstimate(dataUrl ? await fitBodyFromPhoto(dataUrl, input) : fitBodyFromMeasurements(input))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function onFile(file: File) {
+    setBusy(true)
+    try {
       const dataUrl = await fileToCompressedDataUrl(file, 720)
       setPhoto(dataUrl)
-      const est = await estimateBodyFromImage(dataUrl)
-      setEstimate(est)
+      await runFit(dataUrl)
     } finally {
       setBusy(false)
     }
@@ -52,13 +89,16 @@ export default function BodyPage() {
 
   function applyEstimate() {
     if (!estimate) return
+    const p = estimate.params
     updateBody({
-      height: estimate.height,
-      chest: estimate.chest,
-      waist: estimate.waist,
-      hip: estimate.hip,
-      shoulder: estimate.shoulder,
-      build: estimate.build,
+      height: p.height,
+      chest: p.chest,
+      waist: p.waist,
+      hip: p.hip,
+      shoulder: p.shoulder,
+      arm: p.arm,
+      leg: p.leg,
+      build: p.build,
     })
     setApplied(true)
   }
@@ -153,8 +193,58 @@ export default function BodyPage() {
 
         <SectionTitle
           title="从照片估计"
-          desc="单张照片只能给出几何估算，结果会标明置信度，请以尺码表为准"
+          desc="紧身照 + 身高体重最准；每个数字都会标出依据与置信度"
         />
+
+        <div className="mb-3 grid grid-cols-2 gap-3">
+          <label className="block">
+            <span className="mb-1.5 block text-[12px] text-muted">体重（kg）</span>
+            <input
+              type="number"
+              inputMode="decimal"
+              value={weight}
+              placeholder="例如 62"
+              onChange={(e) => setWeight(e.target.value)}
+              className={inputCls}
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-[12px] text-muted">身材类型</span>
+            <select
+              value={preset}
+              onChange={(e) => setPreset(e.target.value as typeof preset)}
+              className={inputCls}
+            >
+              {PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="mb-3 grid grid-cols-3 gap-2">
+          {(
+            [
+              ['chest', '胸围'],
+              ['waist', '腰围'],
+              ['hip', '臀围'],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key} className="block">
+              <span className="mb-1.5 block text-[11.5px] text-muted">{label}</span>
+              <input
+                type="number"
+                inputMode="decimal"
+                value={known[key]}
+                placeholder="已知则填"
+                onChange={(e) => setKnown((k) => ({ ...k, [key]: e.target.value }))}
+                className={inputCls}
+              />
+            </label>
+          ))}
+        </div>
 
         <input
           ref={inputRef}
@@ -167,79 +257,48 @@ export default function BodyPage() {
           }}
         />
 
-        {!photo && (
-          <button
+        <div className="mb-3 flex gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="flex-1"
             onClick={() => inputRef.current?.click()}
-            className="flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line py-8 text-muted transition-colors hover:border-ink/30 hover:text-ink"
+            icon={<Camera size={13} />}
           >
-            {busy ? <Loader2 size={18} className="animate-spin" /> : <Camera size={18} />}
-            <span className="text-[12px]">上传一张全身照</span>
-            <span className="text-[10.5px] text-faint">建议纯色背景、正面站立、光线均匀</span>
-          </button>
+            {photo ? '换一张照片' : '上传全身照'}
+          </Button>
+          <Button
+            variant="soft"
+            size="sm"
+            className="flex-1"
+            onClick={() => runFit(photo)}
+            disabled={busy}
+            icon={busy ? <Loader2 size={13} className="animate-spin" /> : undefined}
+          >
+            {busy ? '正在拟合…' : '按当前数据估算'}
+          </Button>
+        </div>
+
+        {!photo && (
+          <div className="mb-3 rounded-xl border border-dashed border-line px-4 py-4 text-[11px] leading-relaxed text-faint">
+            不上传照片也能估：只靠身高、体重、身材类型与已填三围。照片的作用是量肩/胸/腰/髋的正面宽度，
+            再按椭圆截面反解周长——深度仍然是假设值。
+          </div>
         )}
 
         {photo && (
-          <div className="space-y-3">
-            <div className="flex gap-3">
-              <img src={photo} alt="参考照" className="h-24 w-20 rounded-lg object-cover" />
-              <div className="min-w-0 flex-1">
-                {busy && (
-                  <div className="flex items-center gap-2 text-[12px] text-muted">
-                    <Loader2 size={13} className="animate-spin" /> 正在估计体型…
-                  </div>
-                )}
-                {estimate && (
-                  <>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[12px] font-medium">估计完成</span>
-                      <Badge tone={estimate.confidence > 0.7 ? 'accent' : 'warn'}>
-                        置信度 {estimate.confidence.toFixed(2)}
-                      </Badge>
-                    </div>
-                    <div className="mt-2">
-                      <Progress value={estimate.confidence * 100} />
-                    </div>
-                    <div className="mt-2 text-[10.5px] leading-relaxed text-faint">
-                      前景包围盒长宽比 {estimate.subjectRatio}，据此推断身高与体型。单张照片无法测深度，结果仅作起点。
-                    </div>
-                  </>
-                )}
-              </div>
+          <div className="mb-3 flex gap-3 rounded-xl bg-paper p-3">
+            <img src={photo} alt="参考照" className="h-24 w-20 rounded-lg object-cover" />
+            <div className="min-w-0 flex-1 text-[10.5px] leading-relaxed text-faint">
+              <div className="mb-1 text-[12px] font-medium text-ink">参考照</div>
+              建议：紧身衣、正面站立、双臂自然下垂并略微离开身体、纯色背景、头顶到脚底完整入画。
+              手臂贴住躯干时，躯干宽只能按固定臂厚扣减，精度会下降。
             </div>
-
-            {estimate && (
-              <div className="rounded-xl bg-paper p-3">
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  {[
-                    ['身高', estimate.height, 'cm'],
-                    ['胸围', estimate.chest, 'cm'],
-                    ['肩宽', estimate.shoulder, 'cm'],
-                  ].map(([l, v, u]) => (
-                    <div key={l as string}>
-                      <div className="text-[10px] text-faint">{l}</div>
-                      <div className="tabular text-[14px] font-medium">
-                        {v}
-                        <span className="ml-0.5 text-[10px] font-normal text-faint">{u}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <Button
-                  className="mt-3 w-full"
-                  size="sm"
-                  variant={applied ? 'outline' : 'primary'}
-                  icon={applied ? <Check size={13} /> : <Sparkles size={13} />}
-                  onClick={applyEstimate}
-                >
-                  {applied ? '已应用到模型' : '应用到模型'}
-                </Button>
-              </div>
-            )}
-
-            <Button variant="ghost" size="sm" className="w-full" onClick={() => inputRef.current?.click()}>
-              <Upload size={13} /> 换一张
-            </Button>
           </div>
+        )}
+
+        {estimate && (
+          <BodyFitReport result={estimate} onApply={applyEstimate} applied={applied} compact />
         )}
 
         <div className="mt-6 flex gap-2">

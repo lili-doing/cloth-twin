@@ -82,6 +82,38 @@ interface GarmentSpec {
 渲染层：Three.js + `MeshPhysicalMaterial`（sheen / clearcoat 按面料分档），
 图案用 Canvas 程序化生成，不依赖任何贴图资源。
 
+### 写实人体（ANNY）
+
+人体网格由 `scripts/bake-body.py` 离线烘焙，来源是 [ANNY 0.6.1](https://github.com/naver/anny)
+（Apache-2.0，基于 MakeHuman 的 CC0 资产）：
+
+```
+ANNY ──► 女性 / 172cm / 常规体型，A-pose，UV + 蒙皮权重按本仓库的 19 根骨重排
+     ──► public/models/body.glb（1.1 MB，14.9k 顶点 / 27.4k 三角面）
+     ──► public/models/body.json（模板骨位、躯干截面曲线）
+```
+
+运行时 `src/three/body.ts` 把人体**贴回参数化骨架**，而不是整体缩放：
+
+```
+每个关节 M_j = T(目标骨位) · S(围度比, 身高, 围度比) · T(-模板骨位)
+顶点位置    = Σ w_j · M_j · v      // w_j 来自 ANNY 自己的蒙皮
+```
+
+因为衣服仍然只认 `BodyRig.radiusAt(y)`，改身材参数时人体和衣服一起变，版型不用重做。
+模板加载失败或未就绪时自动退回原来的程序化人台，页面不会空白。
+
+配套两个纯离线的外观步骤（都不依赖外部贴图包）：
+
+- `scripts/bake-skin.py`：按解剖位置把肤色、唇色、眉、眼睑、腮红烘进 MakeHuman UV
+  → `public/models/skin.jpg`（2048²，660 KB）；
+- `scripts/bake-hair.py`：按头部剖面生成短发外壳 → `public/models/hair.glb`（3.2k 顶点）。
+  这是**临时方案**（没有发丝细节）；换成 MPFB2 的 CC0 发型时，只要保证
+  `hair.glb` 与 `body.glb` 同一坐标空间、权重全给 `head`，运行时代码不用改。
+
+重新烘焙：`pip install anny && python scripts/bake-body.py`（首次实例化要解析 MakeHuman 资产，偏慢），
+然后 `python scripts/bake-skin.py && python scripts/bake-hair.py`。
+
 ---
 
 ## 目录
@@ -91,7 +123,8 @@ src/
 ├─ three/            参数化建模与渲染
 │  ├─ skeleton.ts    椭圆反解、landmark、骨骼、截面曲线
 │  ├─ builder.ts     累加式几何构建（position/uv/skinIndex/skinWeight 一次成型）
-│  ├─ mannequin.ts   人体网格
+│  ├─ mannequin.ts   程序化人台（模板加载失败时回退）
+│  ├─ body.ts        写实人体：加载 glb、按身材参数贴合、蒙皮
 │  ├─ garment.ts     上衣 / 裤装 / 半裙
 │  ├─ fabric.ts      面料材质与程序化图案
 │  └─ viewer.ts      场景、灯光、姿态、相机、截图

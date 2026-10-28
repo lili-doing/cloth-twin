@@ -14,10 +14,12 @@ import Orders from './pages/Orders'
 import Resale from './pages/Resale'
 import Agent from './pages/Agent'
 import Admin from './pages/Admin'
+import CapView from './pages/CapView'
 
 export default function App() {
   return (
     <Routes>
+      <Route path="cap-view" element={<CapView />} />
       <Route element={<Shell />}>
         <Route index element={<Dashboard />} />
         <Route path="me" element={<Me />} />

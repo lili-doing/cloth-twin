@@ -39,3 +39,18 @@ Thumbs.db
 coverage/
 playwright-report/
 test-results/
+
+# ---- 临时工作区（截图、探针、调试产物）----
+tmp/
+work/
+.tmp_asar/
+.tools/
+.stickers/
+
+# 开发期截图：不入库，避免仓库里堆满一次性验证图
+/cap-*.png
+/shot-*.png
+/*.wav
+
+# 参考图：商品照属第三方版权素材，本地留用即可
+MLB徽标图案装饰_棉_鸭舌帽/

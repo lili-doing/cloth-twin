@@ -221,6 +221,25 @@ function buildEyelets(r: number): THREE.Group {
 }
 
 /* ------------------------------------------------------------------
+   Sweatband（帽冠下沿的一圈竖立头带）
+   没有它，半球的截断面会直接露出来，侧面看是一条生硬的横切边。
+   ------------------------------------------------------------------ */
+function buildSweatband(r: number, color: string): THREE.Mesh {
+  const h = r * 0.14
+  const geo = new THREE.CylinderGeometry(r * 0.995, r * 0.975, h, 30, 1, true)
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(color).multiplyScalar(0.82),
+    roughness: 0.92,
+    sheen: 0.2,
+    sheenRoughness: 0.9,
+    side: THREE.DoubleSide,
+  })
+  const m = new THREE.Mesh(geo, mat)
+  m.position.y = -h / 2 // 上沿正好接在帽冠赤道
+  return m
+}
+
+/* ------------------------------------------------------------------
    Logo：近似刺绣块（非精确商标字形）
    正前「NY」风格 + 正后「MLB」风格，只做位置与色块轮廓
    ------------------------------------------------------------------ */
@@ -228,27 +247,41 @@ function buildLogoFront(logoColor: string): THREE.Group {
   const g = new THREE.Group()
   const mat = new THREE.MeshStandardMaterial({ color: logoColor, roughness: 0.7 })
 
-  // N：两竖 + 一斜
-  const barW = 0.003
-  const barH = 0.016
+  const barW = 0.0026
   const thick = 0.0008
-  const nLeft = new THREE.Mesh(new THREE.BoxGeometry(barW, barH, thick), mat)
-  nLeft.position.set(-0.004, 0, 0)
+
+  /* ---- N：两竖 + 一斜 ---- */
+  const nLeft = new THREE.Mesh(new THREE.BoxGeometry(barW, 0.016, thick), mat)
+  nLeft.position.set(-0.0075, 0, 0)
   g.add(nLeft)
-  const nRight = new THREE.Mesh(new THREE.BoxGeometry(barW, barH, thick), mat)
-  nRight.position.set(0.004, 0, 0)
+
+  const nRight = new THREE.Mesh(new THREE.BoxGeometry(barW, 0.016, thick), mat)
+  nRight.position.set(-0.0045, 0, 0)
   g.add(nRight)
-  const nDiag = new THREE.Mesh(new THREE.BoxGeometry(barW * 0.6, barH * 1.1, thick), mat)
-  nDiag.rotation.z = 0.4
+
+  // 斜笔：下端在左竖、上端在右竖，所以要往右倾（rotation.z 为负时顶向右）
+  const nDiag = new THREE.Mesh(new THREE.BoxGeometry(barW * 0.8, 0.0175, thick), mat)
+  nDiag.rotation.z = -0.36
+  nDiag.position.set(-0.006, 0, 0)
   g.add(nDiag)
 
-  // Y：一竖 + 分叉
-  const yStem = new THREE.Mesh(new THREE.BoxGeometry(barW, barH, thick), mat)
-  yStem.position.set(0.012, -0.001, 0)
+  /* ---- Y：两条斜臂 + 一根竖干 ---- */
+  const yFork = 0.0055   // 分叉点高度
+  const yX = 0.0062     // 整字中心
+
+  const yArmL = new THREE.Mesh(new THREE.BoxGeometry(barW * 0.9, 0.0088, thick), mat)
+  yArmL.rotation.z = 0.72   // 顶部向左
+  yArmL.position.set(yX - 0.0027, yFork, 0)
+  g.add(yArmL)
+
+  const yArmR = new THREE.Mesh(new THREE.BoxGeometry(barW * 0.9, 0.0088, thick), mat)
+  yArmR.rotation.z = -0.72  // 顶部向右
+  yArmR.position.set(yX + 0.0027, yFork, 0)
+  g.add(yArmR)
+
+  const yStem = new THREE.Mesh(new THREE.BoxGeometry(barW, 0.0115, thick), mat)
+  yStem.position.set(yX, yFork - 0.0055, 0)
   g.add(yStem)
-  const yArm = new THREE.Mesh(new THREE.BoxGeometry(0.01, barW, thick), mat)
-  yArm.position.set(0.012, 0.005, 0)
-  g.add(yArm)
 
   return g
 }
@@ -330,6 +363,9 @@ export function buildCap(opts: CapOptions = {}): THREE.Group {
   // 帽冠
   const crown = buildCrown(r, h, o.color, o.distressed)
   group.add(crown)
+
+  // 帽冠下沿的头带
+  group.add(buildSweatband(r, o.color))
 
   // 帽檐
   const brim = buildBrim(r * 0.88, r * 1.55, o.color, o.brimCurve)

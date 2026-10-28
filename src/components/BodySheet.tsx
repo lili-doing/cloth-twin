@@ -1,9 +1,12 @@
 import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Camera, Check, Loader2, Sparkles } from 'lucide-react'
-import { Badge, Button, Progress, Sheet, Slider } from './ui'
+import { Camera, Check, Loader2 } from 'lucide-react'
+import { Button, Sheet, Slider } from './ui'
+import { BodyFitReport } from './BodyFitReport'
 import { BODY_PRESETS } from '../data/seed'
-import { estimateBodyFromImage, fileToCompressedDataUrl, type BodyEstimate } from '../lib/image'
+import { fileToCompressedDataUrl } from '../lib/image'
+import { fitBodyFromMeasurements, fitBodyFromPhoto } from '../services/reconstruct'
+import type { BodyFitResult } from '../services/reconstruct'
 import { useStore } from '../store/useStore'
 import { clamp, cn } from '../lib/utils'
 
@@ -28,7 +31,7 @@ export function BodySheet({ open, onClose }: { open: boolean; onClose: () => voi
 
   const [weight, setWeight] = useState(() => Math.round(21.5 * Math.pow(body.height / 100, 2)))
   const [photo, setPhoto] = useState<string | null>(null)
-  const [estimate, setEstimate] = useState<BodyEstimate | null>(null)
+  const [estimate, setEstimate] = useState<BodyFitResult | null>(null)
   const [busy, setBusy] = useState(false)
   const [applied, setApplied] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -39,7 +42,9 @@ export function BodySheet({ open, onClose }: { open: boolean; onClose: () => voi
     try {
       const dataUrl = await fileToCompressedDataUrl(file, 720)
       setPhoto(dataUrl)
-      setEstimate(await estimateBodyFromImage(dataUrl))
+      setEstimate(
+        await fitBodyFromPhoto(dataUrl, { heightCm: body.height, weightKg: weight }),
+      )
     } finally {
       setBusy(false)
     }
@@ -47,16 +52,27 @@ export function BodySheet({ open, onClose }: { open: boolean; onClose: () => voi
 
   function applyEstimate() {
     if (!estimate) return
+    const p = estimate.params
     updateBody({
-      height: estimate.height,
-      chest: estimate.chest,
-      waist: estimate.waist,
-      hip: estimate.hip,
-      shoulder: estimate.shoulder,
-      build: estimate.build,
+      height: p.height,
+      chest: p.chest,
+      waist: p.waist,
+      hip: p.hip,
+      shoulder: p.shoulder,
+      arm: p.arm,
+      leg: p.leg,
+      build: p.build,
     })
-    setWeight(Math.round(21.5 * Math.pow(estimate.height / 100, 2)))
+    setWeight(Math.round(21.5 * Math.pow(p.height / 100, 2)))
     setApplied(true)
+  }
+
+  /** 没有照片时，也允许只用身高/体重/预设算一版，而不是只能靠滑杆 */
+  function estimateWithoutPhoto() {
+    setEstimate(
+      fitBodyFromMeasurements({ heightCm: body.height, weightKg: weight, preset: 'regular' }),
+    )
+    setApplied(false)
   }
 
   return (
@@ -94,7 +110,7 @@ export function BodySheet({ open, onClose }: { open: boolean; onClose: () => voi
         >
           {busy ? <Loader2 size={20} className="animate-spin" /> : <Camera size={20} />}
           <span className="text-[13px] font-medium">上传一张全身照</span>
-          <span className="text-[10.5px] text-faint">纯色背景 · 正面站立 · 光线均匀</span>
+          <span className="text-[10.5px] text-faint">紧身衣 · 纯色背景 · 正面站立 · 光线均匀</span>
         </button>
       ) : (
         <div className="flex gap-3 rounded-3xl bg-paper p-3">
@@ -102,24 +118,13 @@ export function BodySheet({ open, onClose }: { open: boolean; onClose: () => voi
           <div className="min-w-0 flex-1">
             {busy && (
               <div className="flex items-center gap-2 text-[12px] text-muted">
-                <Loader2 size={13} className="animate-spin" /> 正在估计体型…
+                <Loader2 size={13} className="animate-spin" /> 正在拟合体型…
               </div>
             )}
-            {estimate && (
+            {estimate && !busy && (
               <>
                 <div className="flex items-center justify-between">
-                  <span className="text-[12.5px] font-medium">估计完成</span>
-                  <Badge tone={estimate.confidence > 0.7 ? 'mint' : 'warn'}>
-                    置信度 {estimate.confidence.toFixed(2)}
-                  </Badge>
-                </div>
-                <div className="mt-2">
-                  <Progress value={estimate.confidence * 100} tone="mint" />
-                </div>
-                <div className="mt-2 flex items-center justify-between">
-                  <span className="text-[10.5px] text-faint">
-                    身高 {estimate.height} · 胸围 {estimate.chest}
-                  </span>
+                  <span className="text-[12.5px] font-medium">拟合完成</span>
                   <button
                     onClick={() => inputRef.current?.click()}
                     className="text-[10.5px] text-accent"
@@ -127,21 +132,30 @@ export function BodySheet({ open, onClose }: { open: boolean; onClose: () => voi
                     换一张
                   </button>
                 </div>
+                <div className="mt-1 text-[10.5px] leading-relaxed text-faint">
+                  {estimate.landmarks
+                    ? '已按肩/胸/腰/髋的正面宽度反解围度；深度按解剖均值假设。'
+                    : '未识别到完整轮廓，改用身高/体重推算。'}
+                </div>
               </>
             )}
           </div>
         </div>
       )}
 
-      {estimate && (
-        <Button
-          className="mt-3 w-full"
-          variant={applied ? 'outline' : 'soft'}
-          icon={applied ? <Check size={14} /> : <Sparkles size={14} />}
-          onClick={applyEstimate}
+      {!photo && (
+        <button
+          onClick={estimateWithoutPhoto}
+          className="mt-2 w-full rounded-2xl bg-paper py-2.5 text-[11.5px] text-muted transition-colors hover:text-ink"
         >
-          {applied ? '已应用到模型' : '把估算结果应用到模型'}
-        </Button>
+          没有照片？用身高与体重先算一版
+        </button>
+      )}
+
+      {estimate && (
+        <div className="mt-3">
+          <BodyFitReport result={estimate} onApply={applyEstimate} applied={applied} compact />
+        </div>
       )}
 
       <div className="mt-5">

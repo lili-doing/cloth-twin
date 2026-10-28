@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { BodyRig } from './skeleton'
 import { buildMannequin } from './mannequin'
+import { buildRealBody, getCachedBodyTemplate, loadBodyTemplate, type BodyTemplate } from './body'
 import { buildGarment } from './garment'
 import { createFabricMaterial, mannequinMaterial } from './fabric'
 import { buildCap, wearCap } from './accessories'
@@ -48,7 +49,9 @@ export class TwinViewer {
   readonly model = new THREE.Group()
 
   private rig: BodyRig | null = null
-  private mannequin: THREE.SkinnedMesh | null = null
+  /** 当前显示的人体：优先写实网格，加载失败/未就绪时退回程序化人台 */
+  private body: THREE.SkinnedMesh | null = null
+  private bodyToken = 0
   private garments: THREE.SkinnedMesh[] = []
   private cap: THREE.Group | null = null
   private specs: GarmentSpec[] = []
@@ -144,12 +147,41 @@ export class TwinViewer {
     this.rig = new BodyRig(params)
     this.model.add(this.rig.root)
 
-    this.mannequin = buildMannequin(this.rig, mannequinMaterial())
-    this.mannequin.bind(this.rig.skeleton, new THREE.Matrix4())
-    this.model.add(this.mannequin)
+    // 先用程序化人台占位（同步、零等待），写实人体在模板加载完成后替换
+    this.body = buildMannequin(this.rig, mannequinMaterial())
+    this.body.bind(this.rig.skeleton, new THREE.Matrix4())
+    this.model.add(this.body)
+    this.upgradeBody()
 
     this.rebuildGarments()
     this.applyPoseInstant()
+  }
+
+  /** 写实人体就绪后替换人台；失败则保持人台，页面不会空白 */
+  private upgradeBody() {
+    const rig = this.rig
+    if (!rig) return
+    const token = ++this.bodyToken
+    const cached = getCachedBodyTemplate()
+    if (cached) {
+      this.useRealBody(cached)
+      return
+    }
+    void loadBodyTemplate().then((template) => {
+      if (!template || token !== this.bodyToken || this.rig !== rig) return
+      this.useRealBody(template)
+    })
+  }
+
+  private useRealBody(template: BodyTemplate) {
+    if (!this.rig) return
+    const mesh = buildRealBody(this.rig, template)
+    if (this.body) {
+      this.model.remove(this.body)
+      this.body.geometry.dispose()
+    }
+    this.body = mesh
+    this.model.add(mesh)
   }
 
   setGarments(specs: GarmentSpec[]) {
@@ -233,10 +265,10 @@ export class TwinViewer {
       g.geometry.dispose()
     }
     this.garments = []
-    if (this.mannequin) {
-      this.model.remove(this.mannequin)
-      this.mannequin.geometry.dispose()
-      this.mannequin = null
+    if (this.body) {
+      this.model.remove(this.body)
+      this.body.geometry.dispose()
+      this.body = null
     }
     if (this.rig) {
       this.model.remove(this.rig.root)
