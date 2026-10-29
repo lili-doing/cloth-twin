@@ -32,6 +32,16 @@ export interface HairTemplate {
   indices: Uint16Array | Uint32Array
 }
 
+/** 眼球：带贴图，所以比头发多 uv 和蒙皮（虽然实际只跟 head 一根骨） */
+export interface EyesTemplate {
+  positions: Float32Array
+  uvs: Float32Array
+  joints: Uint16Array
+  weights: Float32Array
+  indices: Uint16Array | Uint32Array
+  vertexCount: number
+}
+
 export interface BodyTemplate {
   meta: BodyMeta
   positions: Float32Array
@@ -41,29 +51,57 @@ export interface BodyTemplate {
   indices: Uint16Array | Uint32Array
   vertexCount: number
   hair: HairTemplate | null
+  /** 新人物资产自带真实眼球；旧 ANNY 模板没有 */
+  eyes?: EyesTemplate | null
+  /** 资产自带的材质（皮肤贴图 / 头发 / 眼球），没有就退回程序化材质 */
+  materials?: {
+    skin: THREE.Material | null
+    hair: THREE.Material | null
+    eyes: THREE.Material | null
+  }
 }
 
 const BASE = import.meta.env.BASE_URL || '/'
-let cached: Promise<BodyTemplate | null> | null = null
-let resolved: BodyTemplate | null = null
 
-export function getCachedBodyTemplate(): BodyTemplate | null {
-  return resolved
+/**
+ * 男女各缓存一份：同一套网格做过体型变换后就是两个模板，
+ * 切性别时直接取缓存，不用重新下载解析 26.5k 顶点。
+ */
+const pending = new Map<string, Promise<BodyTemplate | null>>()
+const resolved = new Map<string, BodyTemplate>()
+
+export function getCachedBodyTemplate(sex: string = 'female'): BodyTemplate | null {
+  return resolved.get(sex) ?? null
 }
 
-export function loadBodyTemplate(): Promise<BodyTemplate | null> {
-  if (!cached) {
-    cached = fetchTemplate()
-      .then((t) => {
-        resolved = t
-        return t
-      })
-      .catch(() => null)
+export function loadBodyTemplate(sex: string = 'female'): Promise<BodyTemplate | null> {
+  const hit = pending.get(sex)
+  if (hit) return hit
+  const task = fetchTemplate(sex)
+    .then((t) => {
+      resolved.set(sex, t)
+      return t
+    })
+    .catch(() => null)
+  pending.set(sex, task)
+  return task
+}
+
+async function fetchTemplate(sex: string): Promise<BodyTemplate> {
+  // 首选第三方写实人物（avatar-f.glb：26.5k 顶点、真实眼球、长发）。
+  // 提取逻辑在 avatar.ts，产出的结构与旧 ANNY 模板同构，所以下游一行不用改。
+  try {
+    const { loadAvatarTemplate } = await import('./avatar')
+    const { template } = await loadAvatarTemplate(`${BASE}models/avatar-f.glb`, sex)
+    return template
+  } catch (err) {
+    console.warn('[body] avatar-f.glb 不可用，退回 ANNY 模板', err)
   }
-  return cached
+  return fetchLegacyTemplate()
 }
 
-async function fetchTemplate(): Promise<BodyTemplate> {
+/** 旧的 ANNY 模板（body.glb + body.json + hair.glb + skin.jpg） */
+async function fetchLegacyTemplate(): Promise<BodyTemplate> {
   const texturePromise = new Promise<THREE.Texture | null>((resolve) => {
     new THREE.TextureLoader().load(
       `${BASE}models/skin.jpg`,
@@ -185,33 +223,29 @@ function profileAt(rows: TorsoRow[], y: number): { rx: number; rz: number } {
 
 const TORSO = new Set(['hips', 'spine', 'chest'])
 
-export function buildRealBody(rig: BodyRig, template: BodyTemplate): THREE.SkinnedMesh {
-  const H = rig.lm.H
-  const heads = rigHeads(rig)
-  const { meta, positions, uvs, joints, weights, indices, vertexCount } = template
+/**
+ * 骨骼语义因资产而异：Mixamo 的 Head 骨在颅底（88% 身高），MakeHuman/ANNY 在头骨中心
+ * （92%），差了 4 个百分点。直接套模板值会把头往上拉 6cm、同时把脖子拉长 4cm，
+ * 看起来就是"长脖子大头"。这两个关节不参与身材参数化（身高由 H 统一缩放），
+ * 所以一律以骨架的位置为准，让模板退化成纯缩放。
+ */
+const SEMANTIC_JOINTS = new Set(['neck', 'head'])
 
-  const ordered = meta.joints
-  const mats: THREE.Matrix4[] = ordered.map((name, j) => {
-    const h0 = meta.jointHeads[name] ?? [0, 0, 0]
-    const h1 = heads[rig.boneIndex.get(name) ?? j] ?? new THREE.Vector3()
-    let kx = H
-    let kz = H
-    if (TORSO.has(name)) {
-      const src = profileAt(meta.torsoProfile, h0[1])
-      const dst = rig.radiusAt(h1.y)
-      kx = src.rx > 1e-4 ? dst.rx / (src.rx * H) : H
-      kz = src.rz > 1e-4 ? dst.rz / (src.rz * H) : H
-    }
-    return new THREE.Matrix4()
-      .makeTranslation(h1.x, h1.y, h1.z)
-      .multiply(new THREE.Matrix4().makeScale(kx, H, kz))
-      .multiply(new THREE.Matrix4().makeTranslation(-h0[0], -h0[1], -h0[2]))
-  })
-
-  // JOINTS_0 已经在烘焙时按 BodyRig 的骨骼顺序重排，直接用作 mats 的下标
-  const out = new Float32Array(vertexCount * 3)
+/**
+ * 逐顶点仿射：顶点位置 = Σ w_j · M_j · v
+ *
+ * 权重和 joints 在模板里已经是 19 骨的顺序，所以 mats 可以直接用 joints 当下标。
+ */
+function skinVertices(
+  positions: Float32Array,
+  joints: Uint16Array,
+  weights: Float32Array,
+  mats: THREE.Matrix4[],
+  count: number,
+): Float32Array {
+  const out = new Float32Array(count * 3)
   const acc = new Float64Array(16)
-  for (let i = 0; i < vertexCount; i++) {
+  for (let i = 0; i < count; i++) {
     acc.fill(0)
     let total = 0
     for (let k = 0; k < 4; k++) {
@@ -234,6 +268,36 @@ export function buildRealBody(rig: BodyRig, template: BodyTemplate): THREE.Skinn
     out[i * 3 + 1] = acc[1] * x + acc[5] * y + acc[9] * z + acc[13]
     out[i * 3 + 2] = acc[2] * x + acc[6] * y + acc[10] * z + acc[14]
   }
+  return out
+}
+
+export function buildRealBody(rig: BodyRig, template: BodyTemplate): THREE.SkinnedMesh {
+  const H = rig.lm.H
+  const heads = rigHeads(rig)
+  const { meta, positions, uvs, joints, weights, indices, vertexCount } = template
+
+  const ordered = meta.joints
+  const mats: THREE.Matrix4[] = ordered.map((name, j) => {
+    const raw = meta.jointHeads[name] ?? [0, 0, 0]
+    const h1 = heads[rig.boneIndex.get(name) ?? j] ?? new THREE.Vector3()
+    const h0: [number, number, number] = SEMANTIC_JOINTS.has(name)
+      ? [h1.x / H, h1.y / H, h1.z / H]
+      : [raw[0], raw[1], raw[2]]
+    let kx = H
+    let kz = H
+    if (TORSO.has(name)) {
+      const src = profileAt(meta.torsoProfile, h0[1])
+      const dst = rig.radiusAt(h1.y)
+      kx = src.rx > 1e-4 ? dst.rx / (src.rx * H) : H
+      kz = src.rz > 1e-4 ? dst.rz / (src.rz * H) : H
+    }
+    return new THREE.Matrix4()
+      .makeTranslation(h1.x, h1.y, h1.z)
+      .multiply(new THREE.Matrix4().makeScale(kx, H, kz))
+      .multiply(new THREE.Matrix4().makeTranslation(-h0[0], -h0[1], -h0[2]))
+  })
+
+  const out = skinVertices(positions, joints, weights, mats, vertexCount)
 
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(out, 3))
@@ -244,7 +308,7 @@ export function buildRealBody(rig: BodyRig, template: BodyTemplate): THREE.Skinn
   geometry.computeVertexNormals()
   geometry.computeBoundingSphere()
 
-  const mesh = new THREE.SkinnedMesh(geometry, skinMaterial())
+  const mesh = new THREE.SkinnedMesh(geometry, resolveSkinMaterial(template))
   mesh.name = 'body'
   mesh.frustumCulled = false
   mesh.castShadow = true
@@ -252,14 +316,65 @@ export function buildRealBody(rig: BodyRig, template: BodyTemplate): THREE.Skinn
   mesh.bind(rig.skeleton, new THREE.Matrix4())
 
   const headIndex = ordered.indexOf('head')
+  const headJoint = rig.boneIndex.get('head') ?? headIndex
   if (template.hair && headIndex >= 0) {
-    mesh.add(buildHair(rig, template.hair, mats[headIndex], rig.boneIndex.get('head') ?? headIndex))
+    mesh.add(buildHair(rig, template.hair, mats[headIndex], headJoint, template.materials?.hair ?? null))
+  }
+  if (template.eyes) {
+    mesh.add(buildEyes(rig, template.eyes, mats, template.materials?.eyes ?? null))
   }
   return mesh
 }
 
+/** 资产自带贴图材质优先；旧 ANNY 路径退回程序化皮肤 */
+function resolveSkinMaterial(template: BodyTemplate): THREE.Material {
+  const src = template.materials?.skin
+  if (!src) return skinMaterial()
+  const mat = (src as THREE.MeshStandardMaterial).clone()
+  mat.envMapIntensity = 0.6
+  mat.needsUpdate = true
+  return mat
+}
+
+/** 眼球：顶点少（~400），直接走同一套仿射，实际只会被 head 骨带动 */
+function buildEyes(
+  rig: BodyRig,
+  eyes: EyesTemplate,
+  mats: THREE.Matrix4[],
+  srcMaterial: THREE.Material | null,
+): THREE.SkinnedMesh {
+  const pos = skinVertices(eyes.positions, eyes.joints, eyes.weights, mats, eyes.vertexCount)
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(eyes.uvs, 2))
+  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(eyes.joints, 4))
+  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(eyes.weights, 4))
+  geometry.setIndex(new THREE.BufferAttribute(eyes.indices, 1))
+  geometry.computeVertexNormals()
+  geometry.computeBoundingSphere()
+
+  const material = srcMaterial ? srcMaterial.clone() : new THREE.MeshStandardMaterial({ color: '#e9e9ea' })
+  if ('envMapIntensity' in material) {
+    ;(material as THREE.MeshStandardMaterial).envMapIntensity = 0.8
+  }
+  const mesh = new THREE.SkinnedMesh(geometry, material)
+  mesh.name = 'eyes'
+  mesh.frustumCulled = false
+  mesh.castShadow = false
+  mesh.receiveShadow = false
+  // 眼球和身体共用骨架；不 bind 的话渲染循环里 skeleton 是空的，每帧报错
+  mesh.bind(rig.skeleton, new THREE.Matrix4())
+  return mesh
+}
+
 /** 头发是刚性的：整体只跟随 head 关节，不参与躯干围度缩放 */
-function buildHair(rig: BodyRig, hair: HairTemplate, matrix: THREE.Matrix4, headJoint: number): THREE.SkinnedMesh {
+function buildHair(
+  rig: BodyRig,
+  hair: HairTemplate,
+  matrix: THREE.Matrix4,
+  headJoint: number,
+  srcMaterial: THREE.Material | null,
+): THREE.SkinnedMesh {
   const n = hair.positions.length / 3
   const pos = new Float32Array(n * 3)
   const v = new THREE.Vector3()
@@ -283,7 +398,11 @@ function buildHair(rig: BodyRig, hair: HairTemplate, matrix: THREE.Matrix4, head
   geometry.computeVertexNormals()
   geometry.computeBoundingSphere()
 
-  const mesh = new THREE.SkinnedMesh(geometry, hairMaterial())
+  const material = srcMaterial ? srcMaterial.clone() : hairMaterial()
+  // 资产里的头发用 COLOR_0 顶点色做发丝渐变，这里没搬顶点色，
+  // 留着 vertexColors 会把整头发渲染成黑色
+  material.vertexColors = false
+  const mesh = new THREE.SkinnedMesh(geometry, material)
   mesh.name = 'hair'
   mesh.frustumCulled = false
   mesh.castShadow = true

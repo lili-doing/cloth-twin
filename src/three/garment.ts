@@ -523,13 +523,16 @@ function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
   const ease = spec.ease / 100 / (2 * Math.PI)
   const isShorts = spec.category === 'shorts'
   const waistY = lm.waistY + 0.01 * H
-  // 短裤最短到大腿上部，长裤到脚踝
-  const hemFloor = isShorts ? lm.crotchY + 0.1 * H : lm.ankleY - 0.02 * H
-  const hemCeil = isShorts ? lm.kneeY + 0.06 * H : lm.kneeY
+  // hemFloor 是「最低能到哪」（最长），hemCeil 是「最高能到哪」（最短）。
+  // 这两个边界原先都写反了：短裤的 hemFloor 被抬到胯骨以上、hemCeil 又落在膝盖，
+  // 于是 clamp 出来永远等于膝盖高度，短裤渲染成一条及膝裙，裤腿长度还算成负数。
+  const hemFloor = isShorts ? lm.kneeY + 0.02 * H : lm.ankleY - 0.02 * H
+  const hemCeil = isShorts ? lm.crotchY + 0.02 * H : lm.kneeY
   const hemY = clamp(waistY - spec.length / 100, hemFloor, hemCeil)
   const splitY = lm.crotchY + 0.02 * H
-  // 短裤太短时分腿点以下没有空间，把分腿点抬高
-  const split = Math.min(splitY, hemY - 0.015 * H)
+  // 裤脚低于分腿点（正常短裤）时裤腿直接从分腿点垂下来；
+  // 只有裤脚高过胯（超短裤）才需要把分腿点压到裤脚下方，否则裤腿会反向生长
+  const split = hemY < splitY ? splitY : Math.max(hemY - 0.015 * H, lm.crotchY - 0.03 * H)
 
   // ---- 髋部：单筒，从腰到分腿点 ----
   const hipRows = 12

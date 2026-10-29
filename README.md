@@ -179,3 +179,46 @@ npm run dev          # 打开 http://localhost:5180
 ```
 
 数据全在浏览器 IndexedDB 里，首次打开会自动灌入示例衣物，不需要后端或数据库。
+
+## 人物资产管线
+
+人体不是自己建的，用的是第三方写实资产（`public/models/avatar-f.glb`，26.5k 顶点、
+真实眼球、长发，源自 `catwalk.glb` 的 Sketchfab 素材）。**商用前需自行确认授权**。
+
+### 为什么运行时提取，不离线烘焙
+
+`anny` 包只发在 GitHub，这台机器装不上。所以改成运行时把资产的 Mixamo 65 骨
+重映射到项目的 19 骨（`src/three/avatar.ts`）：骨骼合并 → T-pose 转 A-pose →
+身高归一化 → 量截面。产出的结构与旧的 `body.json` 同构，`buildRealBody` 一行没改。
+
+合并丢掉的是手指和脚趾的独立弯曲，网格顶点、UV、贴图、蒙皮权重全部原样保留，
+静止姿势下不改变任何外形。
+
+### 比例以资产为准
+
+`BodyRig` 原先用固定系数假设比例（胯 = 腿长、头 = 胯 + 0.455H）。真实资产的腿长、
+腰线、头身比跟这组系数差 3-8%，把顶点硬映射过去就会明显拉长或压扁。
+现在改成 `templateAnchors()` 从资产实测比例，骨架和衣服都跟着资产走，
+人体顶点退化成纯缩放。**要调比例先看这条，别再去改 `landmarks()` 里的系数。**
+
+另外 `head`/`neck` 走 `SEMANTIC_JOINTS`：Mixamo 的 Head 骨在颅底，MakeHuman 系在头骨
+中心，差 4 个百分点，直接用会把头往上拉 6cm、脖子拉长 4cm。
+
+### 性别与打底衣物
+
+`BodyParams.sex` 缺省女性。男性没有独立资产（本机唯一的男性模型 `dude.glb` 身体是
+碎片网格且裸露），所以是"同一套网格 + 体型参数化"：压胸、方下颌、寸头（从身体顶点
+派生）、胸廓深度比单独给 0.6。**脸型仍偏女性，这是资产限制**，换真正的男性资产需要外网。
+
+`src/three/basewear.ts` 生成常驻的打底衣物：女白短袖 + 黑短裤，男白背心 + 黑短裤。
+复用 `buildGarment`，所以和外衣共用截面与权重，叠穿不打架。打底衣不参与布料模拟。
+
+### 重新裁剪资产
+
+```bash
+cp node_modules/three/examples/jsm/libs/draco/gltf/* public/draco/
+npm run dev
+```
+
+然后打开 `/scripts/crop-avatar.html?src=<源路径>&keep=her-body,hair-main,ojos&out=avatar-f.glb`，
+页面导出未压缩 GLB，用 Playwright 取 `window.__b64` 写盘即可。

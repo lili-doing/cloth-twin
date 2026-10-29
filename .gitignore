@@ -54,3 +54,7 @@ work/
 
 # 参考图：商品照属第三方版权素材，本地留用即可
 MLB徽标图案装饰_棉_鸭舌帽/
+
+# draco 解码器：从 node_modules 拷来给 scripts/crop-avatar.html 用，不进库
+# cp node_modules/three/examples/jsm/libs/draco/gltf/* public/draco/
+public/draco/

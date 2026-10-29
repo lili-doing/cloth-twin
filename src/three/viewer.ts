@@ -4,9 +4,11 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { BodyRig } from './skeleton'
 import { buildMannequin } from './mannequin'
 import { buildRealBody, getCachedBodyTemplate, loadBodyTemplate, type BodyTemplate } from './body'
+import { templateAnchors } from './avatar'
 import { buildGarment } from './garment'
 import { createFabricMaterial, mannequinMaterial } from './fabric'
 import { buildCap, disposeCap, measureHeadFit, wearCap, type HeadFit } from './accessories'
+import { baseWearSpecs } from './basewear'
 import { ClothSim, type PhysicsMode } from './cloth'
 import type { BodyParams, GarmentSpec } from '../types'
 
@@ -67,7 +69,11 @@ export class TwinViewer {
   private readonly clipLocal = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0)
   private readonly clipWorld = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0)
   private garmentSpecs: GarmentSpec[] = []
+  /** 用户选的外衣 */
   private specs: GarmentSpec[] = []
+  /** 贴身基础衣物：常驻，不参与布料模拟，也不受"全部脱下"影响 */
+  private baseSpecs: GarmentSpec[] = []
+  private baseMeshes: THREE.SkinnedMesh[] = []
   private sims: ClothSim[] = []
   private physics: PhysicsMode = 'hem'
   private poseTargets = new Map<string, THREE.Euler>()
@@ -161,7 +167,11 @@ export class TwinViewer {
 
   setBody(params: BodyParams) {
     this.clearModel()
-    this.rig = new BodyRig(params)
+    // 有模板就按实测比例建骨架：人物的腿长、腰线、头身比都以资产为准，
+    // 衣服跟着骨架走。没有模板（首屏第一次）才退回平均人假设。
+    const sex = params.sex ?? 'female'
+    const cached = getCachedBodyTemplate(sex)
+    this.rig = new BodyRig(params, cached ? templateAnchors(cached) : null)
     this.model.add(this.rig.root)
 
     // 先用程序化人台占位（同步、零等待），写实人体在模板加载完成后替换
@@ -170,6 +180,8 @@ export class TwinViewer {
     this.model.add(this.body)
     this.upgradeBody()
 
+    // 打底衣物跟着身材走：换性别/改围度都要按新截面重建
+    this.baseSpecs = baseWearSpecs(params, params.sex ?? 'female')
     this.rebuildGarments()
     // 换身材后按新头围把帽子重新戴上
     if (this.capOpts) this.setCap(this.capOpts)
@@ -181,14 +193,17 @@ export class TwinViewer {
     const rig = this.rig
     if (!rig) return
     const token = ++this.bodyToken
-    const cached = getCachedBodyTemplate()
+    const sex = rig.params.sex ?? 'female'
+    const cached = getCachedBodyTemplate(sex)
     if (cached) {
       this.useRealBody(cached)
       return
     }
-    void loadBodyTemplate().then((template) => {
+    void loadBodyTemplate(sex).then((template) => {
       if (!template || token !== this.bodyToken || this.rig !== rig) return
-      this.useRealBody(template)
+      // 模板刚拿到时，骨架用的还是平均人比例。这里按资产比例重建一遍，
+      // 否则人体会被拉伸成"腿短头大"。第二次进 setBody 时缓存已就绪，直接走 useRealBody。
+      this.setBody(rig.params)
     })
   }
 
@@ -211,6 +226,30 @@ export class TwinViewer {
     this.rebuildGarments()
   }
 
+  /** 贴身基础衣物（白短袖/白背心 + 黑短裤），跟随身材重建 */
+  setBaseWear(specs: GarmentSpec[]) {
+    this.baseSpecs = specs
+    this.rebuildBaseWear()
+  }
+
+  private rebuildBaseWear() {
+    for (const m of this.baseMeshes) {
+      this.model.remove(m)
+      m.geometry.dispose()
+    }
+    this.baseMeshes = []
+    if (!this.rig) return
+    for (const spec of this.baseSpecs) {
+      for (const mesh of buildGarment(this.rig, spec, createFabricMaterial(spec))) {
+        mesh.bind(this.rig.skeleton, new THREE.Matrix4())
+        // 打底衣贴身，永远画在身体外侧一点，避免和皮肤 z-fighting
+        mesh.renderOrder = 1
+        this.baseMeshes.push(mesh)
+        this.model.add(mesh)
+      }
+    }
+  }
+
   private rebuildGarments() {
     for (const g of this.garments) {
       this.model.remove(g)
@@ -219,6 +258,7 @@ export class TwinViewer {
     this.garments = []
     this.garmentSpecs = []
     if (!this.rig) return
+    this.rebuildBaseWear()
     for (const spec of this.specs) {
       const meshes = buildGarment(this.rig, spec, createFabricMaterial(spec))
       for (const mesh of meshes) {
@@ -396,6 +436,11 @@ export class TwinViewer {
     }
     this.garments = []
     this.garmentSpecs = []
+    for (const m of this.baseMeshes) {
+      this.model.remove(m)
+      m.geometry.dispose()
+    }
+    this.baseMeshes = []
     this.removeCapMesh()
     this.hairMesh = null
     if (this.body) {

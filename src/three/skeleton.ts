@@ -20,6 +20,8 @@ export interface Landmarks {
   headCenterY: number
   headR: number
   armLen: number
+  /** 肩关节（肱骨头）在 x 上的位置。有模板时用模板实测值，比 shoulderHalf*0.78 准 */
+  armOriginX: number
   legLen: number
   chestR: Vec2
   waistR: Vec2
@@ -49,13 +51,66 @@ export function ellipseFromCircumference(circumference: number, depthRatio: numb
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
-export function landmarks(p: BodyParams): Landmarks {
+/**
+ * 人物资产实测出来的身体比例（全部相对身高归一化，0-1）。
+ *
+ * 为什么需要它：参数化骨架原先用一组固定系数（胯 = 腿长、头 = 胯 + 0.455H），
+ * 那是"平均人"的假设。真实资产的腿长、躯干长、头身比跟这组系数差 3-8%，
+ * 把顶点硬映射过去就会明显拉长或压扁。既然目标是"保持原人物形象"，
+ * 就该反过来——用资产的比例当骨架比例，衣服跟着骨架走。
+ */
+export interface LandmarksAnchor {
+  crotchY: number
+  kneeY: number
+  ankleY: number
+  hipY: number
+  waistY: number
+  chestY: number
+  shoulderY: number
+  neckY: number
+  headCenterY: number
+  headR: number
+  armLen: number
+  /** 肩关节半距（x），不是双肩峰宽 */
+  armOriginX: number
+}
+
+export function landmarks(p: BodyParams, anchor?: LandmarksAnchor | null): Landmarks {
   const H = p.height / 100
-  // 周长以厘米输入，几何一律用米——这里统一换算
-  const chestR = ellipseFromCircumference(p.chest / 100, 0.68)
-  const waistR = ellipseFromCircumference(p.waist / 100, 0.72)
-  const hipR = ellipseFromCircumference(p.hip / 100, 0.76)
+  // 周长以厘米输入，几何一律用米——这里统一换算。
+  // 男性胸廓前后更扁，同样的胸围下横截面更宽，所以深度比要单独给
+  const male = p.sex === 'male'
+  const chestR = ellipseFromCircumference(p.chest / 100, male ? 0.6 : 0.68)
+  const waistR = ellipseFromCircumference(p.waist / 100, male ? 0.66 : 0.72)
+  const hipR = ellipseFromCircumference(p.hip / 100, male ? 0.72 : 0.76)
   const shoulderHalf = p.shoulder / 100 / 2
+
+  if (anchor) {
+    // 位置一律取资产实测比例；围度仍来自用户参数（那才是"尺码"）
+    return {
+      H,
+      // 肩宽以模板为基准，但允许用户参数微调（44 是默认双肩峰宽）
+      shoulderHalf: (anchor.armOriginX * H * (p.shoulder / 44)) / 0.78,
+      ankleY: anchor.ankleY * H,
+      kneeY: anchor.kneeY * H,
+      crotchY: anchor.crotchY * H,
+      hipY: anchor.hipY * H,
+      waistY: anchor.waistY * H,
+      chestY: anchor.chestY * H,
+      shoulderY: anchor.shoulderY * H,
+      neckY: anchor.neckY * H,
+      headCenterY: anchor.headCenterY * H,
+      headR: anchor.headR * H,
+      armLen: anchor.armLen * H,
+      armOriginX: anchor.armOriginX * H * (p.shoulder / 44),
+      legLen: anchor.crotchY * H,
+      chestR,
+      waistR,
+      hipR,
+      shoulderR: { rx: chestR.rx * 1.03, rz: chestR.rz * 0.9 },
+      neckR: { rx: 0.034 * H, rz: 0.032 * H },
+    }
+  }
 
   const legLen = clamp(p.leg / 100, 0.34 * H, 0.55 * H)
   const crotchY = legLen
@@ -75,6 +130,7 @@ export function landmarks(p: BodyParams): Landmarks {
     headCenterY: crotchY + 0.455 * H,
     headR: 0.044 * H,
     armLen: clamp(p.arm / 100, 0.24 * H, 0.42 * H),
+    armOriginX: shoulderHalf * 0.78,
     legLen,
     chestR,
     waistR,
@@ -94,8 +150,9 @@ export function armFrame(lm: Landmarks, side: 'L' | 'R') {
   const sign = side === 'L' ? 1 : -1
   const angle = 0.36
   const dir = new THREE.Vector3(Math.sin(angle) * sign, -Math.cos(angle), 0.02).normalize()
-  // 肱骨头并不在肩峰上：双肩峰宽的一半是外沿，骨头要往里收
-  const origin = new THREE.Vector3(sign * lm.shoulderHalf * 0.78, lm.shoulderY - 0.014 * lm.H, 0)
+  // 肱骨头并不在肩峰上：双肩峰宽的一半是外沿，骨头要往里收。
+  // armOriginX 有模板实测值时直接用，没有才退回 0.78 的经验系数
+  const origin = new THREE.Vector3(sign * lm.armOriginX, lm.shoulderY - 0.014 * lm.H, 0)
   return { sign, dir, origin, length: lm.armLen }
 }
 
@@ -127,9 +184,9 @@ export class BodyRig {
   readonly root = new THREE.Group()
   private profile: { y: number[]; rx: number[]; rz: number[] }
 
-  constructor(params: BodyParams) {
+  constructor(params: BodyParams, anchor?: LandmarksAnchor | null) {
     this.params = params
-    this.lm = landmarks(params)
+    this.lm = landmarks(params, anchor)
     this.profile = buildProfile(this.lm, params.build)
     const specs = boneSpecs(this.lm, params.build)
     const byName = new Map<string, THREE.Bone>()

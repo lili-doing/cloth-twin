@@ -22,6 +22,8 @@ export type MaterialKind =
 
 export type CollarKind = 'crew' | 'v' | 'band' | 'hood'
 
+export type Sex = 'female' | 'male'
+
 /** 人体参数：全部为厘米，便于直接对齐尺码表 */
 export interface BodyParams {
   height: number
@@ -32,6 +34,19 @@ export interface BodyParams {
   arm: number
   leg: number
   build: number
+  /** 缺省按女性处理：旧档案里没有这个字段 */
+  sex?: Sex
+}
+
+export const DEFAULT_SEX: Sex = 'female'
+
+/**
+ * 换性别时的默认体型。用户仍然可以继续微调各项围度，
+ * 这里只是给一组"典型值"，避免只换了标签而身形没变。
+ */
+export const SEX_PRESET: Record<Sex, Partial<BodyParams>> = {
+  female: { chest: 88, waist: 70, hip: 94, shoulder: 40, build: 0.35 },
+  male: { chest: 100, waist: 82, hip: 94, shoulder: 47, build: 0.58 },
 }
 
 /**
