@@ -19,7 +19,6 @@ import { cn, hemLandmark, hexToHsl, hueDistance, isNeutral } from '../lib/utils'
 
 const POSES: { id: PoseName; label: string }[] = [
   { id: 'a', label: '站姿' },
-  { id: 't', label: 'T 型' },
   { id: 'walk', label: '行走' },
   { id: 'reach', label: '抬手' },
 ]

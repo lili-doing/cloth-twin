@@ -17,7 +17,7 @@ const SILHOUETTE: Record<string, string> = {
   hoodie:
     'M38 12 Q60 26 82 12 L97 19 L112 50 L99 60 L88 47 L88 124 Q60 131 32 124 L32 47 L21 60 L8 50 L23 19 Z',
   dress:
-    'M46 16 Q60 27 74 16 L84 22 L88 56 Q97 120 60 128 Q23 120 32 56 L36 22 Z',
+    'M42 16 Q60 26 78 16 L90 20 L105 43 L93 52 L85 44 L80 66 L102 128 Q60 137 18 128 L40 66 L35 44 L27 52 L15 43 L30 20 Z',
   coat:
     'M42 14 L60 23 L78 14 L96 20 L115 50 L101 60 L90 48 L90 126 Q60 133 30 126 L30 48 L19 60 L5 50 L24 20 Z',
   vest:
@@ -119,16 +119,17 @@ export function GarmentFlat({
       )}
       {spec.category === 'dress' && (
         <>
-          <path d="M33 58 Q60 64 87 58" fill="none" stroke="rgba(22,19,15,0.15)" strokeWidth="0.7" />
+          <path d="M42 16 Q60 26 78 16" fill="none" stroke="rgba(22,19,15,0.18)" strokeWidth="1.2" />
+          <line x1="40" y1="66" x2="80" y2="66" stroke="rgba(22,19,15,0.2)" strokeWidth="0.9" />
           {Array.from({ length: 5 }).map((_, i) => {
             const t = i / 4
             return (
               <line
                 key={i}
-                x1={37 + t * 46}
-                y1={62}
-                x2={27 + t * 66}
-                y2={124}
+                x1={44 + t * 32}
+                y1={68}
+                x2={26 + t * 68}
+                y2={128}
                 stroke="rgba(22,19,15,0.12)"
                 strokeWidth="0.7"
               />
