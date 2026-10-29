@@ -353,6 +353,18 @@ function firstMaterial(mesh: THREE.Mesh): THREE.Material | null {
   return m ?? null
 }
 
+/** 深棕发色。资产的发色是接近白的米色，直接透传会像戴了顶白假发 */
+function tintHair(src: THREE.Material | null): THREE.Material | null {
+  if (!src) return null
+  const mat = (src as THREE.MeshStandardMaterial).clone()
+  if ('color' in mat && (mat as THREE.MeshStandardMaterial).color) {
+    ;(mat as THREE.MeshStandardMaterial).color.set('#3a2c24')
+  }
+  if ('roughness' in mat) (mat as THREE.MeshStandardMaterial).roughness = 0.58
+  mat.needsUpdate = true
+  return mat
+}
+
 
 /** 高斯权重：把"某个高度附近的形变"做成平滑过渡，避免出现硬边 */
 function band(y: number, mu: number, sigma: number): number {
@@ -364,64 +376,72 @@ function band(y: number, mu: number, sigma: number): number {
  * 男性化：只改"形状特征"，不改围度。
  *
  * 围度（胸围/腰围/臀围/肩宽）交给 SEX_PRESET 里的骨架参数处理，那边会同时
- * 影响身体截面和衣服截面；这里只处理参数化表达不了的两处——
- * 胸部起伏要压平、下颌要加宽。两件事都按高度做高斯加权，不会有接缝。
+ * 影响身体截面和衣服截面；这里只处理参数化表达不了的头颈特征——
+ * 下颌加宽、眉弓前顶、脖子加粗。全部按高度做高斯加权，不会有接缝。
+ *
+ * 胸部不在这里压：躯干段的 z 改动会被 buildRealBody 的仿射按 torsoProfile
+ * 重新拉回 rig 截面，压下去又顶回来。压胸放在蒙皮之后做（见 body.ts 的
+ * flattenBust），那一步不会再被归一化。
  */
 function masculinize(pos: Float32Array, count: number, heads: Record<string, THREE.Vector3>) {
-  const chestY = heads.chest?.y ?? 0.75
+  const neckY = heads.neck?.y ?? 0.83
   const headY = heads.head?.y ?? 0.88
 
   for (let i = 0; i < count; i++) {
     const y = pos[i * 3 + 1]
     const z = pos[i * 3 + 2]
-    const x = pos[i * 3]
 
-    // 胸部：越靠前、越接近胸高，压得越深
-    if (z > 0.01) {
-      const w = band(y, chestY + 0.01, 0.055)
-      if (w > 0.02) {
-        const front = Math.min(1, (z - 0.01) / 0.05)
-        const k = w * front
-        pos[i * 3 + 2] = z - k * 0.026
-        pos[i * 3] = x * (1 - k * 0.045)
-      }
+    // 下颌：颅腔下半部横向加宽，脸更方
+    const jaw = band(y, headY - 0.022, 0.024)
+    if (jaw > 0.02) pos[i * 3] *= 1 + jaw * 0.085
+
+    // 眉弓：眼线以上往前顶一点，男性额头更"压"下来
+    const brow = band(y, headY + 0.028, 0.016)
+    if (brow > 0.02 && z > 0.02) {
+      pos[i * 3 + 2] = z + brow * Math.min(1, (z - 0.02) / 0.04) * 0.006
     }
 
-    // 下颌：颅腔下半部横向加宽，脸更方一点
-    const jaw = band(y, headY - 0.02, 0.022)
-    if (jaw > 0.02) pos[i * 3] = pos[i * 3] * (1 + jaw * 0.05)
+    // 脖子：加粗，男性颈围比女性大 15% 左右
+    const neck = band(y, neckY, 0.03)
+    if (neck > 0.02) {
+      pos[i * 3] *= 1 + neck * 0.09
+      pos[i * 3 + 2] *= 1 + neck * 0.07
+    }
   }
 }
 
 
 /**
- * 寸头：把头顶那圈皮肤顶点沿法线外扩 5mm，直接当头发。
+ * 头皮壳：把颅顶那圈皮肤顶点沿法线外扩一点点，直接当"头发底色"。
  *
- * 为什么这么做：这台机器上没有男性人物资产，唯一能用的写实网格是女性长发。
- * 但发型是性别最直观的识别特征，直接留长发会让人分不清男女。
- * 从身体网格派生一顶贴合头型的短发，比套一个通用半球壳更贴头皮，
- * 也不用额外下载资源。
+ * 两个用途：
+ *   - 男性：这就是发型本身（寸头）
+ *   - 女性：垫在长发下面。资产的长发是 1 万来个三角形的发片，
+ *     发片之间必然有缝，缝里露出的就是皮肤——看起来像"头发缺了一块"。
+ *     垫一层同色的头皮，缝里透出来的是头发色而不是肉色，视觉上就连续了。
  */
-function buzzCut(
+function scalpShell(
   positions: Float32Array,
   indices: Uint32Array,
   joints: Uint16Array,
   weights: Float32Array,
   count: number,
   heads: Record<string, THREE.Vector3>,
+  offset: number,
+  /** 前额发际线往下留多少（相对头顶）。女性垫在长发下面，可以留低一点 */
+  frontDrop: number,
 ): HairTemplate | null {
   const headIdx = JOINT_INDEX.get('head')
   if (headIdx === undefined) return null
   const headY = heads.head?.y ?? 0.88
 
-  // 先算一遍法线：模板里只有位置
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
   geo.setIndex(new THREE.BufferAttribute(indices, 1))
   geo.computeVertexNormals()
   const normals = geo.getAttribute('normal')
 
-  // 头顶高度：只能从顶点量，head 骨在颅底，不能当基准
+  // 头顶高度只能从顶点量：head 骨在颅底，不能当基准
   let topY = headY
   for (let i = 0; i < count; i++) {
     if (joints[i * 4] !== headIdx || weights[i * 4] < 0.55) continue
@@ -435,8 +455,8 @@ function buzzCut(
     const y = positions[i * 3 + 1]
     const z = positions[i * 3 + 2]
     // 分三段收边：正面留到发际线（额头以上），侧面留到耳上，后脑留到脖子
-    const limit = z > 0.02 ? topY - 0.038 : z < -0.02 ? topY - 0.115 : topY - 0.075
-    if (y > limit && y <= 1.001) keep[i] = 1
+    const limit = z > 0.02 ? topY - frontDrop : z < -0.02 ? topY - 0.115 : topY - 0.075
+    if (y > limit) keep[i] = 1
   }
 
   const remap = new Int32Array(count).fill(-1)
@@ -446,9 +466,9 @@ function buzzCut(
     if (!keep[i]) continue
     remap[i] = outPos.length / 3
     outPos.push(
-      positions[i * 3] + normals.getX(i) * 0.005,
-      positions[i * 3 + 1] + normals.getY(i) * 0.005,
-      positions[i * 3 + 2] + normals.getZ(i) * 0.005,
+      positions[i * 3] + normals.getX(i) * offset,
+      positions[i * 3 + 1] + normals.getY(i) * offset,
+      positions[i * 3 + 2] + normals.getZ(i) * offset,
     )
   }
   if (outPos.length === 0) return null
@@ -536,7 +556,7 @@ export async function loadAvatarTemplate(url: string, sex: string = 'female'): P
     for (let i = 0; i < raw.count; i++) raw.positions[i * 3 + 2] -= zCenter
   }
 
-  // 归一化后的骨位：masculinize / buzzCut 都在这套坐标里判断高度，
+  // 归一化后的骨位：masculinize / scalpShell 都在这套坐标里判断高度，
   // 直接拿原始世界坐标（米，身高 1.79）会全部错位
   const nheads: Record<string, THREE.Vector3> = {}
   for (const [name, v] of Object.entries(heads)) {
@@ -560,10 +580,21 @@ export async function loadAvatarTemplate(url: string, sex: string = 'female'): P
   }
 
   const headJoint = JOINT_INDEX.get('head')!
-  // 男性没有独立资产，长发太违和，直接从身体网格长一顶寸头
+  // 头皮壳：男性就是寸头本身，女性垫在长发下面补发缝
+  const scalp = scalpShell(
+    raw.positions,
+    raw.indices,
+    merged.joints,
+    merged.weights,
+    raw.count,
+    nheads,
+    sex === 'male' ? 0.005 : 0.0025,
+    sex === 'male' ? 0.038 : 0.05,
+  )
+  // 长发只在女性上保留；男性用头皮壳当发型
   const hair =
     sex === 'male'
-      ? buzzCut(raw.positions, raw.indices, merged.joints, merged.weights, raw.count, nheads)
+      ? null
       : hairMesh
         ? scaleHair(toHair(hairMesh, headJoint, heads), scale, y0, zCenter, hairMesh)
         : null
@@ -578,16 +609,15 @@ export async function loadAvatarTemplate(url: string, sex: string = 'female'): P
     indices: raw.indices,
     vertexCount: raw.count,
     hair,
+    scalp,
     eyes,
     // 资产自带照片级皮肤贴图、发色和眼球贴图，直接透传，别再套程序化材质
     materials: {
       skin: firstMaterial(bodyMesh),
-      hair:
-        sex === 'male'
-          ? new THREE.MeshStandardMaterial({ color: '#2a211c', roughness: 0.82, metalness: 0 })
-          : hairMesh
-            ? firstMaterial(hairMesh)
-            : null,
+      // 头发的 baseColorFactor 是接近白的米色（0.98/0.95/0.93），又没有颜色贴图，
+      // 直接透传会渲染成"一头白发"。这里按深棕给一个写实发色，
+      // 法线贴图仍然用资产自带的，发丝走向不会丢。
+      hair: hairMesh ? tintHair(firstMaterial(hairMesh)) : null,
       eyes: eyeMesh ? firstMaterial(eyeMesh) : null,
     },
   }
@@ -659,6 +689,7 @@ export function templateAnchors(t: BodyTemplate): LandmarksAnchor {
   const shin = at('shinL')
   const foot = at('footL')
   const upper = at('upperArmL')
+  const fore = at('foreArmL')
   const hand = at('handL')
 
   // 头顶与头半宽只能从顶点量：骨骼里没有这两个信息
@@ -682,6 +713,15 @@ export function templateAnchors(t: BodyTemplate): LandmarksAnchor {
   const armDx = hand[0] - upper[0]
   const armDy = hand[1] - upper[1]
   const armDz = hand[2] - upper[2]
+  const armLen = Math.hypot(armDx, armDy, armDz)
+
+  // 肘在「肩→腕」连线上的归一化位置。实测 0.511，而骨架原先假设 0.47，
+  // 腕又只放到 0.92 臂长处——手部顶点被硬拽回 8% 臂长（约 4cm），
+  // 手腕处就折出一道褶。这里把实测值交给骨架，腕落在 1.0，整条手臂退化成纯缩放。
+  const elbowDx = fore[0] - upper[0]
+  const elbowDy = fore[1] - upper[1]
+  const elbowDz = fore[2] - upper[2]
+  const elbowT = Math.min(0.75, Math.max(0.3, Math.hypot(elbowDx, elbowDy, elbowDz) / (armLen || 1)))
 
   return {
     crotchY: thigh[1],
@@ -694,7 +734,8 @@ export function templateAnchors(t: BodyTemplate): LandmarksAnchor {
     neckY: neck[1],
     headCenterY,
     headR: Math.max(halfW, 0.03),
-    armLen: Math.hypot(armDx, armDy, armDz),
+    armLen,
     armOriginX: Math.abs(upper[0]),
+    elbowT,
   }
 }

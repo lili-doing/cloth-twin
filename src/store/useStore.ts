@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from 'zustand/middleware'
 import { idbStorage } from '../lib/db'
 import { uid } from '../lib/utils'
 import { DEFAULT_BODY, seedAgents, seedGarments, seedOrders, seedOutfits } from '../data/seed'
+import { BASE_BOTTOM_ID, BASE_TOP_ID } from '../three/basewear'
 import type {
   Agent,
   BodyParams,
@@ -16,6 +17,12 @@ import type {
 } from '../types'
 
 const FLOW: OrderStatus[] = ['pending', 'accepted', 'picked', 'processing', 'ready', 'delivering', 'done']
+
+/**
+ * 默认穿在身上的是基础贴身服饰（白短袖/白背心 + 黑短裤）。
+ * 它们是衣橱里的普通衣物，可以脱下；脱光之后只剩内衣，不会露出裸身。
+ */
+const BASE_WORN = [BASE_TOP_ID, BASE_BOTTOM_ID]
 
 interface NewOrderInput {
   service: ServiceKind
@@ -70,7 +77,7 @@ export const useStore = create<AppState>()(
       orders: seedOrders(),
       agents: seedAgents(),
       outfits: seedOutfits(),
-      tryOnIds: [],
+      tryOnIds: BASE_WORN,
       activeAgentId: 'a_lin',
 
       setReady: (v) => set({ ready: v }),
@@ -211,23 +218,30 @@ export const useStore = create<AppState>()(
           orders: seedOrders(),
           agents: seedAgents(),
           outfits: seedOutfits(),
-          tryOnIds: [],
+          tryOnIds: BASE_WORN,
           activeAgentId: 'a_lin',
         }),
     }),
     {
       name: 'clothtwin-v1',
-      version: 2,
+      version: 3,
       storage: createJSONStorage(() => idbStorage),
       // v2：新增连衣裙/外套品类，把对应种子衣物合并进已有档案（按 id 查重）
+      // v3：引入分层渲染，基础贴身服饰成为可穿脱的衣橱条目，老档案补上
       migrate: (persisted, version) => {
-        if (version < 2 && persisted && typeof persisted === 'object') {
-          const s = persisted as Partial<Pick<AppState, 'garments'>>
-          const have = new Set((s.garments ?? []).map((g) => g.id))
+        if (!persisted || typeof persisted !== 'object') return persisted
+        let next = persisted as Partial<Pick<AppState, 'garments' | 'tryOnIds'>>
+        if (version < 2) {
+          const have = new Set((next.garments ?? []).map((g) => g.id))
           const added = seedGarments().filter((g) => !have.has(g.id))
-          return { ...(persisted as object), garments: [...(s.garments ?? []), ...added] }
+          next = { ...next, garments: [...(next.garments ?? []), ...added] }
         }
-        return persisted
+        if (version < 3) {
+          const ids = next.tryOnIds ?? []
+          const missing = BASE_WORN.filter((id) => !ids.includes(id))
+          next = { ...next, tryOnIds: [...ids, ...missing] }
+        }
+        return next
       },
       partialize: (s) => ({
         body: s.body,

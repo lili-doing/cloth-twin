@@ -7,6 +7,7 @@ import { GarmentFlat } from '../components/GarmentFlat'
 import { Badge, Button } from '../components/ui'
 import type { PoseName } from '../three/viewer'
 import type { PhysicsMode } from '../three/cloth'
+import { baseWearGarments } from '../three/basewear'
 import {
   CATEGORY_LABEL,
   LAYER_LABEL,
@@ -86,9 +87,21 @@ export default function TryOn() {
   const bottom = selected.find((g) => layerOf(g.category) === 'bottom') ?? null
   const score = pairScore(top, bottom)
 
+  /**
+   * 基础贴身服饰是衣橱里的普通衣物，只是尺寸跟着身材走。
+   * 合并进来之后，试穿页的分层就是：
+   *   内衣（不可脱下，长在人体上）→ 基础服饰 → 用户穿搭外衣
+   * "全部脱下"之后只剩内衣，不会露出裸身。
+   */
+  const wardrobe = useMemo(
+    () => [...baseWearGarments(body, sex), ...garments],
+    [body, sex, garments],
+  )
+  const worn = wardrobe.filter((g) => tryOnIds.includes(g.id))
+
   const options = useMemo(
-    () => garments.filter((g) => layerOf(g.category) === tab),
-    [garments, tab],
+    () => wardrobe.filter((g) => layerOf(g.category) === tab),
+    [wardrobe, tab],
   )
 
   function pick(g: Garment) {
@@ -98,7 +111,7 @@ export default function TryOn() {
       return
     }
     const layerOfId = (id: string) => {
-      const item = garments.find((x) => x.id === id)
+      const item = wardrobe.find((x) => x.id === id)
       return item ? layerOf(item.category) : null
     }
     let keep = tryOnIds
@@ -127,7 +140,7 @@ export default function TryOn() {
         <div className="stage-watermark">3D</div>
         <TwinCanvas
           body={body}
-          garments={selected.map((g) => g.spec)}
+          garments={worn.map((g) => g.spec)}
           pose={pose}
           autoRotate={spin}
           zoom={1.2}
@@ -294,14 +307,17 @@ export default function TryOn() {
         </div>
 
         {/* 合身分析 */}
-        {selected.length > 0 ? (
+        {worn.length > 0 ? (
           <div className="mt-2.5 space-y-2">
-            {selected.map((g) => {
+            {worn.map((g) => {
               const f = fitOf(g, body.chest, body.waist)
               return (
                 <div key={g.id} className="rounded-2xl bg-paper px-3 py-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[11.5px] font-medium">{g.name}</span>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate text-[11.5px] font-medium">{g.name}</span>
+                      {g.isBase && <Badge tone="neutral">基础</Badge>}
+                    </span>
                     <div className="flex shrink-0 items-center gap-1.5">
                       <Badge tone={f.tone}>{f.label}</Badge>
                       <button
@@ -330,7 +346,7 @@ export default function TryOn() {
           </div>
         ) : (
           <div className="mt-2.5 rounded-2xl border border-dashed border-line py-4 text-center text-[11px] text-faint">
-            选一件衣服，立刻上身
+            只剩内衣层 · 选一件衣服立刻上身
           </div>
         )}
 

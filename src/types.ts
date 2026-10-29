@@ -70,6 +70,12 @@ export interface GarmentSpec {
   material: MaterialKind
   pleats: number
   details?: Partial<GarmentDetails>
+  /**
+   * 基础贴身服饰（女：白短袖 + 黑短裤；男：白背心 + 黑短裤）。
+   * 它是衣橱里的普通衣物，可以穿上脱下；但尺寸跟着身材走，
+   * 所以 viewer 建网格时会用当前体型重算围度，避免松量不合身。
+   */
+  isBase?: boolean
 }
 
 /**
@@ -135,6 +141,8 @@ export interface Garment {
   wearCount: number
   listedForResale: boolean
   archived: boolean
+  /** 基础贴身服饰，不可删除，只能穿上/脱下 */
+  isBase?: boolean
 }
 
 export type OrderStatus =

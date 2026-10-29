@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { BodyRig } from './skeleton'
+import { underwearMaterialOf, underwearShells } from './underwear'
+import type { Sex } from '../types'
 
 /**
  * 写实人体：把烘焙好的 ANNY 网格（public/models/body.glb）套到参数化骨架上。
@@ -51,6 +53,11 @@ export interface BodyTemplate {
   indices: Uint16Array | Uint32Array
   vertexCount: number
   hair: HairTemplate | null
+  /**
+   * 头皮壳。男性就是发型本身（寸头）；女性垫在长发下面补发缝——
+   * 发片之间的缝透出来的是头发色，而不是肉色。
+   */
+  scalp?: HairTemplate | null
   /** 新人物资产自带真实眼球；旧 ANNY 模板没有 */
   eyes?: EyesTemplate | null
   /** 资产自带的材质（皮肤贴图 / 头发 / 眼球），没有就退回程序化材质 */
@@ -90,12 +97,19 @@ export function loadBodyTemplate(sex: string = 'female'): Promise<BodyTemplate |
 async function fetchTemplate(sex: string): Promise<BodyTemplate> {
   // 首选第三方写实人物（avatar-f.glb：26.5k 顶点、真实眼球、长发）。
   // 提取逻辑在 avatar.ts，产出的结构与旧 ANNY 模板同构，所以下游一行不用改。
-  try {
-    const { loadAvatarTemplate } = await import('./avatar')
-    const { template } = await loadAvatarTemplate(`${BASE}models/avatar-f.glb`, sex)
-    return template
-  } catch (err) {
-    console.warn('[body] avatar-f.glb 不可用，退回 ANNY 模板', err)
+  //
+  // 男性优先找 avatar-m.glb：只要往 public/models 里放一份 Mixamo 骨架的男性 GLB
+  // （材质名 body / hair_inner / eyes_inner，T-pose），就会自动用它，
+  // 不再走"女性网格 + 体型参数化"那条退路。
+  const files = sex === 'male' ? ['avatar-m.glb', 'avatar-f.glb'] : ['avatar-f.glb']
+  for (const file of files) {
+    try {
+      const { loadAvatarTemplate } = await import('./avatar')
+      const { template } = await loadAvatarTemplate(`${BASE}models/${file}`, sex)
+      return template
+    } catch (err) {
+      console.warn(`[body] ${file} 不可用`, err)
+    }
   }
   return fetchLegacyTemplate()
 }
@@ -224,6 +238,31 @@ function profileAt(rows: TorsoRow[], y: number): { rx: number; rz: number } {
 const TORSO = new Set(['hips', 'spine', 'chest'])
 
 /**
+ * 男性压胸：必须在蒙皮之后做。
+ *
+ * 在模板阶段压没有用——上面的仿射会按 torsoProfile 把 z 重新拉到 rig 截面，
+ * 压下去的部分又被顶回来。蒙皮之后压，改的就是最终几何。
+ * 只压前胸、只压胸高附近，侧面和腰腹不动，所以不会把胸廓压扁。
+ */
+function flattenBust(pos: Float32Array, count: number, lm: { chestY: number; H: number }) {
+  const H = lm.H
+  const mu = lm.chestY - 0.022 * H
+  const sigma = 0.042 * H
+  const z0 = 0.012 * H
+  const span = 0.055 * H
+  for (let i = 0; i < count; i++) {
+    const y = pos[i * 3 + 1]
+    const z = pos[i * 3 + 2]
+    if (z <= z0) continue
+    const d = (y - mu) / sigma
+    const w = Math.exp(-d * d)
+    if (w < 0.05) continue
+    const front = Math.min(1, (z - z0) / span)
+    pos[i * 3 + 2] = z - w * front * 0.034 * H
+  }
+}
+
+/**
  * 骨骼语义因资产而异：Mixamo 的 Head 骨在颅底（88% 身高），MakeHuman/ANNY 在头骨中心
  * （92%），差了 4 个百分点。直接套模板值会把头往上拉 6cm、同时把脖子拉长 4cm，
  * 看起来就是"长脖子大头"。这两个关节不参与身材参数化（身高由 H 统一缩放），
@@ -298,6 +337,9 @@ export function buildRealBody(rig: BodyRig, template: BodyTemplate): THREE.Skinn
   })
 
   const out = skinVertices(positions, joints, weights, mats, vertexCount)
+  const sex: Sex = (rig.params.sex ?? 'female') as Sex
+  // 男性压胸放在蒙皮之后：内衣壳也是从 out 派生的，所以会一起贴到压平后的胸上
+  if (sex === 'male') flattenBust(out, vertexCount, rig.lm)
 
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(out, 3))
@@ -317,12 +359,55 @@ export function buildRealBody(rig: BodyRig, template: BodyTemplate): THREE.Skinn
 
   const headIndex = ordered.indexOf('head')
   const headJoint = rig.boneIndex.get('head') ?? headIndex
+
+  // ---- 分层顺序（由内向外）----
+  // 内衣永远贴在皮肤上，头发/头皮跟着头，外衣由 viewer 挂到 model 上。
+  // 上层靠"外扩半径"遮挡下层，不靠 renderOrder，所以这里只保证内衣在皮肤外面 4mm。
+  for (const shell of underwearShells(
+    rig,
+    out,
+    indices,
+    joints,
+    weights,
+    vertexCount,
+    sex,
+  )) {
+    mesh.add(buildUnderwear(rig, shell))
+  }
+
+  if (template.scalp && headIndex >= 0) {
+    mesh.add(
+      buildHair(rig, template.scalp, mats[headIndex], headJoint, template.materials?.hair ?? null, 'scalp'),
+    )
+  }
   if (template.hair && headIndex >= 0) {
     mesh.add(buildHair(rig, template.hair, mats[headIndex], headJoint, template.materials?.hair ?? null))
   }
   if (template.eyes) {
     mesh.add(buildEyes(rig, template.eyes, mats, template.materials?.eyes ?? null))
   }
+  return mesh
+}
+
+/** 内衣壳：顶点已经是蒙皮后的位置，直接绑到同一套骨架即可 */
+function buildUnderwear(
+  rig: BodyRig,
+  shell: ReturnType<typeof underwearShells>[number],
+): THREE.SkinnedMesh {
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(shell.positions, 3))
+  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(shell.joints, 4))
+  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(shell.weights, 4))
+  geometry.setIndex(new THREE.BufferAttribute(shell.indices, 1))
+  geometry.computeVertexNormals()
+  geometry.computeBoundingSphere()
+
+  const mesh = new THREE.SkinnedMesh(geometry, underwearMaterialOf(shell.color))
+  mesh.name = shell.name
+  mesh.frustumCulled = false
+  mesh.castShadow = false
+  mesh.receiveShadow = true
+  mesh.bind(rig.skeleton, new THREE.Matrix4())
   return mesh
 }
 
@@ -374,6 +459,7 @@ function buildHair(
   matrix: THREE.Matrix4,
   headJoint: number,
   srcMaterial: THREE.Material | null,
+  name = 'hair',
 ): THREE.SkinnedMesh {
   const n = hair.positions.length / 3
   const pos = new Float32Array(n * 3)
@@ -399,13 +485,15 @@ function buildHair(
   geometry.computeBoundingSphere()
 
   const material = srcMaterial ? srcMaterial.clone() : hairMaterial()
-  // 资产里的头发用 COLOR_0 顶点色做发丝渐变，这里没搬顶点色，
+  // 资产里的头发用 COLOR_0 做发丝渐变，这里没搬顶点色，
   // 留着 vertexColors 会把整头发渲染成黑色
   material.vertexColors = false
+  // 长发是发片，背面必须画：只画正面会在发缝和发梢处露出"洞"
+  material.side = name === 'scalp' ? THREE.FrontSide : THREE.DoubleSide
   const mesh = new THREE.SkinnedMesh(geometry, material)
-  mesh.name = 'hair'
+  mesh.name = name
   mesh.frustumCulled = false
-  mesh.castShadow = true
+  mesh.castShadow = name !== 'scalp'
   mesh.receiveShadow = true
   mesh.bind(rig.skeleton, new THREE.Matrix4())
   return mesh

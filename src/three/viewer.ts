@@ -69,11 +69,8 @@ export class TwinViewer {
   private readonly clipLocal = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0)
   private readonly clipWorld = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0)
   private garmentSpecs: GarmentSpec[] = []
-  /** 用户选的外衣 */
+  /** 用户当前穿在身上的（外衣 + 基础服饰，按调用方传进来的顺序） */
   private specs: GarmentSpec[] = []
-  /** 贴身基础衣物：常驻，不参与布料模拟，也不受"全部脱下"影响 */
-  private baseSpecs: GarmentSpec[] = []
-  private baseMeshes: THREE.SkinnedMesh[] = []
   private sims: ClothSim[] = []
   private physics: PhysicsMode = 'hem'
   private poseTargets = new Map<string, THREE.Euler>()
@@ -179,9 +176,6 @@ export class TwinViewer {
     this.body.bind(this.rig.skeleton, new THREE.Matrix4())
     this.model.add(this.body)
     this.upgradeBody()
-
-    // 打底衣物跟着身材走：换性别/改围度都要按新截面重建
-    this.baseSpecs = baseWearSpecs(params, params.sex ?? 'female')
     this.rebuildGarments()
     // 换身材后按新头围把帽子重新戴上
     if (this.capOpts) this.setCap(this.capOpts)
@@ -226,30 +220,6 @@ export class TwinViewer {
     this.rebuildGarments()
   }
 
-  /** 贴身基础衣物（白短袖/白背心 + 黑短裤），跟随身材重建 */
-  setBaseWear(specs: GarmentSpec[]) {
-    this.baseSpecs = specs
-    this.rebuildBaseWear()
-  }
-
-  private rebuildBaseWear() {
-    for (const m of this.baseMeshes) {
-      this.model.remove(m)
-      m.geometry.dispose()
-    }
-    this.baseMeshes = []
-    if (!this.rig) return
-    for (const spec of this.baseSpecs) {
-      for (const mesh of buildGarment(this.rig, spec, createFabricMaterial(spec))) {
-        mesh.bind(this.rig.skeleton, new THREE.Matrix4())
-        // 打底衣贴身，永远画在身体外侧一点，避免和皮肤 z-fighting
-        mesh.renderOrder = 1
-        this.baseMeshes.push(mesh)
-        this.model.add(mesh)
-      }
-    }
-  }
-
   private rebuildGarments() {
     for (const g of this.garments) {
       this.model.remove(g)
@@ -258,8 +228,8 @@ export class TwinViewer {
     this.garments = []
     this.garmentSpecs = []
     if (!this.rig) return
-    this.rebuildBaseWear()
-    for (const spec of this.specs) {
+
+    for (const spec of this.effectiveSpecs()) {
       const meshes = buildGarment(this.rig, spec, createFabricMaterial(spec))
       for (const mesh of meshes) {
         mesh.bind(this.rig.skeleton, new THREE.Matrix4())
@@ -269,6 +239,38 @@ export class TwinViewer {
       }
     }
     this.rebuildCloth()
+  }
+
+  /**
+   * 实际要建的衣物列表。
+   *
+   * 两条规则：
+   *   1. 基础贴身服饰的围度跟着当前体型重算——它是"量体"生成的，
+   *      用户把胸围从 88 调到 96，白短袖也得跟着变，否则会绷在身上
+   *   2. 调用方一件基础服饰都没传时，自动补一套默认的
+   *      （首屏、橱窗缩略图这些地方不该出现"只剩内衣"的画面）
+   */
+  private effectiveSpecs(): GarmentSpec[] {
+    const body = this.rig!.params
+    const sex = body.sex ?? 'female'
+    const hasBase = this.specs.some((s) => s.isBase)
+    const list = hasBase ? this.specs : [...baseWearSpecs(body, sex), ...this.specs]
+    if (!hasBase) return list
+
+    const fitted = baseWearSpecs(body, sex)
+    return list.map((s) => {
+      if (!s.isBase) return s
+      const ref = fitted.find((f) => f.category === s.category) ?? fitted[0]
+      return {
+        ...s,
+        // 只借尺寸，颜色/版型/品类以用户身上这件为准
+        chest: ref.chest,
+        waist: ref.waist,
+        hip: ref.hip,
+        shoulder: ref.shoulder,
+        ease: ref.ease,
+      }
+    })
   }
 
   /** 布料物理模式：off 关闭 / hem 下摆轻摆 / full 全物理模拟 */
@@ -436,11 +438,6 @@ export class TwinViewer {
     }
     this.garments = []
     this.garmentSpecs = []
-    for (const m of this.baseMeshes) {
-      this.model.remove(m)
-      m.geometry.dispose()
-    }
-    this.baseMeshes = []
     this.removeCapMesh()
     this.hairMesh = null
     if (this.body) {

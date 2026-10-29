@@ -22,6 +22,10 @@ export interface Landmarks {
   armLen: number
   /** 肩关节（肱骨头）在 x 上的位置。有模板时用模板实测值，比 shoulderHalf*0.78 准 */
   armOriginX: number
+  /** 肩关节的 y。模板的 upperArm 骨位就是肱骨头，别再减 1.4cm 的经验偏移 */
+  armOriginY: number
+  /** 肘在「肩→腕」连线上的归一化位置。模板实测 0.51，平均人假设是 0.47 */
+  elbowT: number
   legLen: number
   chestR: Vec2
   waistR: Vec2
@@ -73,6 +77,8 @@ export interface LandmarksAnchor {
   armLen: number
   /** 肩关节半距（x），不是双肩峰宽 */
   armOriginX: number
+  /** 肘在「肩→腕」连线上的归一化位置 */
+  elbowT: number
 }
 
 export function landmarks(p: BodyParams, anchor?: LandmarksAnchor | null): Landmarks {
@@ -87,10 +93,17 @@ export function landmarks(p: BodyParams, anchor?: LandmarksAnchor | null): Landm
 
   if (anchor) {
     // 位置一律取资产实测比例；围度仍来自用户参数（那才是"尺码"）
+    //
+    // 手臂这一段必须和模板严格对齐：buildRealBody 给每根骨算一个
+    // M_j = T(骨位) · S · T(-模板骨位)，同一根骨上是一个纯缩放；但相邻两根骨
+    // 的平移量不同，权重过渡区就会被拉出折痕。原先 rig 把肘放在 0.47、腕放在
+    // 0.92 处，而模板的腕在 1.0 —— 手部顶点被硬拽回 8% 臂长（约 4cm），
+    // 手腕处就出现一道明显的褶。现在肘/腕都按模板实测，整条手臂退化成纯缩放。
+    const armOriginX = anchor.armOriginX * H
     return {
       H,
-      // 肩宽以模板为基准，但允许用户参数微调（44 是默认双肩峰宽）
-      shoulderHalf: (anchor.armOriginX * H * (p.shoulder / 44)) / 0.78,
+      // 双肩峰宽比肩关节半距宽约 1/0.78，肩宽参数只微调衣服的肩线
+      shoulderHalf: (armOriginX / 0.78) * (p.shoulder / 44),
       ankleY: anchor.ankleY * H,
       kneeY: anchor.kneeY * H,
       crotchY: anchor.crotchY * H,
@@ -102,7 +115,9 @@ export function landmarks(p: BodyParams, anchor?: LandmarksAnchor | null): Landm
       headCenterY: anchor.headCenterY * H,
       headR: anchor.headR * H,
       armLen: anchor.armLen * H,
-      armOriginX: anchor.armOriginX * H * (p.shoulder / 44),
+      armOriginX,
+      armOriginY: anchor.shoulderY * H,
+      elbowT: anchor.elbowT,
       legLen: anchor.crotchY * H,
       chestR,
       waistR,
@@ -131,6 +146,8 @@ export function landmarks(p: BodyParams, anchor?: LandmarksAnchor | null): Landm
     headR: 0.044 * H,
     armLen: clamp(p.arm / 100, 0.24 * H, 0.42 * H),
     armOriginX: shoulderHalf * 0.78,
+    armOriginY: crotchY + 0.345 * H - 0.014 * H,
+    elbowT: 0.47,
     legLen,
     chestR,
     waistR,
@@ -152,7 +169,7 @@ export function armFrame(lm: Landmarks, side: 'L' | 'R') {
   const dir = new THREE.Vector3(Math.sin(angle) * sign, -Math.cos(angle), 0.02).normalize()
   // 肱骨头并不在肩峰上：双肩峰宽的一半是外沿，骨头要往里收。
   // armOriginX 有模板实测值时直接用，没有才退回 0.78 的经验系数
-  const origin = new THREE.Vector3(sign * lm.armOriginX, lm.shoulderY - 0.014 * lm.H, 0)
+  const origin = new THREE.Vector3(sign * lm.armOriginX, lm.armOriginY, 0)
   return { sign, dir, origin, length: lm.armLen }
 }
 
@@ -349,8 +366,10 @@ function boneSpecs(lm: Landmarks, build: number): BoneSpec[] {
     const sign = side === 'L' ? 1 : -1
     const { origin, dir, length } = armFrame(lm, side)
     const shoulder = origin
-    const elbow = shoulder.clone().addScaledVector(dir, length * 0.47)
-    const wrist = elbow.clone().addScaledVector(dir, length * 0.45)
+    // 腕必须落在 length 的 100% 处：模板的 hand 骨就在那，
+    // 差一个百分点都会在手部顶点上留下一道折痕
+    const elbow = shoulder.clone().addScaledVector(dir, length * lm.elbowT)
+    const wrist = shoulder.clone().addScaledVector(dir, length)
     const handEnd = wrist.clone().addScaledVector(dir, length * 0.1)
 
     specs.push(
