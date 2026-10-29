@@ -53,7 +53,8 @@ export function baseWearSpecs(body: BodyParams): GarmentSpec[] {
     collar: 'crew',
     color: BOTTOM_COLOR,
     // 短裤必须比上衣更贴身：它是最内层，松量一大就会从长裤/裙子里顶出来
-    ease: 2,
+    // 但 ease=2 在大腿根部容易穿模，加到 3 留出足够间隙
+    ease: 3,
   }
 
   return [top, bottom]

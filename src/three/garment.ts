@@ -185,8 +185,13 @@ function buildTop(
   const rows = 26
   const isCoat = spec.category === 'coat'
   const isVest = spec.category === 'vest'
+  const isTee = spec.category === 'tee'
 
   const weightAt = (y: number) => rig.torsoWeights(y)
+
+  // ---- 胸部隆起参数：只在 tee/shirt 等贴身款生效，外套/连衣裙跳过 ----
+  const bustBand = isTee || spec.category === 'shirt' ? 0.06 * H : 0
+  const bustCenterY = lm.chestY + 0.012 * H // 乳房中心略低于 chest 骨位
 
   // 主筒身
   let prev: RingResult | null = null
@@ -195,17 +200,37 @@ function buildTop(
     const y = lerp(hemY, shoulderY, t)
     const r = garmentRadius(rig, spec, y, outset)
     const drape = smooth((lm.hipY - y) / (0.22 * H)) * 0.018
+
+    // 胸部隆起量：在 bustCenterY 附近正面额外推出，模拟乳房撑起衣服
+    const bustDy = Math.abs(y - bustCenterY)
+    const bustT = bustBand > 0 ? Math.max(0, 1 - bustDy / bustBand) : 0
+    const bustLift = bustT * bustT * 0.035 * H // 最大隆起 ~6cm
+
     const points: THREE.Vector3[] = []
     // 下摆罗纹：最后 10% 行做环向沟槽调制
     const rib =
       details.ribbedHem && t > 0.9 ? 0.045 * smooth((t - 0.9) / 0.1) : 0
     for (let i = 0; i < SEG; i++) {
       const theta = (i / SEG) * Math.PI * 2
+      const front = Math.max(0, Math.cos(theta)) // 正面因子
+      const bustF = front * front * bustT
+      // 褶皱：胸部区域加入细微波纹，模拟布料被撑起的自然褶皱
+      const wrinkle = bustLift > 0.0005
+        ? 0.015 * Math.sin(theta * 12 + y * 60) * front * bustT
+        : 0
       const m =
         (1 + drape * Math.sin(theta * 7 + 0.6)) *
-        (1 - rib * (0.5 + 0.5 * Math.cos(theta * 26)))
+        (1 - rib * (0.5 + 0.5 * Math.cos(theta * 26))) *
+        (1 + wrinkle)
+      // 胸部隆起：正面区域同时在 x/z 方向扩展，形成自然半球形隆起
+      const rxMod = r.rx + bustLift * bustF * 0.35
+      const rzMod = r.rz + bustLift * bustF
       points.push(
-        new THREE.Vector3(Math.sin(theta) * r.rx * m, y, Math.cos(theta) * r.rz * m),
+        new THREE.Vector3(
+          Math.sin(theta) * rxMod * m,
+          y,
+          Math.cos(theta) * rzMod * m,
+        ),
       )
     }
     const ring = makeRing(b, points, weightAt(y), t)
@@ -216,6 +241,13 @@ function buildTop(
   // 肩部收口 → 领口：沿肩线自然升起，而非在 3cm 内硬收成方肩
   const capRows = 9
   const shR = garmentRadius(rig, spec, shoulderY, outset)
+  // T 恤肩部贴身：像内衣一样紧贴肩膀，减少松量
+  const shoulderRx = isTee
+    ? lm.shoulderR.rx + FABRIC_CLEARANCE + outset
+    : shR.rx
+  const shoulderRz = isTee
+    ? lm.shoulderR.rz + FABRIC_CLEARANCE + outset
+    : shR.rz
   const neckX = lm.neckR.rx + ease * 0.55 + 0.008
   const neckZ = lm.neckR.rz + ease * 0.55 + 0.008
   const rise = Math.max(0.03 * H, lm.neckY - shoulderY)
@@ -227,8 +259,8 @@ function buildTop(
     // 马甲肩带窄：截面收得更快，露出肩头
     const e = isVest ? smooth(s) ** 0.72 : smooth(s)
     const y = shoulderY + rise * e
-    const rx = lerp(shR.rx, neckX, e)
-    const rz = lerp(shR.rz, neckZ, e)
+    const rx = lerp(shoulderRx, neckX, e)
+    const rz = lerp(shoulderRz, neckZ, e)
     const points: THREE.Vector3[] = []
     for (let i = 0; i < SEG; i++) {
       const theta = (i / SEG) * Math.PI * 2
@@ -243,9 +275,22 @@ function buildTop(
 
   // 领口滚边 / 立体兜帽
   if (last) {
-    const bandH = spec.collar === 'band' ? 0.018 * H : spec.collar === 'hood' ? 0.026 * H : 0.008 * H
-    const flare = spec.collar === 'band' ? 1.18 : spec.collar === 'hood' ? 1.1 : 1.06
-    const ribRows = 3
+    // T 恤领口极薄（像单层包边），外套/卫衣保留原有厚度
+    const bandH = isTee
+      ? 0.002 * H
+      : spec.collar === 'band'
+        ? 0.018 * H
+        : spec.collar === 'hood'
+          ? 0.026 * H
+          : 0.008 * H
+    const flare = isTee
+      ? 1.01
+      : spec.collar === 'band'
+        ? 1.18
+        : spec.collar === 'hood'
+          ? 1.1
+          : 1.06
+    const ribRows = isTee ? 1 : 3
     let ribPrev = last
     for (let k = 1; k <= ribRows; k++) {
       const s = k / ribRows
@@ -322,7 +367,9 @@ function addSleeves(
       prevS = ring
     }
     if (firstS) b.cap(firstS.indices, rig.armWeights(0, side), true)
-    if (prevS) b.cap(prevS.indices, rig.armWeights(tEnd, side))
+    // T 恤袖口开口（手臂从袖筒穿出），卫衣/外套保留封口
+    const shouldCap = spec.category !== 'tee'
+    if (shouldCap && prevS) b.cap(prevS.indices, rig.armWeights(tEnd, side))
   }
 }
 
@@ -589,11 +636,18 @@ function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: num
     const y = lerp(waistY, hipBottom, t)
     const r = rig.radiusAt(y)
     const clear = ease + FABRIC_CLEARANCE + outset
+    // 髋部不能比臀部截面还小，否则臀部会从短裤里顶出来（穿模）
+    const minRx = lm.hipR.rx + clear * 0.6
+    const minRz = lm.hipR.rz + clear * 0.6
     const points: THREE.Vector3[] = []
     for (let i = 0; i < SEG; i++) {
       const theta = (i / SEG) * Math.PI * 2
       points.push(
-        new THREE.Vector3(Math.sin(theta) * (r.rx + clear), y, Math.cos(theta) * (r.rz + clear)),
+        new THREE.Vector3(
+          Math.sin(theta) * Math.max(r.rx + clear, minRx),
+          y,
+          Math.cos(theta) * Math.max(r.rz + clear, minRz),
+        ),
       )
     }
     const ring = makeRing(b, points, rig.torsoWeights(y), t)
