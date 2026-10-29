@@ -1,7 +1,10 @@
 import { Link, useNavigate } from 'react-router-dom'
 import {
+  Building2,
   ChevronRight,
   CircleDot,
+  Gift,
+  HeartHandshake,
   Layers,
   Package,
   Recycle,
@@ -23,11 +26,6 @@ const GROUPS = [
       { to: '/orders', label: '订单管理', desc: '取件、洗护、送回全链路', icon: Package },
       { to: '/care', label: '洗护估价', desc: '面料识别 → 养护方案 → 报价', icon: WashingMachine },
       { to: '/resale', label: '二手转卖', desc: '残值估价、挂售与回收', icon: Recycle },
-    ],
-  },
-  {
-    title: '数字资产',
-    items: [
       { to: '/wardrobe', label: '我的衣橱', desc: '所有已建档衣物', icon: Shirt },
       { to: '/outfits', label: '智能搭配', desc: '基于色彩与成色的推荐', icon: Layers },
       { to: '/body', label: '身体参数', desc: '体型、尺码与照片估算', icon: ScanFace },
@@ -40,6 +38,13 @@ const GROUPS = [
       { to: '/admin', label: '后台管理', desc: '运营数据与订单治理', icon: Settings },
     ],
   },
+]
+
+/** 公益捐赠入口 */
+const CHARITY_ITEMS = [
+  { id: 'charity-list', label: '可捐赠衣物', desc: '查看符合条件的闲置衣物', icon: HeartHandshake },
+  { id: 'charity-records', label: '捐赠记录', desc: '历史捐赠与受助反馈', icon: Gift },
+  { id: 'charity-orgs', label: '合作机构', desc: '山区 / 灾区 / 社区衣物回收点', icon: Building2 },
 ]
 
 export default function Me() {
@@ -133,6 +138,33 @@ export default function Me() {
           </Card>
         </div>
       ))}
+
+      {/* 公益捐赠 */}
+      <div className="mt-5 px-4">
+        <SectionTitle title="公益捐赠" desc="让闲置衣物找到需要的人" />
+        <Card padded={false} className="px-4">
+          <div className="divide-y divide-line/70">
+            {CHARITY_ITEMS.map((item) => {
+              const Icon = item.icon
+              return (
+                <ListRow
+                  key={item.id}
+                  icon={<Icon size={17} strokeWidth={1.8} />}
+                  title={item.label}
+                  desc={item.desc}
+                  onClick={() => {}}
+                  className="py-3.5"
+                  right={<ChevronRight size={15} className="text-faint" />}
+                />
+              )
+            })}
+          </div>
+        </Card>
+        <div className="mt-3 rounded-2xl bg-mint-soft/60 px-4 py-3 text-[11px] leading-relaxed text-mint/80">
+          <HeartHandshake size={14} className="mb-0.5 mr-1 inline" />
+          每件捐赠衣物都会生成电子证书，记录你的环保贡献。
+        </div>
+      </div>
 
       <div className="mt-6 flex items-center gap-2 px-5 text-[10.5px] text-faint">
         <CircleDot size={10} className="text-mint" />
