@@ -69,7 +69,7 @@ const FABRIC_CLEARANCE = 0.004
  * 不做成全局常量，是因为只有真的叠穿时才需要外扩：只穿一件的时候
  * 凭空外扩 8mm 会让衣服看起来是浮在身上的。
  */
-export const LAYER_OUTSET = 0.008
+export const LAYER_OUTSET = 0.014
 
 /** 衣物截面半径：人体半径 + 松量 + 层间外扩，腰线以下转为盖过下装的垂坠轮廓 */
 function garmentRadius(rig: BodyRig, spec: GarmentSpec, y: number, outset = 0) {
@@ -343,7 +343,9 @@ function addSleeves(
     let prevS: RingResult | null = null
     let firstS: RingResult | null = null
     for (let j = 0; j <= rowsS; j++) {
-      const t = lerp(-0.02, tEnd, j / rowsS)
+      // 起点放在肩关节稍下方：手臂轴倾斜约 21°，往负方向走会跑到肩线上方，
+      // 袖山封口就会从肩部冒出来，形成腋下/肩头的破洞
+      const t = lerp(0.04, tEnd, j / rowsS)
       const base = armRadius(H, lm, t)
       const r = base + ease * 0.85 + 0.006 + outset
       const center = origin.clone().addScaledVector(dir, t * length)
@@ -622,13 +624,15 @@ function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: num
   const hemCeil = isShorts ? lm.crotchY + 0.02 * H : lm.kneeY
   const hemY = clamp(waistY - spec.length / 100, hemFloor, hemCeil)
   const splitY = lm.crotchY + 0.02 * H
-  // 裤脚低于分腿点（正常短裤）时裤腿直接从分腿点垂下来；
-  // 只有裤脚高过胯（超短裤）才需要把分腿点压到裤脚下方，否则裤腿会反向生长
-  const split = hemY < splitY ? splitY : Math.max(hemY - 0.015 * H, lm.crotchY - 0.03 * H)
+  // 裤脚高于分腿点（超短裤 / 贴身内裤）时不该再造裤腿：从分腿点往上"倒长"
+  // 会得到一个反锥体，顶点贴在髋骨外侧，被 thigh 骨一转就顶出外衣。
+  // 基础黑短裤从浅色衬衫腰口翻出来，一半就是这个反锥体造成的。
+  const hasLegs = hemY < splitY - 0.004 * H
+  const split = hasLegs ? splitY : hemY
 
   // ---- 髋部：单筒，从腰到分腿点 ----
   const hipRows = 12
-  const hipBottom = split - 0.05 * H
+  const hipBottom = hasLegs ? split - 0.05 * H : hemY
   let prev: RingResult | null = null
   let hipFirst: RingResult | null = null
   for (let j = 0; j <= hipRows; j++) {
@@ -636,19 +640,18 @@ function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: num
     const y = lerp(waistY, hipBottom, t)
     const r = rig.radiusAt(y)
     const clear = ease + FABRIC_CLEARANCE + outset
-    // 髋部不能比臀部截面还小，否则臀部会从短裤里顶出来（穿模）
-    const minRx = lm.hipR.rx + clear * 0.85
-    const minRz = lm.hipR.rz + clear * 0.85
+    // 髋部不能比臀部截面还小，否则臀部会从短裤里顶出来（穿模）。
+    // 但这个下限只能在髋骨以下生效——从腰线就按臀围撑开的话，短裤的腰口
+    // 会比贴身的衬衫还宽，深色短裤就从衬衫里翻出来了。所以按"离腰线多远"渐入。
+    const hipT = smooth((waistY - y) / (0.09 * H))
+    const floorRx = lm.hipR.rx + clear * 0.85
+    const floorRz = lm.hipR.rz + clear * 0.85
     const points: THREE.Vector3[] = []
     for (let i = 0; i < SEG; i++) {
       const theta = (i / SEG) * Math.PI * 2
-      points.push(
-        new THREE.Vector3(
-          Math.sin(theta) * Math.max(r.rx + clear, minRx),
-          y,
-          Math.cos(theta) * Math.max(r.rz + clear, minRz),
-        ),
-      )
+      const rx = lerp(r.rx + clear, Math.max(r.rx + clear, floorRx), hipT)
+      const rz = lerp(r.rz + clear, Math.max(r.rz + clear, floorRz), hipT)
+      points.push(new THREE.Vector3(Math.sin(theta) * rx, y, Math.cos(theta) * rz))
     }
     const ring = makeRing(b, points, rig.torsoWeights(y), t)
     if (prev) b.bridge(ring.indices, prev.indices)
@@ -666,7 +669,9 @@ function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: num
   // 它是最内层，一旦在某个高度比外面那条长裤更宽，就会从裤腿里顶出来。
   // 长裤越往下越收，短裤越往下越放，两者在同一条 y 上必然交叉。
   const cuffR = isShorts ? (spec.isBase ? thighR : 0.058 * H) : 0.036 * H
-  for (const side of ['L', 'R'] as const) {
+  // hasLegs 为假时整段跳过：髋筒本身已经到裤脚，再往上长一段裤腿只会得到反锥体
+  const legSides: ('L' | 'R')[] = hasLegs ? ['L', 'R'] : []
+  for (const side of legSides) {
     const sign = side === 'L' ? 1 : -1
     let prevLeg: RingResult | null = null
     let legFirst: RingResult | null = null
