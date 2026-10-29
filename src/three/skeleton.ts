@@ -26,6 +26,14 @@ export interface Landmarks {
   armOriginY: number
   /** 肘在「肩→腕」连线上的归一化位置。模板实测 0.51，平均人假设是 0.47 */
   elbowT: number
+  /**
+   * 19 骨的实测位置（相对身高归一化）。×H 就是米。
+   *
+   * 有它的时候，骨架的每根骨直接落在资产关节上，`buildRealBody` 的
+   * `M_j = T(骨位)·S·T(-模板骨位)` 就退化成同一个纯缩放——整具身体不会被
+   * 任何一处关节的平移量差异拽变形。没有它（首屏、资产未就绪）才走参数化兜底。
+   */
+  jointPos: Record<string, [number, number, number]> | null
   legLen: number
   chestR: Vec2
   waistR: Vec2
@@ -79,16 +87,16 @@ export interface LandmarksAnchor {
   armOriginX: number
   /** 肘在「肩→腕」连线上的归一化位置 */
   elbowT: number
+  /** 19 骨实测位置（归一化）。有它时骨架完全跟随资产，见 Landmarks.jointPos */
+  joints?: Record<string, [number, number, number]>
 }
 
 export function landmarks(p: BodyParams, anchor?: LandmarksAnchor | null): Landmarks {
   const H = p.height / 100
   // 周长以厘米输入，几何一律用米——这里统一换算。
-  // 男性胸廓前后更扁，同样的胸围下横截面更宽，所以深度比要单独给
-  const male = p.sex === 'male'
-  const chestR = ellipseFromCircumference(p.chest / 100, male ? 0.6 : 0.68)
-  const waistR = ellipseFromCircumference(p.waist / 100, male ? 0.66 : 0.72)
-  const hipR = ellipseFromCircumference(p.hip / 100, male ? 0.72 : 0.76)
+  const chestR = ellipseFromCircumference(p.chest / 100, 0.68)
+  const waistR = ellipseFromCircumference(p.waist / 100, 0.72)
+  const hipR = ellipseFromCircumference(p.hip / 100, 0.76)
   const shoulderHalf = p.shoulder / 100 / 2
 
   if (anchor) {
@@ -118,6 +126,7 @@ export function landmarks(p: BodyParams, anchor?: LandmarksAnchor | null): Landm
       armOriginX,
       armOriginY: anchor.shoulderY * H,
       elbowT: anchor.elbowT,
+      jointPos: anchor.joints ?? null,
       legLen: anchor.crotchY * H,
       chestR,
       waistR,
@@ -148,6 +157,7 @@ export function landmarks(p: BodyParams, anchor?: LandmarksAnchor | null): Landm
     armOriginX: shoulderHalf * 0.78,
     armOriginY: crotchY + 0.345 * H - 0.014 * H,
     elbowT: 0.47,
+    jointPos: null,
     legLen,
     chestR,
     waistR,
@@ -162,9 +172,29 @@ function ankleKnee(legLen: number, H: number) {
   return 0.042 * H + (legLen - 0.042 * H) * 0.48
 }
 
-/** 手臂轴线：人体与袖子共用，保证两者永远同轴 */
+/**
+ * 手臂轴线：人体与袖子共用，保证两者永远同轴。
+ *
+ * 有 jointPos 时直接用「肩关节 → 腕关节」这条实测连线：资产的手臂并不完全
+ * 落在 20.6° 的假设角上（左右还常有 1-2° 的不对称），袖筒跟着实测轴走，
+ * 才不会出现"袖子正、胳膊歪"或者反过来。
+ */
 export function armFrame(lm: Landmarks, side: 'L' | 'R') {
   const sign = side === 'L' ? 1 : -1
+  if (lm.jointPos) {
+    const u = lm.jointPos[`upperArm${side}`]
+    const h = lm.jointPos[`hand${side}`]
+    if (u && h) {
+      const origin = new THREE.Vector3(u[0] * lm.H, u[1] * lm.H, u[2] * lm.H)
+      const dir = new THREE.Vector3(
+        (h[0] - u[0]) * lm.H,
+        (h[1] - u[1]) * lm.H,
+        (h[2] - u[2]) * lm.H,
+      )
+      const length = dir.length()
+      if (length > 1e-4) return { sign, dir: dir.divideScalar(length), origin, length }
+    }
+  }
   const angle = 0.36
   const dir = new THREE.Vector3(Math.sin(angle) * sign, -Math.cos(angle), 0.02).normalize()
   // 肱骨头并不在肩峰上：双肩峰宽的一半是外沿，骨头要往里收。
@@ -354,6 +384,20 @@ interface BoneSpec {
 }
 
 function boneSpecs(lm: Landmarks, build: number): BoneSpec[] {
+  const specs = parametricBoneSpecs(lm, build)
+  if (!lm.jointPos) return specs
+  // 资产实测骨位优先：骨架与模板完全重合，buildRealBody 的
+  // M_j = T(骨位)·S·T(-模板骨位) 就退化成整具身体同一个纯缩放，
+  // 肩、肘、腕、膝、踝任何一处都不会再被相邻骨的平移差拽出折痕。
+  for (const s of specs) {
+    const p = lm.jointPos[s.name]
+    if (p) s.pos = [p[0] * lm.H, p[1] * lm.H, p[2] * lm.H]
+  }
+  return specs
+}
+
+/** 平均人假设下的骨位。只在资产未就绪（首屏第一帧）时用到 */
+function parametricBoneSpecs(lm: Landmarks, build: number): BoneSpec[] {
   const specs: BoneSpec[] = [
     { name: 'hips', parent: null, pos: [0, lm.hipY, 0] },
     { name: 'spine', parent: 'hips', pos: [0, lm.waistY, 0] },

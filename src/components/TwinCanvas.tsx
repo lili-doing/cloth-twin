@@ -16,6 +16,12 @@ interface Props {
   onReady?: (viewer: TwinViewer) => void
   /** 配饰：帽子参数；不传则隐藏 */
   cap?: { color?: string; distressed?: boolean } | null
+  /**
+   * 一件衣服都没穿时，是否自动补一套基础贴身服饰。
+   * 缩略图、预览页要开着（不该出现只剩内衣的画面）；
+   * 试穿页必须关掉，否则"全部脱下"脱不掉白 T 恤。
+   */
+  autoBase?: boolean
 }
 
 export function TwinCanvas({
@@ -28,6 +34,7 @@ export function TwinCanvas({
   className,
   onReady,
   cap,
+  autoBase = true,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewerRef = useRef<TwinViewer | null>(null)
@@ -85,6 +92,10 @@ export function TwinCanvas({
   useEffect(() => {
     if (viewerRef.current && physics) viewerRef.current.setPhysics(physics)
   }, [physics])
+
+  useEffect(() => {
+    viewerRef.current?.setAutoBaseWear(autoBase)
+  }, [autoBase])
 
   return <div ref={hostRef} className={className ?? 'canvas-host'} />
 }

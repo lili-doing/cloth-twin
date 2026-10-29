@@ -2,7 +2,6 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { BodyMeta, BodyTemplate, EyesTemplate, HairTemplate } from './body'
 import type { LandmarksAnchor } from './skeleton'
-
 /**
  * 人物资产提取：把第三方 GLB（Mixamo 骨架）转成 app 的 19 骨模板。
  *
@@ -372,17 +371,6 @@ function band(y: number, mu: number, sigma: number): number {
   return Math.exp(-d * d)
 }
 
-/**
- * 男性化：只改"形状特征"，不改围度。
- *
- * 围度（胸围/腰围/臀围/肩宽）交给 SEX_PRESET 里的骨架参数处理，那边会同时
- * 影响身体截面和衣服截面；这里只处理参数化表达不了的头颈特征——
- * 下颌加宽、眉弓前顶、脖子加粗。全部按高度做高斯加权，不会有接缝。
- *
- * 胸部不在这里压：躯干段的 z 改动会被 buildRealBody 的仿射按 torsoProfile
- * 重新拉回 rig 截面，压下去又顶回来。压胸放在蒙皮之后做（见 body.ts 的
- * flattenBust），那一步不会再被归一化。
- */
 function masculinize(pos: Float32Array, count: number, heads: Record<string, THREE.Vector3>) {
   const neckY = heads.neck?.y ?? 0.83
   const headY = heads.head?.y ?? 0.88
@@ -415,8 +403,7 @@ function masculinize(pos: Float32Array, count: number, heads: Record<string, THR
  * 头皮壳：把颅顶那圈皮肤顶点沿法线外扩一点点，直接当"头发底色"。
  *
  * 两个用途：
- *   - 男性：这就是发型本身（寸头）
- *   - 女性：垫在长发下面。资产的长发是 1 万来个三角形的发片，
+ *   - 垫在长发下面。资产的长发是 1 万来个三角形的发片，
  *     发片之间必然有缝，缝里露出的就是皮肤——看起来像"头发缺了一块"。
  *     垫一层同色的头皮，缝里透出来的是头发色而不是肉色，视觉上就连续了。
  */
@@ -428,7 +415,7 @@ function scalpShell(
   count: number,
   heads: Record<string, THREE.Vector3>,
   offset: number,
-  /** 前额发际线往下留多少（相对头顶）。女性垫在长发下面，可以留低一点 */
+  /** 前额发际线往下留多少（相对头顶）。垫在长发下面，可以留低一点 */
   frontDrop: number,
 ): HairTemplate | null {
   const headIdx = JOINT_INDEX.get('head')
@@ -501,7 +488,7 @@ export interface AvatarBuildResult {
   }
 }
 
-export async function loadAvatarTemplate(url: string, sex: string = 'female'): Promise<AvatarBuildResult> {
+export async function loadAvatarTemplate(url: string): Promise<AvatarBuildResult> {
   const gltf = await new GLTFLoader().loadAsync(url)
   const root = gltf.scene
   root.updateMatrixWorld(true)
@@ -556,13 +543,11 @@ export async function loadAvatarTemplate(url: string, sex: string = 'female'): P
     for (let i = 0; i < raw.count; i++) raw.positions[i * 3 + 2] -= zCenter
   }
 
-  // 归一化后的骨位：masculinize / scalpShell 都在这套坐标里判断高度，
-  // 直接拿原始世界坐标（米，身高 1.79）会全部错位
+  // 归一化后的骨位：scalpShell 都在这套坐标里判断高度
   const nheads: Record<string, THREE.Vector3> = {}
   for (const [name, v] of Object.entries(heads)) {
     nheads[name] = new THREE.Vector3(v.x * scale, (v.y - y0) * scale, v.z * scale - zCenter)
   }
-  if (sex === 'male') masculinize(raw.positions, raw.count, nheads)
 
   const headMap: Record<string, [number, number, number]> = {}
   for (const [name, v] of Object.entries(heads)) {
@@ -580,7 +565,7 @@ export async function loadAvatarTemplate(url: string, sex: string = 'female'): P
   }
 
   const headJoint = JOINT_INDEX.get('head')!
-  // 头皮壳：男性就是寸头本身，女性垫在长发下面补发缝
+  // 头皮壳：垫在长发下面补发缝
   const scalp = scalpShell(
     raw.positions,
     raw.indices,
@@ -588,16 +573,11 @@ export async function loadAvatarTemplate(url: string, sex: string = 'female'): P
     merged.weights,
     raw.count,
     nheads,
-    sex === 'male' ? 0.005 : 0.0025,
-    sex === 'male' ? 0.038 : 0.05,
+    0.0025,
+    0.05,
   )
-  // 长发只在女性上保留；男性用头皮壳当发型
-  const hair =
-    sex === 'male'
-      ? null
-      : hairMesh
-        ? scaleHair(toHair(hairMesh, headJoint, heads), scale, y0, zCenter, hairMesh)
-        : null
+  // 长发保留
+  const hair = hairMesh ? scaleHair(toHair(hairMesh, headJoint, heads), scale, y0, zCenter, hairMesh) : null
   const eyes = eyeMesh ? scaleEyes(toEyes(eyeMesh, heads), scale, y0, zCenter, eyeMesh) : null
 
   const template: BodyTemplate = {
@@ -737,5 +717,8 @@ export function templateAnchors(t: BodyTemplate): LandmarksAnchor {
     armLen,
     armOriginX: Math.abs(upper[0]),
     elbowT,
+    // 19 骨实测位置原样交给骨架。腕部折痕的根因就是"骨架骨位和模板骨位差几毫米"，
+    // 差多少折多少——把骨位对齐之后整具身体退化成同一个纯缩放，褶子没有生成条件。
+    joints: { ...j },
   }
 }

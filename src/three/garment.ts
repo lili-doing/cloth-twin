@@ -57,21 +57,33 @@ function makeRing(
  * 与身体胸围的差。早先这里用 0.014（1.4cm/侧），会让椭圆周长凭空多出约
  * 8.8cm：界面报告 106cm 的胸围，网格实际是 114cm，相当于虚报了一个尺码。
  */
-const FABRIC_CLEARANCE = 0.002
+const FABRIC_CLEARANCE = 0.004
 
-/** 衣物截面半径：人体半径 + 松量，腰线以下转为盖过下装的垂坠轮廓 */
-function garmentRadius(rig: BodyRig, spec: GarmentSpec, y: number) {
+/**
+ * 层间外扩量（米，半径方向）。
+ *
+ * 同一具身体上叠穿时，外层必须比内层大出这么多，否则内层会从外层里顶出来——
+ * 深色内衣/基础短裤从浅色外衣里冒出来，就是用户看到的"黑色穿模"。
+ *
+ * 逐层加一次，由 viewer 按"身上有几层"算好传进来（见 viewer 的 layerOutsets）。
+ * 不做成全局常量，是因为只有真的叠穿时才需要外扩：只穿一件的时候
+ * 凭空外扩 8mm 会让衣服看起来是浮在身上的。
+ */
+export const LAYER_OUTSET = 0.008
+
+/** 衣物截面半径：人体半径 + 松量 + 层间外扩，腰线以下转为盖过下装的垂坠轮廓 */
+function garmentRadius(rig: BodyRig, spec: GarmentSpec, y: number, outset = 0) {
   const lm = rig.lm
   const ease = spec.ease / 100 / (2 * Math.PI)
   const body = rig.radiusAt(y)
-  const baseRx = body.rx + ease + FABRIC_CLEARANCE
-  const baseRz = body.rz + ease + FABRIC_CLEARANCE
+  const baseRx = body.rx + ease + FABRIC_CLEARANCE + outset
+  const baseRz = body.rz + ease + FABRIC_CLEARANCE + outset
   // 上衣要压在下装外面。松量小的上衣（真丝衬衫 4cm）单独靠 ease 盖不住宽松牛仔裤，
   // 所以腰线以下给一个与自身松量无关的最小垂坠量。
   const drapeEase = Math.max(ease, 0.02)
   const belowWaist = smooth((lm.waistY - y) / (0.16 * lm.H))
-  const hangRx = lm.hipR.rx + drapeEase + 0.03
-  const hangRz = lm.hipR.rz + drapeEase + 0.03
+  const hangRx = lm.hipR.rx + drapeEase + 0.03 + outset
+  const hangRz = lm.hipR.rz + drapeEase + 0.03 + outset
   return {
     rx: lerp(baseRx, Math.max(baseRx, hangRx), belowWaist),
     rz: lerp(baseRz, Math.max(baseRz, hangRz), belowWaist),
@@ -86,6 +98,29 @@ function hemFromLength(rig: BodyRig, spec: GarmentSpec) {
 }
 
 /**
+ * 裙摆（连衣裙下摆 / 半身裙）的截面半径。
+ *
+ * 只按"腰围 → 裙摆周长"线性展开是不够的：髋骨比腰围宽 3-4cm，线性展开出来的
+ * 裙面会切进髋部，于是里面的内衣、黑短裤从裙子正面顶出来——这就是用户看到的
+ * 黑色穿模。所以这里给一个身体截面下限，裙子永远在髋部外面。
+ */
+function hemRadius(
+  rig: BodyRig,
+  y: number,
+  ease: number,
+  outset: number,
+  spreadRx: number,
+  spreadRz: number,
+) {
+  const body = rig.radiusAt(y)
+  const floor = ease + FABRIC_CLEARANCE + outset
+  return {
+    rx: Math.max(spreadRx + ease, body.rx + floor),
+    rz: Math.max(spreadRz + ease, body.rz + floor),
+  }
+}
+
+/**
  * 建造一件衣物。返回 [主网格, ...细节网格]——纽扣这类需要独立材质的细节
  * 会生成跟随同一骨架的附加网格，渲染层把它们一并加入场景。
  */
@@ -93,15 +128,17 @@ export function buildGarment(
   rig: BodyRig,
   spec: GarmentSpec,
   material: THREE.Material,
+  /** 层间外扩：身上有内层时由 viewer 传入 LAYER_OUTSET，单件时为 0 */
+  outset = 0,
 ): THREE.SkinnedMesh[] {
   const b = new MeshBuilder(rig.boneIndex)
   const details = resolveDetails(spec)
   const extraMeshes: THREE.SkinnedMesh[] = []
 
-  if (spec.category === 'dress') buildDress(b, rig, spec)
-  else if (spec.category === 'pants' || spec.category === 'shorts') buildPants(b, rig, spec)
-  else if (spec.category === 'skirt') buildSkirt(b, rig, spec)
-  else buildTop(b, rig, spec, details)
+  if (spec.category === 'dress') buildDress(b, rig, spec, outset)
+  else if (spec.category === 'pants' || spec.category === 'shorts') buildPants(b, rig, spec, outset)
+  else if (spec.category === 'skirt') buildSkirt(b, rig, spec, outset)
+  else buildTop(b, rig, spec, details, outset)
 
   const geometry = b.build()
   const mesh = new THREE.SkinnedMesh(geometry, material)
@@ -113,7 +150,7 @@ export function buildGarment(
 
   // 纽扣需要自己的材质（塑料/牛角质感），并入主 mesh 会变成布料色
   if (details.buttons && isTop(spec.category) && spec.category !== 'dress') {
-    const btnGeo = buildButtonStrip(rig, spec)
+    const btnGeo = buildButtonStrip(rig, spec, outset)
     if (btnGeo) {
       const btnMat = new THREE.MeshStandardMaterial({
         color: spec.material === 'denim' ? '#C8A96A' : '#2E2B28',
@@ -132,7 +169,13 @@ export function buildGarment(
   return [mesh, ...extraMeshes]
 }
 
-function buildTop(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, details: GarmentDetails) {
+function buildTop(
+  b: MeshBuilder,
+  rig: BodyRig,
+  spec: GarmentSpec,
+  details: GarmentDetails,
+  outset: number,
+) {
   const lm = rig.lm
   const H = lm.H
   const SEG = 48
@@ -150,7 +193,7 @@ function buildTop(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, details: Garm
   for (let j = 0; j <= rows; j++) {
     const t = j / rows
     const y = lerp(hemY, shoulderY, t)
-    const r = garmentRadius(rig, spec, y)
+    const r = garmentRadius(rig, spec, y, outset)
     const drape = smooth((lm.hipY - y) / (0.22 * H)) * 0.018
     const points: THREE.Vector3[] = []
     // 下摆罗纹：最后 10% 行做环向沟槽调制
@@ -172,7 +215,7 @@ function buildTop(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, details: Garm
 
   // 肩部收口 → 领口：沿肩线自然升起，而非在 3cm 内硬收成方肩
   const capRows = 9
-  const shR = garmentRadius(rig, spec, shoulderY)
+  const shR = garmentRadius(rig, spec, shoulderY, outset)
   const neckX = lm.neckR.rx + ease * 0.55 + 0.008
   const neckZ = lm.neckR.rz + ease * 0.55 + 0.008
   const rise = Math.max(0.03 * H, lm.neckY - shoulderY)
@@ -224,13 +267,13 @@ function buildTop(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, details: Garm
   // 袖子（马甲 sleeve=0 自然无袖）
   const sleeveLen = isCoat ? Math.max(spec.sleeve, 56) / 100 : spec.sleeve / 100
   if (sleeveLen > 0.02) {
-    addSleeves(b, rig, spec, ease, sleeveLen, details.ribbedCuffs)
+    addSleeves(b, rig, spec, ease, sleeveLen, details.ribbedCuffs, outset)
   }
 
   // 前片贴袋
   if (details.pockets) {
     const pokTop = Math.min(shoulderY - 0.13 * H, hemY + 0.16 * H)
-    addPocket(b, rig, spec, pokTop)
+    addPocket(b, rig, spec, pokTop, outset)
   }
 }
 
@@ -242,6 +285,7 @@ function addSleeves(
   ease: number,
   sleeveLen: number,
   ribbedCuffs: boolean,
+  outset: number,
 ) {
   const lm = rig.lm
   const H = lm.H
@@ -256,7 +300,7 @@ function addSleeves(
     for (let j = 0; j <= rowsS; j++) {
       const t = lerp(-0.02, tEnd, j / rowsS)
       const base = armRadius(H, lm, t)
-      const r = base + ease * 0.85 + 0.005
+      const r = base + ease * 0.85 + 0.006 + outset
       const center = origin.clone().addScaledVector(dir, t * length)
       // 袖口罗纹：末端 15% 行做环向沟槽
       const cuffT = j / rowsS
@@ -326,7 +370,7 @@ function addHood(b: MeshBuilder, rig: BodyRig, edge: THREE.Vector3[]) {
 }
 
 /** 前片贴袋：以 θ=±0.5 为中心的小片微凸网格，贴着筒身表面 */
-function addPocket(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, topY: number) {
+function addPocket(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, topY: number, outset: number) {
   const lm = rig.lm
   const H = lm.H
   const rows = 5
@@ -339,7 +383,7 @@ function addPocket(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, topY: number
     for (let j = 0; j <= rows; j++) {
       const t = j / rows
       const y = topY - h * t
-      const r = garmentRadius(rig, spec, y)
+      const r = garmentRadius(rig, spec, y, outset)
       const ring: number[] = []
       for (let i = 0; i <= cols; i++) {
         const u = i / cols
@@ -361,7 +405,7 @@ function addPocket(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, topY: number
 }
 
 /** 前中纽扣条：独立几何，返回 BufferGeometry 或 null（无纽扣位时） */
-function buildButtonStrip(rig: BodyRig, spec: GarmentSpec): THREE.BufferGeometry | null {
+function buildButtonStrip(rig: BodyRig, spec: GarmentSpec, outset: number): THREE.BufferGeometry | null {
   const lm = rig.lm
   const H = lm.H
   const isCoat = spec.category === 'coat'
@@ -379,7 +423,7 @@ function buildButtonStrip(rig: BodyRig, spec: GarmentSpec): THREE.BufferGeometry
   for (const col of cols) {
     for (let n = 0; n < count; n++) {
       const y = lerp(yStart, yEnd, count === 1 ? 0.5 : n / (count - 1))
-      const r = garmentRadius(rig, spec, y)
+      const r = garmentRadius(rig, spec, y, outset)
       const thetaC = col
       const weights = rig.torsoWeights(y)
       // 纽扣 = 贴着筒身的小圆盘，法线沿径向朝外
@@ -419,7 +463,7 @@ function buildButtonStrip(rig: BodyRig, spec: GarmentSpec): THREE.BufferGeometry
 }
 
 /** 连衣裙：上身筒 + 腰线以下接裙摆，一体生成 */
-function buildDress(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
+function buildDress(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: number) {
   const lm = rig.lm
   const H = lm.H
   const SEG = 48
@@ -447,14 +491,15 @@ function buildDress(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
     let rx: number
     let rz: number
     if (y > waistY) {
-      const r = garmentRadius(rig, spec, y)
+      const r = garmentRadius(rig, spec, y, outset)
       rx = r.rx
       rz = r.rz
     } else {
       const ts = clamp((waistY - y) / (waistY - hemY || 1), 0, 1)
       const spread = Math.pow(ts, 0.9)
-      rx = lerp(lm.waistR.rx * 0.98 + ease, hemR, spread)
-      rz = lerp(lm.waistR.rz * 0.98 + ease, hemR * 0.86, spread)
+      const r = hemRadius(rig, y, ease, outset, lerp(lm.waistR.rx, hemR, spread), lerp(lm.waistR.rz, hemR * 0.86, spread))
+      rx = r.rx
+      rz = r.rz
     }
     const pleatAmp = pleats > 0 ? 0.05 * smooth(clamp((waistY - y) / (0.12 * H), 0, 1)) : 0
     for (let i = 0; i < SEG; i++) {
@@ -469,7 +514,7 @@ function buildDress(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
 
   // 肩部收口 → 领口（连衣裙通常圆领/V 领，不做兜帽）
   const capRows = 9
-  const shR = garmentRadius(rig, spec, shoulderY)
+  const shR = garmentRadius(rig, spec, shoulderY, outset)
   const neckX = lm.neckR.rx + ease * 0.55 + 0.008
   const neckZ = lm.neckR.rz + ease * 0.55 + 0.008
   const rise = Math.max(0.03 * H, lm.neckY - shoulderY)
@@ -512,11 +557,11 @@ function buildDress(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
   // 吊带/短袖
   const sleeveLen = spec.sleeve / 100
   if (sleeveLen > 0.02) {
-    addSleeves(b, rig, spec, ease, sleeveLen, false)
+    addSleeves(b, rig, spec, ease, sleeveLen, false, outset)
   }
 }
 
-function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
+function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: number) {
   const lm = rig.lm
   const H = lm.H
   const SEG = 40
@@ -543,15 +588,12 @@ function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
     const t = j / hipRows
     const y = lerp(waistY, hipBottom, t)
     const r = rig.radiusAt(y)
+    const clear = ease + FABRIC_CLEARANCE + outset
     const points: THREE.Vector3[] = []
     for (let i = 0; i < SEG; i++) {
       const theta = (i / SEG) * Math.PI * 2
       points.push(
-        new THREE.Vector3(
-          Math.sin(theta) * (r.rx + ease + 0.004),
-          y,
-          Math.cos(theta) * (r.rz + ease + 0.004),
-        ),
+        new THREE.Vector3(Math.sin(theta) * (r.rx + clear), y, Math.cos(theta) * (r.rz + clear)),
       )
     }
     const ring = makeRing(b, points, rig.torsoWeights(y), t)
@@ -566,7 +608,10 @@ function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
   const rows = 26
   const xLeg = lm.hipR.rx * 0.46
   const thighR = 0.052 * H * (1 + rig.params.build * 0.14)
-  const cuffR = isShorts ? 0.058 * H : 0.036 * H
+  // 短裤下摆比大腿围略放，才有"短裤"的版型。但基础贴身短裤必须收着——
+  // 它是最内层，一旦在某个高度比外面那条长裤更宽，就会从裤腿里顶出来。
+  // 长裤越往下越收，短裤越往下越放，两者在同一条 y 上必然交叉。
+  const cuffR = isShorts ? (spec.isBase ? thighR : 0.058 * H) : 0.036 * H
   for (const side of ['L', 'R'] as const) {
     const sign = side === 'L' ? 1 : -1
     let prevLeg: RingResult | null = null
@@ -579,7 +624,7 @@ function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
       const straight = lerp(thighR, cuffR, Math.pow(st, 0.85))
       const base = Math.max(legRadius(H, rig.params.build, lm, y, t), straight)
       const cx = sign * lerp(xLeg, xLeg * 0.92, st)
-      const r = base + ease + 0.002
+      const r = base + ease + FABRIC_CLEARANCE + outset
       const kneePinch = isShorts
         ? 0
         : Math.exp(-Math.pow((y - lm.kneeY) / (0.06 * H), 2)) * 0.04
@@ -620,7 +665,7 @@ function pantsWeights(
   ]
 }
 
-function buildSkirt(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
+function buildSkirt(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: number) {
   const lm = rig.lm
   const H = lm.H
   const SEG = 64
@@ -636,14 +681,21 @@ function buildSkirt(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec) {
   for (let j = 0; j <= rows; j++) {
     const t = j / rows
     const y = lerp(waistY, hemY, t)
-    const r = lerp(lm.waistR.rx * 0.98 + ease, hemR, Math.pow(t, 0.9))
-    const rz = lerp(lm.waistR.rz * 0.98 + ease, hemR * 0.86, Math.pow(t, 0.9))
+    const spread = Math.pow(t, 0.9)
+    const r = hemRadius(
+      rig,
+      y,
+      ease,
+      outset,
+      lerp(lm.waistR.rx, hemR, spread),
+      lerp(lm.waistR.rz, hemR * 0.86, spread),
+    )
     const pleatAmp = pleats > 0 ? 0.055 * smooth(t) : 0
     const points: THREE.Vector3[] = []
     for (let i = 0; i < SEG; i++) {
       const theta = (i / SEG) * Math.PI * 2
       const m = 1 + pleatAmp * Math.cos(theta * pleats)
-      points.push(new THREE.Vector3(Math.sin(theta) * r * m, y, Math.cos(theta) * rz * m))
+      points.push(new THREE.Vector3(Math.sin(theta) * r.rx * m, y, Math.cos(theta) * r.rz * m))
     }
     const ring = makeRing(b, points, weights, t)
     if (prev) b.bridge(prev.indices, ring.indices)

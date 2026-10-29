@@ -1,6 +1,5 @@
 import * as THREE from 'three'
 import type { BodyRig } from './skeleton'
-import type { Sex } from '../types'
 
 /**
  * 内衣层：由内向外的最内一层，不可脱下。
@@ -41,7 +40,6 @@ export function underwearShells(
   joints: Uint16Array,
   weights: Float32Array,
   count: number,
-  sex: Sex,
 ): UnderwearShell[] {
   const lm = rig.lm
   const H = lm.H
@@ -110,23 +108,19 @@ export function underwearShells(
 
   const shells: UnderwearShell[] = []
 
-  // 胸衣：男性不需要，只给女性
-  if (sex !== 'male') {
-    const bra = pick((i) => {
-      const y = positions[i * 3 + 1]
-      if (y < braMin || y > braMax) return false
-      const d = dominant(idx, i)
-      return d === chestJ || d === spineJ
-    })
-    if (bra) {
-      bra.color = BRA_COLOR
-      bra.name = 'underwear-bra'
-      shells.push(bra)
-    }
+  const bra = pick((i) => {
+    const y = positions[i * 3 + 1]
+    if (y < braMin || y > braMax) return false
+    const d = dominant(idx, i)
+    return d === chestJ || d === spineJ
+  })
+  if (bra) {
+    bra.color = BRA_COLOR
+    bra.name = 'underwear-bra'
+    shells.push(bra)
   }
 
-  // 内裤：男女都要。大腿骨主导的顶点只在大腿根附近才收，
-  // 否则会把整条腿包成紧身裤
+  // 内裤。大腿骨主导的顶点只在大腿根附近才收，否则会把整条腿包成紧身裤
   const briefs = pick((i) => {
     const y = positions[i * 3 + 1]
     if (y < briefMin || y > briefMax) return false

@@ -5,7 +5,7 @@ import { BodyRig } from './skeleton'
 import { buildMannequin } from './mannequin'
 import { buildRealBody, getCachedBodyTemplate, loadBodyTemplate, type BodyTemplate } from './body'
 import { templateAnchors } from './avatar'
-import { buildGarment } from './garment'
+import { buildGarment, LAYER_OUTSET } from './garment'
 import { createFabricMaterial, mannequinMaterial } from './fabric'
 import { buildCap, disposeCap, measureHeadFit, wearCap, type HeadFit } from './accessories'
 import { baseWearSpecs } from './basewear'
@@ -71,6 +71,8 @@ export class TwinViewer {
   private garmentSpecs: GarmentSpec[] = []
   /** 用户当前穿在身上的（外衣 + 基础服饰，按调用方传进来的顺序） */
   private specs: GarmentSpec[] = []
+  /** 调用方没传基础服饰时是否自动补一套。试穿页关掉，其余页面保持默认 */
+  private autoBaseWear = true
   private sims: ClothSim[] = []
   private physics: PhysicsMode = 'hem'
   private poseTargets = new Map<string, THREE.Euler>()
@@ -166,8 +168,7 @@ export class TwinViewer {
     this.clearModel()
     // 有模板就按实测比例建骨架：人物的腿长、腰线、头身比都以资产为准，
     // 衣服跟着骨架走。没有模板（首屏第一次）才退回平均人假设。
-    const sex = params.sex ?? 'female'
-    const cached = getCachedBodyTemplate(sex)
+    const cached = getCachedBodyTemplate()
     this.rig = new BodyRig(params, cached ? templateAnchors(cached) : null)
     this.model.add(this.rig.root)
 
@@ -187,13 +188,12 @@ export class TwinViewer {
     const rig = this.rig
     if (!rig) return
     const token = ++this.bodyToken
-    const sex = rig.params.sex ?? 'female'
-    const cached = getCachedBodyTemplate(sex)
+    const cached = getCachedBodyTemplate()
     if (cached) {
       this.useRealBody(cached)
       return
     }
-    void loadBodyTemplate(sex).then((template) => {
+    void loadBodyTemplate().then((template) => {
       if (!template || token !== this.bodyToken || this.rig !== rig) return
       // 模板刚拿到时，骨架用的还是平均人比例。这里按资产比例重建一遍，
       // 否则人体会被拉伸成"腿短头大"。第二次进 setBody 时缓存已就绪，直接走 useRealBody。
@@ -220,6 +220,16 @@ export class TwinViewer {
     this.rebuildGarments()
   }
 
+  /**
+   * 一件基础服饰都没传时，是否自动补一套默认的。
+   * 试穿页要关掉：用户"全部脱下"之后应该只剩内衣。
+   */
+  setAutoBaseWear(on: boolean) {
+    if (this.autoBaseWear === on) return
+    this.autoBaseWear = on
+    this.rebuildGarments()
+  }
+
   private rebuildGarments() {
     for (const g of this.garments) {
       this.model.remove(g)
@@ -229,8 +239,13 @@ export class TwinViewer {
     this.garmentSpecs = []
     if (!this.rig) return
 
-    for (const spec of this.effectiveSpecs()) {
-      const meshes = buildGarment(this.rig, spec, createFabricMaterial(spec))
+    const list = this.effectiveSpecs()
+    // 只有真的叠穿时才外扩：身上有基础层，外衣就让开 LAYER_OUTSET。
+    // 单穿一件时保持贴身，否则衣服会看起来浮在身上。
+    const hasInner = list.some((s) => s.isBase)
+    for (const spec of list) {
+      const outset = spec.isBase || !hasInner ? 0 : LAYER_OUTSET
+      const meshes = buildGarment(this.rig, spec, createFabricMaterial(spec), outset)
       for (const mesh of meshes) {
         mesh.bind(this.rig.skeleton, new THREE.Matrix4())
         this.garments.push(mesh)
@@ -247,18 +262,20 @@ export class TwinViewer {
    * 两条规则：
    *   1. 基础贴身服饰的围度跟着当前体型重算——它是"量体"生成的，
    *      用户把胸围从 88 调到 96，白短袖也得跟着变，否则会绷在身上
-   *   2. 调用方一件基础服饰都没传时，自动补一套默认的
-   *      （首屏、橱窗缩略图这些地方不该出现"只剩内衣"的画面）
+   *   2. `autoBaseWear` 为真时，调用方一件基础服饰都没传就自动补一套默认的
+   *      （橱窗缩略图、首页预览这些地方不该出现"只剩内衣"的画面）。
+   *      试穿页必须关掉它——用户点"全部脱下"就是要看内衣层，
+   *      自动补一套会让白 T 恤永远脱不掉。
    */
   private effectiveSpecs(): GarmentSpec[] {
     const body = this.rig!.params
-    const sex = body.sex ?? 'female'
     const hasBase = this.specs.some((s) => s.isBase)
-    const list = hasBase ? this.specs : [...baseWearSpecs(body, sex), ...this.specs]
-    if (!hasBase) return list
+    if (!hasBase) {
+      return this.autoBaseWear ? [...baseWearSpecs(body), ...this.specs] : [...this.specs]
+    }
 
-    const fitted = baseWearSpecs(body, sex)
-    return list.map((s) => {
+    const fitted = baseWearSpecs(body)
+    return this.specs.map((s) => {
       if (!s.isBase) return s
       const ref = fitted.find((f) => f.category === s.category) ?? fitted[0]
       return {

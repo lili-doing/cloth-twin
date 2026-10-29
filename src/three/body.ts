@@ -2,7 +2,6 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { BodyRig } from './skeleton'
 import { underwearMaterialOf, underwearShells } from './underwear'
-import type { Sex } from '../types'
 
 /**
  * 写实人体：把烘焙好的 ANNY 网格（public/models/body.glb）套到参数化骨架上。
@@ -70,46 +69,34 @@ export interface BodyTemplate {
 
 const BASE = import.meta.env.BASE_URL || '/'
 
-/**
- * 男女各缓存一份：同一套网格做过体型变换后就是两个模板，
- * 切性别时直接取缓存，不用重新下载解析 26.5k 顶点。
- */
-const pending = new Map<string, Promise<BodyTemplate | null>>()
-const resolved = new Map<string, BodyTemplate>()
+/** 模板只解析一次，之后复用 */
+let pending: Promise<BodyTemplate | null> | null = null
+let resolved: BodyTemplate | null = null
 
-export function getCachedBodyTemplate(sex: string = 'female'): BodyTemplate | null {
-  return resolved.get(sex) ?? null
+export function getCachedBodyTemplate(): BodyTemplate | null {
+  return resolved
 }
 
-export function loadBodyTemplate(sex: string = 'female'): Promise<BodyTemplate | null> {
-  const hit = pending.get(sex)
-  if (hit) return hit
-  const task = fetchTemplate(sex)
+export function loadBodyTemplate(): Promise<BodyTemplate | null> {
+  if (pending) return pending
+  pending = fetchTemplate()
     .then((t) => {
-      resolved.set(sex, t)
+      resolved = t
       return t
     })
     .catch(() => null)
-  pending.set(sex, task)
-  return task
+  return pending
 }
 
-async function fetchTemplate(sex: string): Promise<BodyTemplate> {
-  // 首选第三方写实人物（avatar-f.glb：26.5k 顶点、真实眼球、长发）。
+async function fetchTemplate(): Promise<BodyTemplate> {
+  // 第三方写实人物（avatar-f.glb：26.5k 顶点、真实眼球、长发）。
   // 提取逻辑在 avatar.ts，产出的结构与旧 ANNY 模板同构，所以下游一行不用改。
-  //
-  // 男性优先找 avatar-m.glb：只要往 public/models 里放一份 Mixamo 骨架的男性 GLB
-  // （材质名 body / hair_inner / eyes_inner，T-pose），就会自动用它，
-  // 不再走"女性网格 + 体型参数化"那条退路。
-  const files = sex === 'male' ? ['avatar-m.glb', 'avatar-f.glb'] : ['avatar-f.glb']
-  for (const file of files) {
-    try {
-      const { loadAvatarTemplate } = await import('./avatar')
-      const { template } = await loadAvatarTemplate(`${BASE}models/${file}`, sex)
-      return template
-    } catch (err) {
-      console.warn(`[body] ${file} 不可用`, err)
-    }
+  try {
+    const { loadAvatarTemplate } = await import('./avatar')
+    const { template } = await loadAvatarTemplate(`${BASE}models/avatar-f.glb`)
+    return template
+  } catch (err) {
+    console.warn('[body] avatar-f.glb 不可用', err)
   }
   return fetchLegacyTemplate()
 }
@@ -238,31 +225,6 @@ function profileAt(rows: TorsoRow[], y: number): { rx: number; rz: number } {
 const TORSO = new Set(['hips', 'spine', 'chest'])
 
 /**
- * 男性压胸：必须在蒙皮之后做。
- *
- * 在模板阶段压没有用——上面的仿射会按 torsoProfile 把 z 重新拉到 rig 截面，
- * 压下去的部分又被顶回来。蒙皮之后压，改的就是最终几何。
- * 只压前胸、只压胸高附近，侧面和腰腹不动，所以不会把胸廓压扁。
- */
-function flattenBust(pos: Float32Array, count: number, lm: { chestY: number; H: number }) {
-  const H = lm.H
-  const mu = lm.chestY - 0.022 * H
-  const sigma = 0.042 * H
-  const z0 = 0.012 * H
-  const span = 0.055 * H
-  for (let i = 0; i < count; i++) {
-    const y = pos[i * 3 + 1]
-    const z = pos[i * 3 + 2]
-    if (z <= z0) continue
-    const d = (y - mu) / sigma
-    const w = Math.exp(-d * d)
-    if (w < 0.05) continue
-    const front = Math.min(1, (z - z0) / span)
-    pos[i * 3 + 2] = z - w * front * 0.034 * H
-  }
-}
-
-/**
  * 骨骼语义因资产而异：Mixamo 的 Head 骨在颅底（88% 身高），MakeHuman/ANNY 在头骨中心
  * （92%），差了 4 个百分点。直接套模板值会把头往上拉 6cm、同时把脖子拉长 4cm，
  * 看起来就是"长脖子大头"。这两个关节不参与身材参数化（身高由 H 统一缩放），
@@ -337,9 +299,6 @@ export function buildRealBody(rig: BodyRig, template: BodyTemplate): THREE.Skinn
   })
 
   const out = skinVertices(positions, joints, weights, mats, vertexCount)
-  const sex: Sex = (rig.params.sex ?? 'female') as Sex
-  // 男性压胸放在蒙皮之后：内衣壳也是从 out 派生的，所以会一起贴到压平后的胸上
-  if (sex === 'male') flattenBust(out, vertexCount, rig.lm)
 
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(out, 3))
@@ -370,7 +329,6 @@ export function buildRealBody(rig: BodyRig, template: BodyTemplate): THREE.Skinn
     joints,
     weights,
     vertexCount,
-    sex,
   )) {
     mesh.add(buildUnderwear(rig, shell))
   }

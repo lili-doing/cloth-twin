@@ -12,10 +12,8 @@ import {
   CATEGORY_LABEL,
   LAYER_LABEL,
   layerOf,
-  SEX_PRESET,
   type Garment,
   type GarmentLayer,
-  type Sex,
 } from '../types'
 import { cn, hemLandmark, hexToHsl, hueDistance, isNeutral } from '../lib/utils'
 
@@ -66,14 +64,6 @@ export default function TryOn() {
   const body = useStore((s) => s.body)
   const tryOnIds = useStore((s) => s.tryOnIds)
   const setTryOn = useStore((s) => s.setTryOn)
-  const updateBody = useStore((s) => s.updateBody)
-  const sex: Sex = body.sex ?? 'female'
-
-  // 换性别同时套一组典型体型，否则只换了标签、身形没变
-  function pickSex(next: Sex) {
-    if (next === sex) return
-    updateBody({ sex: next, ...SEX_PRESET[next] })
-  }
 
   const [pose, setPose] = useState<PoseName>('a')
   const [spin, setSpin] = useState(false)
@@ -93,10 +83,7 @@ export default function TryOn() {
    *   内衣（不可脱下，长在人体上）→ 基础服饰 → 用户穿搭外衣
    * "全部脱下"之后只剩内衣，不会露出裸身。
    */
-  const wardrobe = useMemo(
-    () => [...baseWearGarments(body, sex), ...garments],
-    [body, sex, garments],
-  )
+  const wardrobe = useMemo(() => [...baseWearGarments(body), ...garments], [body, garments])
   const worn = wardrobe.filter((g) => tryOnIds.includes(g.id))
 
   const options = useMemo(
@@ -146,6 +133,7 @@ export default function TryOn() {
           zoom={1.2}
           cap={capOn ? { color: '#8a4a56', distressed: true } : null}
           physics={physics}
+          autoBase={false}
           className="canvas-host relative z-10"
         />
 
@@ -184,22 +172,8 @@ export default function TryOn() {
           </div>
         </div>
 
-        {/* 右侧竖排：性别 / 姿态 / 得分 */}
+        {/* 右侧竖排：姿态 / 得分 */}
         <div className="absolute right-4 top-20 z-20 flex flex-col items-center gap-2">
-          <div className="flex w-10 flex-col overflow-hidden rounded-full bg-white/75 backdrop-blur-md">
-            {(['female', 'male'] as const).map((s) => (
-              <button
-                key={s}
-                onClick={() => pickSex(s)}
-                className={cn(
-                  'py-1.5 text-[10px] transition-colors',
-                  sex === s ? 'bg-ink font-medium text-white' : 'text-muted',
-                )}
-              >
-                {s === 'female' ? '女' : '男'}
-              </button>
-            ))}
-          </div>
           <button
             onClick={() => setPoseOpen((v) => !v)}
             className="grid h-10 w-10 place-items-center rounded-full bg-white/75 text-[10px] font-semibold text-ink backdrop-blur-md"
