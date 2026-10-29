@@ -93,6 +93,9 @@ export interface LandmarksAnchor {
   chestRadii?: Vec2
   waistRadii?: Vec2
   hipRadii?: Vec2
+  /** 完整的躯干截面曲线（归一化 y/rx/rz）。有它时 BodyRig.radiusAt 直接用它，
+   *  比 buildProfile 的 11 个控制点更精确，乳房/肩胛骨等细节不会丢失 */
+  torsoProfile?: { y: number; rx: number; rz: number }[]
 }
 
 export function landmarks(p: BodyParams, anchor?: LandmarksAnchor | null): Landmarks {
@@ -241,12 +244,27 @@ export class BodyRig {
   readonly boneIndex = new Map<string, number>()
   readonly skeleton: THREE.Skeleton
   readonly root = new THREE.Group()
+  /** buildProfile 产出的 96 段平滑曲线（兜底/首屏用） */
   private profile: { y: number[]; rx: number[]; rz: number[] }
+  /** 资产实测的 28 段截面曲线（有模板时直接用，更精确） */
+  private bodyProfile: { y: number[]; rx: number[]; rz: number[] } | null = null
 
   constructor(params: BodyParams, anchor?: LandmarksAnchor | null) {
     this.params = params
     this.lm = landmarks(params, anchor)
     this.profile = buildProfile(this.lm, params.build)
+
+    // 有完整 torsoProfile 时直接用，乳房/肩胛骨等细节不会丢失
+    if (anchor?.torsoProfile && anchor.torsoProfile.length >= 4) {
+      const H = this.lm.H
+      const tp = anchor.torsoProfile
+      this.bodyProfile = {
+        y: tp.map((r) => r.y * H),
+        rx: tp.map((r) => r.rx * H),
+        rz: tp.map((r) => r.rz * H),
+      }
+    }
+
     const specs = boneSpecs(this.lm, params.build)
     const byName = new Map<string, THREE.Bone>()
     const worldPos = new Map<string, THREE.Vector3>()
@@ -273,9 +291,10 @@ export class BodyRig {
     this.skeleton = new THREE.Skeleton(this.bones)
   }
 
-  /** 身体截面半轴（米）。已做平滑，供人体与衣物共用 */
+  /** 身体截面半轴（米）。优先用资产实测 torsoProfile，更精确 */
   radiusAt(y: number): Vec2 {
-    const { y: ys, rx, rz } = this.profile
+    const prof = this.bodyProfile ?? this.profile
+    const { y: ys, rx, rz } = prof
     if (y <= ys[0]) return { rx: rx[0], rz: rz[0] }
     if (y >= ys[ys.length - 1]) return { rx: rx[rx.length - 1], rz: rz[rz.length - 1] }
     let lo = 0

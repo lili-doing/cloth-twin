@@ -243,17 +243,29 @@ function reposeArms(
   }
 }
 
-/** 按 y 分桶量躯干截面，供 body.json 的 torsoProfile 用 */
+/** 按 y 分桶量躯干截面，供 body.json 的 torsoProfile 用。
+ * 排除手臂和腿部关节的顶点（否则手臂会被算进躯干截面），
+ * 保留躯干、头部、肩部，这样乳房/三角肌/肩胛骨都会被量到。
+ */
 function torsoProfile(
   positions: Float32Array,
   dominant: Int32Array,
   count: number,
   heads: Record<string, THREE.Vector3>,
 ): BodyMeta['torsoProfile'] {
-  const torsoJoints = new Set(['hips', 'spine', 'chest'].map((n) => JOINT_INDEX.get(n)!))
+  // 手臂+腿部关节 —— 这些顶点不该被算进躯干截面
+  const excludeJoints = new Set([
+    JOINT_INDEX.get('upperArmL')!, JOINT_INDEX.get('upperArmR')!,
+    JOINT_INDEX.get('foreArmL')!, JOINT_INDEX.get('foreArmR')!,
+    JOINT_INDEX.get('handL')!, JOINT_INDEX.get('handR')!,
+    JOINT_INDEX.get('thighL')!, JOINT_INDEX.get('thighR')!,
+    JOINT_INDEX.get('shinL')!, JOINT_INDEX.get('shinR')!,
+    JOINT_INDEX.get('footL')!, JOINT_INDEX.get('footR')!,
+  ])
   const ys: number[] = []
   for (let i = 0; i < count; i++) {
-    if (torsoJoints.has(dominant[i])) ys.push(positions[i * 3 + 1])
+    if (excludeJoints.has(dominant[i])) continue
+    ys.push(positions[i * 3 + 1])
   }
   if (ys.length === 0) {
     const hipY = heads.hips?.y ?? 0.5
@@ -274,7 +286,7 @@ function torsoProfile(
   const hits = new Int32Array(BINS)
 
   for (let i = 0; i < count; i++) {
-    if (!torsoJoints.has(dominant[i])) continue
+    if (excludeJoints.has(dominant[i])) continue
     const y = positions[i * 3 + 1]
     if (y < y0 || y > y1) continue
     const b = Math.min(BINS - 1, Math.max(0, Math.floor((y - y0) / binH)))
@@ -745,5 +757,7 @@ export function templateAnchors(t: BodyTemplate): LandmarksAnchor {
     chestRadii,
     waistRadii,
     hipRadii,
+    // 完整的截面曲线直接交给骨架，radiusAt 用它代替 buildProfile 的平滑曲线
+    torsoProfile: profile,
   }
 }
