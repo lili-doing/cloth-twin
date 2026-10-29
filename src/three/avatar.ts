@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { BodyMeta, BodyTemplate, EyesTemplate, HairTemplate } from './body'
-import type { LandmarksAnchor } from './skeleton'
+import type { LandmarksAnchor, Vec2 } from './skeleton'
 /**
  * 人物资产提取：把第三方 GLB（Mixamo 骨架）转成 app 的 19 骨模板。
  *
@@ -656,6 +656,22 @@ function scaleEyes(
  * 而真实资产的腿长、腰线、头身比都不一样。把骨架改成跟随资产，
  * 衣服就会按真实比例生成，人体顶点也退化成纯缩放（不再被拉伸）。
  */
+function profAt(rows: BodyMeta['torsoProfile'], y: number): Vec2 {
+  if (rows.length === 0) return { rx: 0, rz: 0 }
+  if (y <= rows[0].y) return rows[0]
+  const last = rows[rows.length - 1]
+  if (y >= last.y) return last
+  let lo = 0, hi = rows.length - 1
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    if (rows[mid].y <= y) lo = mid
+    else hi = mid
+  }
+  const a = rows[lo], b = rows[hi]
+  const f = (y - a.y) / (b.y - a.y || 1)
+  return { rx: a.rx + (b.rx - a.rx) * f, rz: a.rz + (b.rz - a.rz) * f }
+}
+
 export function templateAnchors(t: BodyTemplate): LandmarksAnchor {
   const j = t.meta.jointHeads
   const at = (n: string): [number, number, number] => j[n] ?? [0, 0, 0]
@@ -703,6 +719,12 @@ export function templateAnchors(t: BodyTemplate): LandmarksAnchor {
   const elbowDz = fore[2] - upper[2]
   const elbowT = Math.min(0.75, Math.max(0.3, Math.hypot(elbowDx, elbowDy, elbowDz) / (armLen || 1)))
 
+  // 资产实测躯干截面，供骨架围度跟随资产（保持原资产比例优先）
+  const profile = t.meta.torsoProfile
+  const chestRadii = profAt(profile, chest[1])
+  const waistRadii = profAt(profile, spine[1])
+  const hipRadii = profAt(profile, hips[1])
+
   return {
     crotchY: thigh[1],
     kneeY: shin[1],
@@ -720,5 +742,8 @@ export function templateAnchors(t: BodyTemplate): LandmarksAnchor {
     // 19 骨实测位置原样交给骨架。腕部折痕的根因就是"骨架骨位和模板骨位差几毫米"，
     // 差多少折多少——把骨位对齐之后整具身体退化成同一个纯缩放，褶子没有生成条件。
     joints: { ...j },
+    chestRadii,
+    waistRadii,
+    hipRadii,
   }
 }

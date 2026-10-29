@@ -4,16 +4,15 @@ import type { BodyRig } from './skeleton'
 import { underwearMaterialOf, underwearShells } from './underwear'
 
 /**
- * 写实人体：把烘焙好的 ANNY 网格（public/models/body.glb）套到参数化骨架上。
+ * 每个关节给一个仿射变换 M_j = T(目标骨位) · S(H, H, H) · T(-模板骨位)
+ * 顶点位置 = Σ w_j · M_j · v
  *
- * 关键约束：衣服仍然由 BodyRig.radiusAt(y) 生成，所以人体必须被"贴"到同一条
- * 截面曲线上，否则袖子、裤腿会立刻穿模。这里的做法是：
+ * 由于 templateAnchors() 已经把骨架骨位对齐到模板实测值（h1 = H·h0），
+ * 整具身体退化成同一个纯缩放——围度、头身比、肩宽全部和原资产一致，
+ * 不会再被用户参数（chest/waist/hip）压细或拉胖。
  *
- *   每个关节给一个仿射变换 M_j = T(目标骨位) · S(围度比, 身高, 围度比) · T(-模板骨位)
- *   顶点位置 = Σ w_j · M_j · v
- *
- * 权重来自 ANNY 自己的蒙皮（已按 BodyRig 的 19 根骨重排），所以关节处会自动混合，
- * 不需要做权重迁移，也不需要每帧重算——只在身材参数变化时跑一次。
+ * 权重来自资产自己的蒙皮（已按 BodyRig 的 19 根骨重排），关节处自动混合，
+ * 不需要做权重迁移，只在身材参数变化时跑一次。
  */
 
 interface TorsoRow {
@@ -204,26 +203,6 @@ function rigHeads(rig: BodyRig): THREE.Vector3[] {
   return rig.bones.map((b) => byBone.get(b)!.clone())
 }
 
-function profileAt(rows: TorsoRow[], y: number): { rx: number; rz: number } {
-  if (rows.length === 0) return { rx: 0, rz: 0 }
-  if (y <= rows[0].y) return rows[0]
-  const last = rows[rows.length - 1]
-  if (y >= last.y) return last
-  let lo = 0
-  let hi = rows.length - 1
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1
-    if (rows[mid].y <= y) lo = mid
-    else hi = mid
-  }
-  const a = rows[lo]
-  const b = rows[hi]
-  const f = (y - a.y) / (b.y - a.y || 1)
-  return { rx: a.rx + (b.rx - a.rx) * f, rz: a.rz + (b.rz - a.rz) * f }
-}
-
-const TORSO = new Set(['hips', 'spine', 'chest'])
-
 /**
  * 骨骼语义因资产而异：Mixamo 的 Head 骨在颅底（88% 身高），MakeHuman/ANNY 在头骨中心
  * （92%），差了 4 个百分点。直接套模板值会把头往上拉 6cm、同时把脖子拉长 4cm，
@@ -284,14 +263,8 @@ export function buildRealBody(rig: BodyRig, template: BodyTemplate): THREE.Skinn
     const h0: [number, number, number] = SEMANTIC_JOINTS.has(name)
       ? [h1.x / H, h1.y / H, h1.z / H]
       : [raw[0], raw[1], raw[2]]
-    let kx = H
-    let kz = H
-    if (TORSO.has(name)) {
-      const src = profileAt(meta.torsoProfile, h0[1])
-      const dst = rig.radiusAt(h1.y)
-      kx = src.rx > 1e-4 ? dst.rx / (src.rx * H) : H
-      kz = src.rz > 1e-4 ? dst.rz / (src.rz * H) : H
-    }
+    const kx = H
+    const kz = H
     return new THREE.Matrix4()
       .makeTranslation(h1.x, h1.y, h1.z)
       .multiply(new THREE.Matrix4().makeScale(kx, H, kz))

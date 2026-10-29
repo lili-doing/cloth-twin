@@ -89,18 +89,30 @@ export interface LandmarksAnchor {
   elbowT: number
   /** 19 骨实测位置（归一化）。有它时骨架完全跟随资产，见 Landmarks.jointPos */
   joints?: Record<string, [number, number, number]>
+  /** 资产实测躯干半轴（归一化）。有它时骨架围度跟随资产，人体退化成纯缩放 */
+  chestRadii?: Vec2
+  waistRadii?: Vec2
+  hipRadii?: Vec2
 }
 
 export function landmarks(p: BodyParams, anchor?: LandmarksAnchor | null): Landmarks {
   const H = p.height / 100
   // 周长以厘米输入，几何一律用米——这里统一换算。
-  const chestR = ellipseFromCircumference(p.chest / 100, 0.68)
-  const waistR = ellipseFromCircumference(p.waist / 100, 0.72)
-  const hipR = ellipseFromCircumference(p.hip / 100, 0.76)
+  // 有资产实测截面时，围度跟随资产（保持原资产比例优先）；
+  // 否则退回到用户参数（首屏、资产未就绪时的兜底）。
+  const chestR = anchor?.chestRadii
+    ? { rx: anchor.chestRadii.rx * H, rz: anchor.chestRadii.rz * H }
+    : ellipseFromCircumference(p.chest / 100, 0.68)
+  const waistR = anchor?.waistRadii
+    ? { rx: anchor.waistRadii.rx * H, rz: anchor.waistRadii.rz * H }
+    : ellipseFromCircumference(p.waist / 100, 0.72)
+  const hipR = anchor?.hipRadii
+    ? { rx: anchor.hipRadii.rx * H, rz: anchor.hipRadii.rz * H }
+    : ellipseFromCircumference(p.hip / 100, 0.76)
   const shoulderHalf = p.shoulder / 100 / 2
 
   if (anchor) {
-    // 位置一律取资产实测比例；围度仍来自用户参数（那才是"尺码"）
+    // 位置一律取资产实测比例；围度也跟随资产，人体顶点退化成纯缩放。
     //
     // 手臂这一段必须和模板严格对齐：buildRealBody 给每根骨算一个
     // M_j = T(骨位) · S · T(-模板骨位)，同一根骨上是一个纯缩放；但相邻两根骨
