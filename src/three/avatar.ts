@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import type { BodyMeta, BodyTemplate, EyesTemplate, HairTemplate } from './body'
+import type { BodyMeta, BodyTemplate, EyesTemplate, HairTemplate, SliceRow } from './body'
+import { SLICE_ANG } from './body'
 import type { LandmarksAnchor, Vec2 } from './skeleton'
 /**
  * 人物资产提取：把第三方 GLB（Mixamo 骨架）转成 app 的 19 骨模板。
@@ -309,6 +310,152 @@ function torsoProfile(
   return rows
 }
 
+/**
+ * 按角度实测身体外轮廓，供衣物直接取点。
+ *
+ * 为什么不用椭圆：躯干截面不是椭圆。乳房是左右两瓣、髋骨在两侧外凸、
+ * 肩胛在后上方——用一条 rx/rz 的椭圆去套，凸出来的地方衣服就切进去（穿模），
+ * 凹进去的地方衣服就悬空。绕一圈量半径没有这个近似误差。
+ *
+ * 取每格的最大半径 = 取外轮廓包络，天然偏保守（宁可衣服略松，也不穿模）。
+ */
+function sliceProfile(
+  positions: Float32Array,
+  dominant: Int32Array,
+  count: number,
+  yLo: number,
+  yHi: number,
+): SliceRow[] {
+  const BINS = 44
+  const ang = SLICE_ANG
+  // 手臂必须排除：垂下来的上臂/前臂在 x 上到 20-25cm，算进来会把
+  // 侧面半径撑成两倍，"T恤"直接变成帐篷。腿要保留——下摆和短裤都在腿区。
+  const skip = new Set([
+    JOINT_INDEX.get('upperArmL')!,
+    JOINT_INDEX.get('upperArmR')!,
+    JOINT_INDEX.get('foreArmL')!,
+    JOINT_INDEX.get('foreArmR')!,
+    JOINT_INDEX.get('handL')!,
+    JOINT_INDEX.get('handR')!,
+  ])
+  const rows: Float64Array[] = Array.from({ length: BINS }, () => new Float64Array(ang))
+  const binH = (yHi - yLo) / BINS || 1
+  for (let i = 0; i < count; i++) {
+    if (skip.has(dominant[i])) continue
+    const y = positions[i * 3 + 1]
+    if (y < yLo || y > yHi) continue
+    const x = positions[i * 3]
+    const z = positions[i * 3 + 2]
+    const rad = Math.hypot(x, z)
+    if (rad < 1e-5) continue
+    // 与衣物参数化一致：x = sinθ·r, z = cosθ·r
+    let a = Math.atan2(x, z)
+    if (a < 0) a += Math.PI * 2
+    // 角度分格必须【以 i·Δ 为中心】，不能用 floor 的左闭区间。
+    // 用左闭区间时 bin i 覆盖 [iΔ,(i+1)Δ)，它的镜像落在 bin 31-i 而不是 32-i——
+    // 左右各差半格，于是"每格取最大值"在左右两侧量到的其实是同一圈上偏了半格
+    // 的两个点。身体左右对称，这张表却差出 1.6cm（髋部实测），白 T 就歪了，
+    // 黑短裤也从偏窄的那一侧顶出来。Math.round 天然给出居中的格子。
+    const ai = Math.round((a / (Math.PI * 2)) * ang) % ang
+    const bi = Math.min(BINS - 1, Math.max(0, Math.floor((y - yLo) / binH)))
+    if (rad > rows[bi][ai]) rows[bi][ai] = rad
+  }
+
+  // 空格补齐：某些方向（大腿内侧、腋下）顶点稀疏，直接留 0 会让衣服凹进去
+  for (const row of rows) {
+    for (let a = 0; a < ang; a++) {
+      if (row[a] > 1e-5) continue
+      let d = 1
+      let lo = 0
+      let hi = 0
+      for (; d < ang; d++) {
+        const l = (a - d + ang) % ang
+        const h = (a + d) % ang
+        if (row[l] > 1e-5) { lo = row[l]; hi = row[h] > 1e-5 ? row[h] : row[l]; break }
+        if (row[h] > 1e-5) { lo = row[h]; hi = row[h]; break }
+      }
+      if (d < ang) row[a] = (lo + hi) / 2
+    }
+  }
+
+  // 环向平滑一次，避免 32 段折线在衣服上留下棱
+  const smoothed = rows.map((row) => {
+    const out = new Float64Array(ang)
+    for (let a = 0; a < ang; a++) {
+      out[a] = (row[(a - 1 + ang) % ang] + 2 * row[a] + row[(a + 1) % ang]) / 4
+    }
+    return out
+  })
+
+  const result: SliceRow[] = []
+  for (let b = 0; b < BINS; b++) {
+    if (smoothed[b].every((v) => v <= 1e-5)) continue
+    result.push({
+      y: +(yLo + (b + 0.5) * binH).toFixed(5),
+      r: Array.from(smoothed[b], (v) => +v.toFixed(5)),
+    })
+  }
+  return result
+}
+
+/**
+ * 单腿逐高度的横截面。
+ *
+ * 整身按角度的轮廓在分腿点以下是无效的：两腿之间是空的，θ=0 方向量不到表面，
+ * 补空值会得到忽大忽小的半径。下装要的是"这条腿多粗、中心在哪"，所以单独量。
+ */
+function legProfile(
+  t: { positions: Float32Array; joints: Uint16Array; weights: Float32Array; vertexCount: number },
+  yLo: number,
+  yHi: number,
+): { y: number; cx: number; cz: number; rx: number; rz: number }[] {
+  const idx = JOINTS.indexOf('thighL')
+  const BINS = 26
+  const binH = (yHi - yLo) / BINS || 1
+  const rows = Array.from({ length: BINS }, () => ({
+    n: 0,
+    x0: Infinity,
+    x1: -Infinity,
+    z0: Infinity,
+    z1: -Infinity,
+  }))
+  for (let i = 0; i < t.vertexCount; i++) {
+    if (t.joints[i * 4] !== idx || t.weights[i * 4] < 0.5) continue
+    const y = t.positions[i * 3 + 1]
+    if (y < yLo || y > yHi) continue
+    const b = Math.min(BINS - 1, Math.max(0, Math.floor((y - yLo) / binH)))
+    const r = rows[b]
+    const x = t.positions[i * 3]
+    const z = t.positions[i * 3 + 2]
+    r.n++
+    if (x < r.x0) r.x0 = x
+    if (x > r.x1) r.x1 = x
+    if (z < r.z0) r.z0 = z
+    if (z > r.z1) r.z1 = z
+  }
+  const out: { y: number; cx: number; cz: number; rx: number; rz: number }[] = []
+  for (let b = 0; b < BINS; b++) {
+    const r = rows[b]
+    if (r.n < 6) continue
+    out.push({
+      y: +(yLo + (b + 0.5) * binH).toFixed(5),
+      cx: +((r.x0 + r.x1) / 2).toFixed(5),
+      cz: +((r.z0 + r.z1) / 2).toFixed(5),
+      rx: +((r.x1 - r.x0) / 2).toFixed(5),
+      rz: +((r.z1 - r.z0) / 2).toFixed(5),
+    })
+  }
+  // 从高到低排列，legAt 的二分会假设这个顺序
+  out.sort((a, b) => b.y - a.y)
+  // 顶部桶是不可信的：越靠近裆部，大腿外侧那圈顶点的主导骨就换成了 hips，
+  // 只剩内侧/前方一小片还算 thighL。量出来的包围盒于是「中心偏外、半轴偏小」
+  // （实测 91.4cm 处 cx=10.5/rx=4.7，而下面 88.2cm 处是 8.8/7.4）——
+  // 裤腿顶部按这个行起筒，就会在裆部收成一个偏外的小椭圆，渲染出黑色尖角。
+  // 这里把这种「比下一行明显更窄」的顶部桶丢掉，让 legAt 直接沿用下面可靠的那行。
+  while (out.length >= 3 && out[0].rx < 0.85 * out[1].rx) out.shift()
+  return out
+}
+
 /** 找出材质名匹配的网格 */
 function findByMaterial(root: THREE.Object3D, matName: string): THREE.SkinnedMesh | null {
   let hit: THREE.SkinnedMesh | null = null
@@ -574,6 +721,14 @@ export async function loadAvatarTemplate(url: string): Promise<AvatarBuildResult
     joints: [...JOINTS],
     jointHeads: headMap,
     torsoProfile: torsoProfile(raw.positions, merged.dominant, raw.count, heads),
+    // 从大腿中部量到脖子：下摆、短裤、裙腰全在这段范围内
+    sliceProfile: sliceProfile(
+      raw.positions,
+      merged.dominant,
+      raw.count,
+      (nheads['thighL']?.y ?? 0.54) - 0.22,
+      0.975,
+    ),
   }
 
   const headJoint = JOINT_INDEX.get('head')!
@@ -737,8 +892,63 @@ export function templateAnchors(t: BodyTemplate): LandmarksAnchor {
   const waistRadii = profAt(profile, spine[1])
   const hipRadii = profAt(profile, hips[1])
 
+  // 大腿实测：股骨下方 5%H 处取 thighL 主导顶点的横截面。
+  // 下装腿管的中心与半径原先都是按髋宽猜的（hipR.rx*0.46 / 0.052H），
+  // 实测中心在 0.085、半宽 0.078——猜出来的中心偏内 2cm、半径偏大 1.5cm，
+  // 于是两条腿管在中间粘成一块、外侧又盖不住大腿（露肉）。
+  const thighIdx = JOINTS.indexOf('thighL')
+  let txMin = Infinity
+  let txMax = -Infinity
+  let tzMin = Infinity
+  let tzMax = -Infinity
+  const probeY = thigh[1] - 0.05
+  for (let i = 0; i < t.vertexCount; i++) {
+    if (t.joints[i * 4] !== thighIdx || t.weights[i * 4] < 0.5) continue
+    if (Math.abs(t.positions[i * 3 + 1] - probeY) > 0.02) continue
+    const x = t.positions[i * 3]
+    const z = t.positions[i * 3 + 2]
+    if (x < txMin) txMin = x
+    if (x > txMax) txMax = x
+    if (z < tzMin) tzMin = z
+    if (z > tzMax) tzMax = z
+  }
+  const thighBox = Number.isFinite(txMin)
+    ? {
+        cx: (txMin + txMax) / 2,
+        cz: (tzMin + tzMax) / 2,
+        rx: (txMax - txMin) / 2,
+        rz: (tzMax - tzMin) / 2,
+      }
+    : undefined
+
+  // 真实裆点：两腿开始分开、中缝不再有皮肉的那一层。
+  //
+  // crotchY 用的是股骨关节（54%H），比解剖学裆点（49%H）高出 8cm。下装按
+  // crotchY 分腿，裆部那 8cm 就是一个敞开的洞——深度图实测裆中心的人体
+  // 比裤面还靠前 62mm，渲染出来是短裤裆部透出内裤。这里直接量：
+  // 从股骨关节往下扫，找中缝（|x| < 1cm）里还有顶点的最低一层。
+  let perineumY = thigh[1] - 0.05
+  {
+    const lo = thigh[1] - 0.14
+    let y = thigh[1]
+    let lastMerged = -Infinity
+    while (y > lo) {
+      let mn = Infinity
+      for (let i = 0; i < t.vertexCount; i++) {
+        if (Math.abs(t.positions[i * 3 + 1] - y) > 0.0015) continue
+        const ax = Math.abs(t.positions[i * 3])
+        if (ax < mn) mn = ax
+      }
+      if (mn < 0.006) lastMerged = y
+      else if (y < lastMerged - 0.015) break
+      y -= 0.002
+    }
+    if (Number.isFinite(lastMerged)) perineumY = lastMerged
+  }
+
   return {
     crotchY: thigh[1],
+    perineumY,
     kneeY: shin[1],
     ankleY: foot[1],
     hipY: hips[1],
@@ -759,5 +969,13 @@ export function templateAnchors(t: BodyTemplate): LandmarksAnchor {
     hipRadii,
     // 完整的截面曲线直接交给骨架，radiusAt 用它代替 buildProfile 的平滑曲线
     torsoProfile: profile,
+    // 按角度的实测轮廓：衣物按它取点，乳房两瓣/髋骨/肩胛都不会再穿模
+    sliceProfile: t.meta.sliceProfile,
+    thigh: thighBox,
+    legProfile: legProfile(
+      { positions: t.positions, joints: t.joints, weights: t.weights, vertexCount: t.vertexCount },
+      foot[1] + 0.03,
+      thigh[1] + 0.04,
+    ),
   }
 }

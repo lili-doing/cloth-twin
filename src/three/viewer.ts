@@ -5,7 +5,7 @@ import { BodyRig } from './skeleton'
 import { buildMannequin } from './mannequin'
 import { buildRealBody, getCachedBodyTemplate, loadBodyTemplate, type BodyTemplate } from './body'
 import { templateAnchors } from './avatar'
-import { buildGarment, LAYER_OUTSET } from './garment'
+import { BASE_LAYER_STEP, buildGarment, LAYER_OUTSET } from './garment'
 import { createFabricMaterial, mannequinMaterial } from './fabric'
 import { buildCap, disposeCap, measureHeadFit, wearCap, type HeadFit } from './accessories'
 import { baseWearSpecs } from './basewear'
@@ -240,11 +240,23 @@ export class TwinViewer {
     if (!this.rig) return
 
     const list = this.effectiveSpecs()
-    // 只有真的叠穿时才外扩：身上有基础层，外衣就让开 LAYER_OUTSET。
-    // 单穿一件时保持贴身，否则衣服会看起来浮在身上。
+    // 由内向外分层：基础下装(0) → 基础上装(1) → 用户外衣(2)。
+    // 同层共面会 z-fighting（黑短裤从白T里透出来），逐层让开一点才稳。
+    const isBaseBottom = (s: GarmentSpec) =>
+      s.isBase === true &&
+      (s.category === 'shorts' || s.category === 'pants' || s.category === 'skirt' || s.category === 'dress')
+    const hasBaseBottom = list.some(isBaseBottom)
     const hasInner = list.some((s) => s.isBase)
     for (const spec of list) {
-      const outset = spec.isBase || !hasInner ? 0 : LAYER_OUTSET
+      const outset = spec.isBase
+        ? isBaseBottom(spec)
+          ? 0
+          : hasBaseBottom
+            ? BASE_LAYER_STEP
+            : 0
+        : hasInner
+          ? LAYER_OUTSET
+          : 0
       const meshes = buildGarment(this.rig, spec, createFabricMaterial(spec), outset)
       for (const mesh of meshes) {
         mesh.bind(this.rig.skeleton, new THREE.Matrix4())

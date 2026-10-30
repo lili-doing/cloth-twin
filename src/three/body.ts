@@ -21,10 +21,27 @@ interface TorsoRow {
   rz: number
 }
 
+/**
+ * 一层高度的「按角度实测轮廓」。
+ *
+ * 椭圆近似盖不住乳房的左右两瓣，也盖不住髋骨和肩胛——衣服会从那些地方穿出去。
+ * 这里直接绕身体量一圈半径：r[i] 是第 i 个角度上的外轮廓半径（归一化，与
+ * positions 同尺度）。衣物按 (sinθ·r, y, cosθ·r) 取点，天然贴合。
+ */
+export interface SliceRow {
+  y: number
+  r: number[]
+}
+
+/** 轮廓表的角度分辨率。32 段即 11.25°，足够表现乳房/髋骨这种尺度 */
+export const SLICE_ANG = 32
+
 export interface BodyMeta {
   joints: string[]
   jointHeads: Record<string, [number, number, number]>
   torsoProfile: TorsoRow[]
+  /** 按角度的实测轮廓。有它时衣物用真实截面，不再用椭圆近似 */
+  sliceProfile?: SliceRow[]
 }
 
 export interface HairTemplate {
