@@ -268,6 +268,8 @@ export class ClothSim {
     const springY = 0.45
     const maxOffXZ = (full ? 0.075 : 0.05) * fl
     const maxOffY = 0.022
+    // 朝身体方向只允许 3mm：版型最小松量是面料间隙 4mm，再往里就穿模了
+    const maxInXZ = 0.003
 
     for (let s = 0; s < this.simIdx.length; s++) {
       const gi = this.simIdx[s]
@@ -377,6 +379,24 @@ export class ClothSim {
       if (Math.abs(offY) > maxOffY) {
         this.pos[i3 + 1] = this.target[i3 + 1] + Math.sign(offY) * maxOffY
       }
+      // 朝身体方向的位移要单独收紧。
+      //
+      // xz 上限是"离体"和"贴体"两个方向共用的，但版型给的松量只有 2cm
+      // （基础层 ease 0.8 + 面料 0.4 + 层间外扩 0.8），外衣满摆幅 7.5cm
+      // 往里一摆就穿过身体了——实测白T在臀部 y=91~97cm 有 15mm 的穿模。
+      // 布料可以往外飘，但往里只能贴住版型位置，所以内摆单独限到 3mm。
+      const rIn = Math.hypot(this.target[i3], this.target[i3 + 2])
+      if (rIn > 1e-4) {
+        const ux = this.target[i3] / rIn
+        const uz = this.target[i3 + 2] / rIn
+        const radial =
+          (this.pos[i3] - this.target[i3]) * ux + (this.pos[i3 + 2] - this.target[i3 + 2]) * uz
+        if (radial < -maxInXZ) {
+          const corr = -maxInXZ - radial
+          this.pos[i3] += ux * corr
+          this.pos[i3 + 2] += uz * corr
+        }
+      }
       this.resolveBody(i3, lm)
       if (this.pos[i3 + 1] < 0.015) this.pos[i3 + 1] = 0.015
     }
@@ -399,7 +419,9 @@ export class ClothSim {
 
   /**
    * 身体碰撞：身体永远在衣服里面。
-   * - 躯干（y > crotchY）：BodyRig 椭圆截面，点到中轴归一化距离 < 1 视为穿入
+   * - 躯干（y > crotchY）：直接查 BodyRig 的【实测】按角度截面，半径不够就沿
+   *   半径方向推到表面外 12mm。不能用椭圆近似——臀部、髋骨比同周长椭圆凸出
+   *   1~2cm，椭圆兜不住，布料贴着椭圆走就会陷进臀肉里。
    * - 腿区（y <= crotchY）：左右腿各一根圆柱，在 thigh 骨骼本地空间求解——
    *   骨骼本地系随走路摆动，圆柱天然跟随腿部动作
    * 两侧腿都检测，修正穿透更深的一侧。
@@ -407,15 +429,7 @@ export class ClothSim {
   private resolveBody(i3: number, lm: BodyRig['lm']) {
     const y = this.pos[i3 + 1]
     if (y > lm.crotchY + 0.02) {
-      // 躯干椭圆
-      const r = this.rig.radiusAt(clamp(y, lm.crotchY, lm.neckY))
-      const rx = r.rx + 0.012
-      const rz = r.rz + 0.012
-      const d = Math.hypot(this.pos[i3] / rx, this.pos[i3 + 2] / rz)
-      if (d < 1) {
-        this.pos[i3] *= 1 / d
-        this.pos[i3 + 2] *= 1 / d
-      }
+      this.pushOutRadial(i3, clamp(y, lm.crotchY, lm.neckY))
       return
     }
     if (y < lm.crotchY - 0.45) return
@@ -428,6 +442,12 @@ export class ClothSim {
     let bestDepth = 0
     let fixX = 0
     let fixZ = 0
+
+    // 髋/臀这一带（真实裆点以上）身体还是"一整块"，不是两条独立的腿：
+    // 臀部最外到 z=-14cm，而两根大腿圆柱在正后方只到 -13cm，且 x=0 处
+    // 落在两柱的空隙里——白T下摆正在这一段（88.5cm），被吹进去就露肉。
+    // 所以这一段先用实测轮廓兜一遍，再交给腿部圆柱（圆柱负责走路时跟随）。
+    if (y > lm.perineumY - 0.03) this.pushOutRadial(i3, clamp(y, lm.perineumY, lm.crotchY))
 
     for (let k = 0; k < 2; k++) {
       const idx = this.thighIdx[k]
@@ -481,6 +501,24 @@ export class ClothSim {
       this.pos[i3] += fixX
       this.pos[i3 + 2] += fixZ
     }
+  }
+
+  /**
+   * 按【实测】的按角度截面把点推到身体表面外 12mm。
+   *
+   * 不能用椭圆近似：臀部、髋骨比同周长椭圆凸出 1~2cm，乳房也一样，
+   * 椭圆兜不住——布料贴着椭圆走就陷进肉里。
+   * 半径按点自身的方位角取，所以点被推开后仍落在同一个方向上。
+   */
+  private pushOutRadial(i3: number, y: number) {
+    const px = this.pos[i3]
+    const pz = this.pos[i3 + 2]
+    const rr = Math.hypot(px, pz)
+    if (rr < 1e-5) return
+    const need = this.rig.radiusAtTheta(y, Math.atan2(px, pz)) + 0.012
+    if (rr >= need) return
+    this.pos[i3] = (px / rr) * need
+    this.pos[i3 + 2] = (pz / rr) * need
   }
 
   dispose() {
