@@ -325,19 +325,23 @@ function sliceProfile(
   count: number,
   yLo: number,
   yHi: number,
+  opts: { bins?: number; ang?: number; skipArms?: boolean } = {},
 ): SliceRow[] {
-  const BINS = 44
-  const ang = SLICE_ANG
+  const BINS = opts.bins ?? 44
+  const ang = opts.ang ?? SLICE_ANG
   // 手臂必须排除：垂下来的上臂/前臂在 x 上到 20-25cm，算进来会把
   // 侧面半径撑成两倍，"T恤"直接变成帐篷。腿要保留——下摆和短裤都在腿区。
-  const skip = new Set([
-    JOINT_INDEX.get('upperArmL')!,
-    JOINT_INDEX.get('upperArmR')!,
-    JOINT_INDEX.get('foreArmL')!,
-    JOINT_INDEX.get('foreArmR')!,
-    JOINT_INDEX.get('handL')!,
-    JOINT_INDEX.get('handR')!,
-  ])
+  // 唯一的例外是肩部那几厘米：那里三角肌本来就是外轮廓的一部分，见 shoulderProfile。
+  const skip = opts.skipArms === false
+    ? new Set<number>()
+    : new Set([
+        JOINT_INDEX.get('upperArmL')!,
+        JOINT_INDEX.get('upperArmR')!,
+        JOINT_INDEX.get('foreArmL')!,
+        JOINT_INDEX.get('foreArmR')!,
+        JOINT_INDEX.get('handL')!,
+        JOINT_INDEX.get('handR')!,
+      ])
   const rows: Float64Array[] = Array.from({ length: BINS }, () => new Float64Array(ang))
   const binH = (yHi - yLo) / BINS || 1
   for (let i = 0; i < count; i++) {
@@ -361,24 +365,52 @@ function sliceProfile(
     if (rad > rows[bi][ai]) rows[bi][ai] = rad
   }
 
-  // 空格补齐：某些方向（大腿内侧、腋下）顶点稀疏，直接留 0 会让衣服凹进去
+  // 空格补齐。
+  //
+  // 必须【先沿 y 补，再沿角度补】，不能只做环向。
+  // 顶点是按环排布的：某一层环在某个方向上没有顶点很常见（肩顶那层就只在
+  // 右肩有顶点、左肩 110° 是空的）。只做环向补齐时，它只能去找同一层上
+  // 离得最近的非空格——可能隔着 100°，补出来 2.7cm（真实肩头 17.8cm）。
+  // 这一格再被相邻两层插值，整个肩顶的半径就塌掉 2cm，
+  // 衣身肩顶按塌掉的线走，肩头就露出一条肉。
+  // 沿 y 补是对的：身体表面在竖直方向连续，上下两层同一个角度的值才可信。
+  for (let a = 0; a < ang; a++) {
+    const known: number[] = []
+    for (let b = 0; b < BINS; b++) if (rows[b][a] > 1e-5) known.push(b)
+    if (known.length === 0) continue
+    for (let b = 0; b < BINS; b++) {
+      if (rows[b][a] > 1e-5) continue
+      // 找上下最近的两个已知层，线性插值；只有一侧时用那一侧的值
+      let up = -1
+      let dn = -1
+      for (const k of known) {
+        if (k < b) dn = k
+        else if (k > b) { up = k; break }
+      }
+      if (dn >= 0 && up >= 0) {
+        const t = (b - dn) / (up - dn)
+        rows[b][a] = rows[dn][a] + (rows[up][a] - rows[dn][a]) * t
+      } else {
+        rows[b][a] = rows[dn >= 0 ? dn : up][a]
+      }
+    }
+  }
+  // 仍然空着的（整列都没有顶点，比如腋下）再沿环向取左右邻格的较大者
   for (const row of rows) {
     for (let a = 0; a < ang; a++) {
       if (row[a] > 1e-5) continue
-      let d = 1
-      let lo = 0
-      let hi = 0
-      for (; d < ang; d++) {
-        const l = (a - d + ang) % ang
-        const h = (a + d) % ang
-        if (row[l] > 1e-5) { lo = row[l]; hi = row[h] > 1e-5 ? row[h] : row[l]; break }
-        if (row[h] > 1e-5) { lo = row[h]; hi = row[h]; break }
+      for (let d = 1; d < ang; d++) {
+        const l = row[(a - d + ang) % ang]
+        const h = row[(a + d) % ang]
+        if (l > 1e-5 || h > 1e-5) {
+          row[a] = Math.max(l, h)
+          break
+        }
       }
-      if (d < ang) row[a] = (lo + hi) / 2
     }
   }
 
-  // 环向平滑一次，避免 32 段折线在衣服上留下棱
+  // 环向平滑一次，避免折线在衣服上留下棱
   const smoothed = rows.map((row) => {
     const out = new Float64Array(ang)
     for (let a = 0; a < ang; a++) {
@@ -729,6 +761,17 @@ export async function loadAvatarTemplate(url: string): Promise<AvatarBuildResult
       (nheads['thighL']?.y ?? 0.54) - 0.22,
       0.975,
     ),
+    // 肩部那 5cm 单独量一张【含手臂】的表：衣身收口时只按躯干轮廓走，
+    // 肩顶（三角肌最外到 18.9cm，而躯干只有 12.6cm）就会露出一条肉。
+    // 24 格（15°）：12 格时三角肌的尖峰被抹平，肩顶地板按矮 1cm 的线走。
+    shoulderProfile: sliceProfile(
+      raw.positions,
+      merged.dominant,
+      raw.count,
+      (nheads['upperArmL']?.y ?? 0.82) - 0.015,
+      (nheads['neck']?.y ?? 0.84) + 0.025,
+      { bins: 24, ang: 48, skipArms: false },
+    ),
   }
 
   const headJoint = JOINT_INDEX.get('head')!
@@ -971,6 +1014,7 @@ export function templateAnchors(t: BodyTemplate): LandmarksAnchor {
     torsoProfile: profile,
     // 按角度的实测轮廓：衣物按它取点，乳房两瓣/髋骨/肩胛都不会再穿模
     sliceProfile: t.meta.sliceProfile,
+    shoulderProfile: t.meta.shoulderProfile,
     thigh: thighBox,
     legProfile: legProfile(
       { positions: t.positions, joints: t.joints, weights: t.weights, vertexCount: t.vertexCount },

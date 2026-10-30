@@ -64,6 +64,10 @@ export interface Landmarks {
    * 渲染出来就是一个横平、偏前、像一字领的大领口。
    */
   neckCz: number
+  /**
+   * 肩部截面（米，含三角肌），只覆盖肩线附近几厘米。没有时退化成 sliceProfile。
+   */
+  shoulderProfile: { y: number; r: number[] }[] | null
 }
 
 export interface SkinWeight {
@@ -136,6 +140,8 @@ export interface LandmarksAnchor {
   legProfile?: { y: number; cx: number; cz: number; rx: number; rz: number }[]
   /** 真实裆点（归一化）：两腿开始分开的高度。下装从这里分腿 */
   perineumY?: number
+  /** 肩部截面（归一化，含三角肌）。衣身肩部收口用它，否则肩顶露肉 */
+  shoulderProfile?: { y: number; r: number[] }[]
 }
 
 export function landmarks(p: BodyParams, anchor?: LandmarksAnchor | null): Landmarks {
@@ -178,6 +184,9 @@ export function landmarks(p: BodyParams, anchor?: LandmarksAnchor | null): Landm
       crotchY: anchor.crotchY * H,
       perineumY: (anchor.perineumY ?? anchor.crotchY - 0.05) * H,
       neckCz: (anchor.joints?.neck?.[2] ?? 0) * H,
+      shoulderProfile: anchor.shoulderProfile
+        ? anchor.shoulderProfile.map((r) => ({ y: r.y * H, r: r.r.map((v) => v * H) }))
+        : null,
       hipY: anchor.hipY * H,
       waistY: anchor.waistY * H,
       chestY: anchor.chestY * H,
@@ -223,6 +232,7 @@ export function landmarks(p: BodyParams, anchor?: LandmarksAnchor | null): Landm
     crotchY,
     perineumY: crotchY - 0.05 * H,
     neckCz: 0,
+    shoulderProfile: null,
     hipY: crotchY + 0.062 * H,
     waistY: crotchY + 0.145 * H,
     chestY: crotchY + 0.255 * H,
@@ -318,6 +328,8 @@ export class BodyRig {
   private slice: { y: number[]; r: Float32Array[]; ang: number } | null = null
   /** 分腿点以下"包住两条腿"的轮廓缓存（按 y 千分位取整） */
   private hullCache = new Map<number, Float32Array>()
+  /** 肩部截面（含三角肌）。衣身肩部收口要用它，见 shoulderRadiusAt */
+  private shoulderSlice: { y: number[]; r: Float32Array[]; ang: number } | null = null
 
   constructor(params: BodyParams, anchor?: LandmarksAnchor | null) {
     this.params = params
@@ -340,6 +352,17 @@ export class BodyRig {
       const H = this.lm.H
       const sp = anchor.sliceProfile
       this.slice = {
+        y: sp.map((r) => r.y * H),
+        r: sp.map((r) => Float32Array.from(r.r, (v) => v * H)),
+        ang: sp[0].r.length,
+      }
+    }
+
+    // 肩部截面（含三角肌）：衣身收口时不能只按"无手臂"的躯干轮廓走
+    if (anchor?.shoulderProfile && anchor.shoulderProfile.length >= 2) {
+      const H = this.lm.H
+      const sp = anchor.shoulderProfile
+      this.shoulderSlice = {
         y: sp.map((r) => r.y * H),
         r: sp.map((r) => Float32Array.from(r.r, (v) => v * H)),
         ang: sp[0].r.length,
@@ -497,21 +520,53 @@ export class BodyRig {
    * 直接读这张表就能让裤管在每个高度都贴着真实大腿。
    */
   bodyRadiusAt(y: number, theta: number): number {
-    if (!this.slice) {
-      const e = this.radiusAt(y)
-      const s = Math.sin(theta)
-      const c = Math.cos(theta)
-      const rx = e.rx > 1e-5 ? e.rx : 1e-5
-      const rz = e.rz > 1e-5 ? e.rz : 1e-5
-      return 1 / Math.hypot(s / rx, c / rz)
-    }
-    const { y: ys, r, ang } = this.slice
+    if (!this.slice) return this.ellipseRadiusAt(y, theta)
+    return BodyRig.lookupSlice(this.slice, y, theta)
+  }
+
+  /**
+   * 肩部半径（含三角肌）。没有肩部表时退化成 bodyRadiusAt。
+   *
+   * 为什么需要单独一张表：`sliceProfile` 排除了手臂（否则垂下的手臂会把
+   * 侧面半径撑成两倍），但肩线以上三角肌本来就是外轮廓的一部分——
+   * 实测肩顶最外到 18.9cm，而"无手臂"的躯干轮廓只有 12.6cm。
+   * 衣身肩部收口按后者走，肩顶就会露出一条肉（用户反馈的"肩膀处穿模"）。
+   */
+  shoulderRadiusAt(y: number, theta: number): number {
+    if (!this.shoulderSlice) return this.bodyRadiusAt(y, theta)
+    return BodyRig.lookupSlice(this.shoulderSlice, y, theta)
+  }
+
+  /** 椭圆近似（没有实测表时的兜底） */
+  private ellipseRadiusAt(y: number, theta: number): number {
+    const e = this.radiusAt(y)
+    const s = Math.sin(theta)
+    const c = Math.cos(theta)
+    const rx = e.rx > 1e-5 ? e.rx : 1e-5
+    const rz = e.rz > 1e-5 ? e.rz : 1e-5
+    return 1 / Math.hypot(s / rx, c / rz)
+  }
+
+  /** 按角度截面表做双线性查询（角度居中分格，y 线性插值） */
+  private static lookupSlice(
+    slice: { y: number[]; r: Float32Array[]; ang: number },
+    y: number,
+    theta: number,
+  ): number {
+    const { y: ys, r, ang } = slice
     let a = theta % (Math.PI * 2)
     if (a < 0) a += Math.PI * 2
     const af = (a / (Math.PI * 2)) * ang
-    const a0 = Math.floor(af) % ang
-    const a1 = (a0 + 1) % ang
-    const at = af - Math.floor(af)
+    // 分格是以整数角度【为中心】存的（见 sliceProfile 的 Math.round），
+    // 所以查表必须按"离 af 最近的那个格心 + 往哪一侧偏"来插值。
+    // 原先用 floor/ceil 组合：af 落在格子前半段时恰好正确，后半段却拿成了
+    // 前两格——整整偏了一格。肩部表只有 24 格时这半格误差就有 1.5cm，
+    // 衣身肩顶地板按错的角度取值，于是肩头那条肉一直堵不住。
+    const k = Math.round(af)
+    const d = af - k
+    const a0 = ((k % ang) + ang) % ang
+    const a1 = (((k + (d >= 0 ? 1 : -1)) % ang) + ang) % ang
+    const at = Math.abs(d)
     const rowAt = (i: number) => {
       const row = r[i]
       return row[a0] + (row[a1] - row[a0]) * at

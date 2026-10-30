@@ -9,7 +9,7 @@ import { BASE_LAYER_STEP, buildGarment, LAYER_OUTSET } from './garment'
 import { createFabricMaterial, mannequinMaterial } from './fabric'
 import { buildCap, disposeCap, measureHeadFit, wearCap, type HeadFit } from './accessories'
 import { baseWearSpecs } from './basewear'
-import { ClothSim, type PhysicsMode } from './cloth'
+import { BASE_FLUTTER, ClothSim, type PhysicsMode } from './cloth'
 import type { BodyParams, GarmentSpec } from '../types'
 
 export type PoseName = 'a' | 't' | 'walk' | 'reach'
@@ -320,7 +320,11 @@ export class TwinViewer {
     for (const [i, g] of this.garments.entries()) {
       const spec = this.garmentSpecs[i]
       if (!spec) continue
-      this.sims.push(new ClothSim(g, this.model, this.rig, this.physics, spec.material))
+      // 基础层按品类单独定动态强度：黑短裤 = 0（整件不挂物理，保持生成时的
+      // 贴体位形），白短袖 = 0.35（只留余量呼吸感）。外衣一律 1。
+      const flutter = spec.isBase ? (BASE_FLUTTER[spec.category] ?? 0.35) : 1
+      if (flutter <= 0) continue
+      this.sims.push(new ClothSim(g, this.model, this.rig, this.physics, spec.material, flutter))
     }
   }
 

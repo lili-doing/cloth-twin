@@ -263,20 +263,39 @@ function buildTop(
       const front = Math.max(0, Math.cos(theta))
       const sn = Math.sin(theta)
       const cs = Math.cos(theta)
-      // 肩圈：该高度的人体实测轮廓（绕 z=0 的星形）
-      const shR = rig.radiusAtTheta(shoulderY, theta) + clear
+      // 肩圈：该高度的人体实测轮廓（绕 z=0 的星形）。要并上【含三角肌】的
+      // 肩部截面——躯干那张表排除了手臂，肩顶会窄 6cm，收口时切进肉里。
+      const shR =
+        Math.max(rig.radiusAtTheta(shoulderY, theta), rig.shoulderRadiusAt(shoulderY, theta)) + clear
       // 领圈：绕颈根的椭圆
       const nx = sn * neckX
       const nz = neckCz + cs * neckZ
       const drop = (frontDrop * front ** 1.4 + (k === capRows ? vDepth * front ** 2.2 : 0)) * e
       const y = shoulderY + rise * e - drop
-      points.push(
-        new THREE.Vector3(
-          lerp(sn * shR, nx, e),
-          y,
-          lerp(cs * shR, nz, e),
-        ),
-      )
+      let px = lerp(sn * shR, nx, e)
+      let pz = lerp(cs * shR, nz, e)
+      // 肩顶地板：肩线以上三角肌仍撑在外侧（实测 18.9cm），而"无手臂"的
+      // 躯干轮廓只有 12.6cm，光按后者线性收口会把肩顶切掉一条肉。
+      // 地板随 e 淡出，最上一圈仍是精确的领圈，不会被撑大。
+      const fade = 1 - smooth(clamp((e - 0.72) / 0.28, 0, 1))
+      if (fade > 0.001) {
+        // 取角必须用【这个点自己的方位角】。领圈圆心在颈根（比中轴靠后 5.6cm），
+        // 所以从肩圈插值到领圈时点的方位角会一路从 112° 转到 141°；
+        // 拿参数 θ 去查表等于查错了 30°，地板给的半径比真实肩头小 2cm，
+        // 肩顶那条肉就是这么来的。
+        const ang = Math.atan2(px, pz)
+        // 地板的间隙必须和筒身用同一个 `clear`。之前写成固定 1cm，
+        // 而筒身是 2cm：地板一激活，衣身就在肩头凹进去 1cm 形成一圈台阶，
+        // 台阶下沿正对镜头，看起来就是"肩上一条肉"。
+        const need = Math.max(rig.radiusAtTheta(y, ang), rig.shoulderRadiusAt(y, ang)) + clear
+        const pr = Math.hypot(px, pz)
+        const want = pr + (need - pr) * fade
+        if (pr > 1e-6 && want > pr) {
+          px *= want / pr
+          pz *= want / pr
+        }
+      }
+      points.push(new THREE.Vector3(px, y, pz))
     }
     const ring = makeRing(b, points, weightAt(shoulderY), s)
     if (last) b.bridge(last.indices, ring.indices)
@@ -354,21 +373,33 @@ function addSleeves(
     const up = new THREE.Vector3().crossVectors(dir, right).normalize()
     const tEnd = clamp(sleeveLen / lm.armLen, 0.18, 1.04)
     const rowsS = 18
-    // 袖山顶端收成球冠。原先袖筒从 t=0.04 就以全半径起筒、再用一块
-    // 垂直于手臂的平圆盘封顶——那块圆盘在肩上就是一块水平的"垫肩"，
-    // 而且它的外沿比躯干肩线还高 1cm，正面看是肩头一个方盒子。
-    const tStart = 0.05
-    const tFull = 0.12
+    // 袖山顶端只做【浅收口】，不能收成球冠。
+    //
+    // 袖筒是绕"肩关节→腕"这条 21° 斜轴的圆柱，它的最高点比轴心高 0.402r。
+    // 收成球冠（顶端 r 只剩 1.7cm）时，袖子的最高点掉到 137.2cm，
+    // 而白T衣身的肩线在 140.45cm —— 中间 3cm 的三角肌整条露在外面，
+    // 正面看就是肩头一块肉色缺口（用户反馈的"肩膀处穿模"）。
+    //
+    // 起点也不能放在肩关节【下方】。tStart=0.04 时袖山圆心在 138.45cm，
+    // 最高点只有 141.1cm 且位于 x≈20.7（外侧），而三角肌顶在 (x≈17.6, y≈140.9)：
+    // 那一小块既在袖筒的"内侧"、又在衣身肩顶的"外侧"，两头都盖不住，
+    // 于是留下一条 1cm 宽、但因为肩头几乎是水平面而被投影成一大片的缺口。
+    // 把起点提到肩关节（tStart 略小于 0，即沿臂轴往回 5mm），袖山最高点
+    // 抬到 141.9cm 并且横跨 x=14.5~21，三角肌被整个罩住。
+    //
+    // 顶端保留 78% 半径（≈5.5cm）是"够包住、又不鼓包"的折中：
+    // 收得更多肩头会露肉，收得更少袖山会变成一个戳出来的尖角。
+    const tStart = -0.01
+    const tFull = 0.15
+    const domeFloor = 0.78
     let prevS: RingResult | null = null
     let firstS: RingResult | null = null
     for (let j = 0; j <= rowsS; j++) {
-      // 起点放在肩关节稍下方：手臂轴倾斜约 21°，往负方向走会跑到肩线上方，
-      // 袖山封口就会从肩部冒出来，形成腋下/肩头的破洞
       const t = lerp(tStart, tEnd, j / rowsS)
       const base = armRadius(H, lm, t)
       const raw = base + ease * 0.85 + 0.006 + outset
       const dome = t < tFull
-        ? Math.sqrt(Math.max(0.06, 1 - ((tFull - t) / (tFull - tStart)) ** 2))
+        ? lerp(domeFloor, 1, clamp((t - tStart) / (tFull - tStart), 0, 1))
         : 1
       const r = raw * dome
       const center = origin.clone().addScaledVector(dir, t * length)

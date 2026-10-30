@@ -42,6 +42,14 @@ export interface BodyMeta {
   torsoProfile: TorsoRow[]
   /** 按角度的实测轮廓。有它时衣物用真实截面，不再用椭圆近似 */
   sliceProfile?: SliceRow[]
+  /**
+   * 肩部截面表（含手臂/三角肌），只覆盖肩线到颈根那几厘米。
+   *
+   * `sliceProfile` 排除了手臂（否则整具躯干的侧面半径被撑成帐篷），
+   * 但肩头本来就是三角肌撑起来的：衣身按"无手臂"的轮廓收口，
+   * 肩顶就会露出一条肉。这张表专门补这一段。
+   */
+  shoulderProfile?: SliceRow[]
 }
 
 export interface HairTemplate {

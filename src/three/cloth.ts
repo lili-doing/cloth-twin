@@ -27,6 +27,27 @@ const FABRIC_STYLE: Record<
 }
 
 /**
+ * 基础层的动态强度系数（1 = 普通外衣的默认摆幅，0 = 完全静止）。
+ *
+ * 基础层是"量体生成"的贴体衣物，围度只比身体大 3~5cm。外衣那套摆幅
+ * （xz 上限 7.5cm）套到它身上，布面会整体离开身体飘成一张壳——
+ * 看起来不是"衣服在动"，而是"衣服不合身"。
+ *
+ * 所以基础层要单独收：
+ * - 黑短裤：0。裤腿摆动的收益几乎为零，代价是每帧都要重算法线、
+ *   而且摆出去以后裆部容易和另一条裤腿互相穿插。干脆整件不做物理，
+ *   保持生成时的贴体位形。
+ * - 白短袖：0.35。留一点余量呼吸感（袖口/下摆轻微起伏），
+ *   但摆幅压到 2.6cm 以内，肉眼看是"棉布自然的松弛"，不是"被风吹"。
+ */
+export const BASE_FLUTTER: Record<string, number> = {
+  shorts: 0,
+  tee: 0.35,
+  shirt: 0.35,
+  vest: 0.3,
+}
+
+/**
  * 衣物 Verlet 布料模拟。
  *
  * 设计原则（与产品语义对齐）：
@@ -35,6 +56,7 @@ const FABRIC_STYLE: Record<
  * 2. 身体永远在衣服里面——躯干用 BodyRig 椭圆截面碰撞，腿区（y < crotchY）
  *    用左右腿骨骼本地空间的圆柱碰撞：腿摆动时骨骼矩阵跟随，布料被推出。
  * 3. 面料质感——按 MaterialKind 调整摆幅、阻尼与约束刚度。
+ * 4. 动态强度可整体缩放（flutter）——基础层要静，外衣要飘，见 BASE_FLUTTER。
  *
  * 蒙皮位置用主骨骼近似：pm = (modelInv * bone.matrixWorld * boneInverse) * local，
  * 模拟在 model 本地坐标系进行（model 只绕 y 自转，方向语义稳定）。
@@ -74,6 +96,8 @@ export class ClothSim {
     private rig: BodyRig,
     private mode: PhysicsMode,
     material: MaterialKind,
+    /** 动态强度缩放，1 = 默认摆幅，0.35 = 基础层那种"几乎不动" */
+    private flutter = 1,
   ) {
     const geo = mesh.geometry
     this.posAttr = geo.getAttribute('position') as THREE.BufferAttribute
@@ -231,15 +255,18 @@ export class ClothSim {
     const pos = this.posAttr
     const arr = pos.array as Float32Array
     const full = this.mode === 'full'
-    const windAmp = full ? this.style.wind : this.style.wind * 0.5
+    // flutter 越小 → 风更弱、回中更硬、位移上限更低，三条一起收才是"不飘"，
+    // 只压风会把摆幅换成"慢慢飘过去不回来"的漂移。
+    const fl = clamp(this.flutter, 0, 1)
+    const windAmp = (full ? this.style.wind : this.style.wind * 0.5) * fl
     const wx =
       (Math.sin(this.time * 1.15) * 0.6 + Math.sin(this.time * 2.31 + 1.7) * 0.4) * windAmp
     const wz = Math.cos(this.time * 0.92 + 0.5) * 0.5 * windAmp
     const damping = this.style.damp
-    const springXZ = full ? 0.05 : 0.1
+    const springXZ = (full ? 0.05 : 0.1) / Math.max(0.3, fl)
     // y 强锚定：衣长由版型决定，物理不允许改变长度
     const springY = 0.45
-    const maxOffXZ = full ? 0.075 : 0.05
+    const maxOffXZ = (full ? 0.075 : 0.05) * fl
     const maxOffY = 0.022
 
     for (let s = 0; s < this.simIdx.length; s++) {
@@ -299,7 +326,7 @@ export class ClothSim {
 
     // 边约束：保持面料不被过度拉伸，full 模式是主要形状保持力
     const iterations = full ? 2 : 1
-    const stiff = this.style.stiff * (full ? 0.9 : 0.35)
+    const stiff = this.style.stiff * (full ? 0.9 : 0.35) * (1 + (1 - fl) * 0.3)
     for (let it = 0; it < iterations; it++) {
       for (let e = 0; e < this.edges.length; e += 3) {
         const ia = this.simIdx[this.edges[e]] * 3
