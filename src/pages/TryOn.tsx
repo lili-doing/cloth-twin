@@ -257,8 +257,17 @@ export default function TryOn() {
                   active ? 'bg-accent-soft ring-2 ring-accent' : 'bg-studio/70',
                 )}
               >
-                <div className="flex h-[62px] items-center justify-center">
-                  <GarmentFlat spec={g.spec} size={46} />
+                <div className="flex h-[62px] items-center justify-center overflow-hidden rounded-xl bg-white/40">
+                  {g.photos.length > 0 ? (
+                    <img
+                      src={g.photos[0]}
+                      alt={g.name}
+                      loading="lazy"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <GarmentFlat spec={g.spec} size={46} />
+                  )}
                 </div>
                 <div className="truncate px-0.5 pb-0.5 text-[9.5px] leading-tight">{g.name}</div>
                 {active && (
