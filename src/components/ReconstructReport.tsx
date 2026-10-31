@@ -85,7 +85,7 @@ export function ReconstructReport({
   applied?: boolean
   compact?: boolean
 }) {
-  const isTop = ['tee', 'shirt', 'hoodie'].includes(result.category.value)
+  const isTop = ['tee', 'shirt', 'hoodie', 'sweater'].includes(result.category.value)
   const fields = isTop ? TOP_FIELDS : BOTTOM_FIELDS
 
   return (

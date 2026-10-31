@@ -30,6 +30,7 @@ const CATEGORY_DEFAULTS: Record<Category, Partial<GarmentSpec>> = {
   tee: { length: 68, chest: 106, shoulder: 46, sleeve: 22, ease: 8, collar: 'crew' },
   shirt: { length: 74, chest: 108, shoulder: 47, sleeve: 58, ease: 9, collar: 'band' },
   hoodie: { length: 72, chest: 118, shoulder: 50, sleeve: 62, ease: 16, collar: 'hood' },
+  sweater: { length: 66, chest: 110, shoulder: 48, sleeve: 58, ease: 12, collar: 'crew' },
   dress: { length: 95, chest: 100, shoulder: 42, sleeve: 12, hem: 150, pleats: 10, ease: 7, collar: 'crew' },
   coat: { length: 88, chest: 120, shoulder: 50, sleeve: 60, ease: 18, collar: 'band' },
   vest: { length: 62, chest: 104, shoulder: 44, sleeve: 0, ease: 8, collar: 'v' },

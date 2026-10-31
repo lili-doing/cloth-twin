@@ -2,6 +2,7 @@ export type Category =
   | 'tee'
   | 'shirt'
   | 'hoodie'
+  | 'sweater'
   | 'dress'
   | 'coat'
   | 'vest'
@@ -232,6 +233,7 @@ export const CATEGORY_LABEL: Record<Category, string> = {
   tee: 'T 恤',
   shirt: '衬衫',
   hoodie: '卫衣',
+  sweater: '毛衣',
   dress: '连衣裙',
   coat: '外套',
   vest: '马甲',

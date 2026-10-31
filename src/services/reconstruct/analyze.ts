@@ -794,6 +794,9 @@ export function inferMaterial(
   if (category === 'hoodie') {
     return { value: 'blend', confidence: 0.62, basis: '卫衣多为棉涤混纺' }
   }
+  if (category === 'sweater') {
+    return { value: 'wool', confidence: 0.66, basis: '毛衣多为羊毛/腈纶针织' }
+  }
   if (category === 'pants') {
     return { value: 'polyester', confidence: 0.5, basis: '裤装品类先验，垂坠感指向化纤' }
   }
@@ -856,7 +859,7 @@ export function resolveScale(
       confidence: 0.92,
     }
   }
-  const isTop = category === 'tee' || category === 'shirt' || category === 'hoodie'
+  const isTop = category === 'tee' || category === 'shirt' || category === 'hoodie' || category === 'sweater'
   const size = opts.sizeLabel && SIZE_CHEST[opts.sizeLabel] ? opts.sizeLabel : 'M'
   const circ = isTop ? SIZE_CHEST[size] : category === 'skirt' ? SIZE_WAIST[size] : SIZE_HIP[size]
   const refPx = isTop ? m.torsoWidthPx : category === 'skirt' ? m.waistPx : m.torsoWidthPx
@@ -882,6 +885,7 @@ const CATEGORY_DEFAULTS: Record<Category, Partial<GarmentSpec>> = {
   tee: { length: 68, chest: 106, shoulder: 46, sleeve: 22, ease: 8, collar: 'crew' },
   shirt: { length: 74, chest: 108, shoulder: 47, sleeve: 58, ease: 9, collar: 'band' },
   hoodie: { length: 72, chest: 118, shoulder: 50, sleeve: 62, ease: 16, collar: 'hood' },
+  sweater: { length: 66, chest: 110, shoulder: 48, sleeve: 58, ease: 12, collar: 'crew' },
   dress: { length: 100, chest: 92, waist: 74, hip: 98, sleeve: 20, ease: 6, collar: 'crew' },
   coat: { length: 92, chest: 118, shoulder: 49, sleeve: 61, ease: 14, collar: 'band' },
   // 马甲无袖：sleeve 归零，肩宽按无袖版型收窄
@@ -937,7 +941,7 @@ function reconstructFlat(
   const pat = analyzePattern(img, region)
   const material = inferMaterial(category, pat.pattern.value, 0.3)
 
-  const isTop = category === 'tee' || category === 'shirt' || category === 'hoodie'
+  const isTop = category === 'tee' || category === 'shirt' || category === 'hoodie' || category === 'sweater'
   const length = m.lengthPx * cm
   const spec = baseSpec(category)
   spec.color = color.value
@@ -1133,7 +1137,7 @@ function reconstructWorn(
   warnings: string[],
 ): Omit<GarmentReconstruction, 'elapsedMs'> {
   const category = opts.categoryHint ?? 'tee'
-  const isTop = category === 'tee' || category === 'shirt' || category === 'hoodie'
+  const isTop = category === 'tee' || category === 'shirt' || category === 'hoodie' || category === 'sweater'
   const full: Region = { mask: seg.mask, bbox: seg.bbox, coverage: seg.coverage }
 
   // 种子色只取胸线附近的一条横带：那里一定是上衣，不会把头部肤色或下装算进来。

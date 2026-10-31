@@ -12,13 +12,14 @@ const smooth = (t: number) => {
 }
 
 export const isTop = (c: GarmentSpec['category']) =>
-  c === 'tee' || c === 'shirt' || c === 'hoodie' || c === 'dress' || c === 'coat' || c === 'vest'
+  c === 'tee' || c === 'shirt' || c === 'hoodie' || c === 'sweater' || c === 'dress' || c === 'coat' || c === 'vest'
 
 /** 各品类的可见细节默认值。spec.details 里的显式设置优先 */
 const DETAIL_DEFAULTS: Record<Category, Partial<GarmentDetails>> = {
   tee: {},
   shirt: { buttons: true },
   hoodie: { pockets: true, ribbedHem: true, ribbedCuffs: true },
+  sweater: { ribbedHem: true, ribbedCuffs: true },
   dress: {},
   coat: { buttons: true, pockets: true },
   vest: { buttons: true },

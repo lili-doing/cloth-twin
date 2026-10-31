@@ -45,6 +45,7 @@ const CATEGORY_BASE: Record<string, number> = {
   tee: 12,
   shirt: 18,
   hoodie: 22,
+  sweater: 24,
   dress: 28,
   coat: 32,
   vest: 14,
@@ -83,6 +84,9 @@ function guessMaterial(input: MaterialInput): { material: MaterialKind; confiden
   }
   if (input.category === 'hoodie') {
     return { material: 'blend', confidence: 0.7, why: '卫衣多为棉涤混纺' }
+  }
+  if (input.category === 'sweater') {
+    return { material: 'wool', confidence: 0.72, why: '毛衣多为羊毛/腈纶针织，建议冷水手洗平铺晾干' }
   }
   if (input.category === 'pants' || input.category === 'shorts') {
     return { material: 'polyester', confidence: 0.62, why: '裤装品类先验，垂坠感指向化纤' }
@@ -221,7 +225,7 @@ export const localProvider: AiProvider = {
           reasons.push('其中一件健康分偏低，建议先护理')
         }
 
-        const formality: Record<string, number> = { shirt: 0.82, pants: 0.72, skirt: 0.68, tee: 0.36, hoodie: 0.2 }
+        const formality: Record<string, number> = { shirt: 0.82, pants: 0.72, skirt: 0.68, tee: 0.36, sweater: 0.32, hoodie: 0.2 }
         const fa = formality[top.category] ?? 0.5
         const fb = formality[bottom.category] ?? 0.5
         const occasionScore = 100 - Math.abs(fa - fb) * 110
