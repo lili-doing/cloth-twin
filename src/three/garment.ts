@@ -82,19 +82,56 @@ export const LAYER_OUTSET = 0.014
  */
 export const BASE_LAYER_STEP = 0.008
 
-/** 衣物截面半径：人体半径 + 松量 + 层间外扩，腰线以下转为盖过下装的垂坠轮廓 */
+/** 人体某高度的围度（椭圆周长近似 π(rx+rz)，圆截面时精确） */
+function bodyGirth(rig: BodyRig, y: number) {
+  const r = rig.radiusAt(y)
+  return Math.PI * (r.rx + r.rz)
+}
+
+/**
+ * 档案尺码相对人体的围度倍率。
+ *
+ * 早先几何只按「身体 + spec.ease」建，档案里的 chest / waist / hip 完全没进网格：
+ * 档案写着 124cm 的 XL 卫衣，网格实际只有约 110cm，S 码和 L 码穿在同一具身体上
+ * 几乎一样大。这里以胸围（下装取腰围/臀围）换算出倍率，并保留"至少留出 ease"
+ * 的下限——基础贴身服饰的 chest 等于人体实测，倍率仍在 1 以上，不会切进身体。
+ */
+export function girthScale(rig: BodyRig, spec: GarmentSpec): number {
+  const lm = rig.lm
+  const ease = spec.ease / 100 / (2 * Math.PI)
+  const ratioAt = (y: number, circumference: number) => {
+    const body = rig.radiusAt(y)
+    const mean = (body.rx + body.rz) / 2
+    if (mean <= 1e-6) return 1
+    // 成衣围度折算成等效圆半径，再与「人体半径 + 松量」取大：
+    // 偏小的尺码（S 裙腰 66cm < 人体 76cm）贴着身体走，而不是切进去
+    const target = Math.max(circumference / 100 / (2 * Math.PI), mean + ease)
+    return target / mean
+  }
+  const isBottom = spec.category === 'pants' || spec.category === 'shorts' || spec.category === 'skirt'
+  // 下装的腰围、臀围各自和人体同高度的围度比，不能拿臀围去和腰围比
+  // （那样每条裤子都会被当成"比腰围大 30cm"而整体放大）
+  const ratio = isBottom
+    ? Math.max(ratioAt(lm.waistY, spec.waist), ratioAt(lm.hipY, spec.hip))
+    : ratioAt(lm.chestY, spec.chest)
+  return clamp(ratio, 1, 1.6)
+}
+
+/** 衣物截面半径：人体半径 × 尺码倍率 + 层间外扩，腰线以下转为盖过下装的垂坠轮廓 */
 function garmentRadius(rig: BodyRig, spec: GarmentSpec, y: number, outset = 0) {
   const lm = rig.lm
   const ease = spec.ease / 100 / (2 * Math.PI)
+  const girth = girthScale(rig, spec)
   const body = rig.radiusAt(y)
-  const baseRx = body.rx + ease + FABRIC_CLEARANCE + outset
-  const baseRz = body.rz + ease + FABRIC_CLEARANCE + outset
+  const baseRx = body.rx * girth + FABRIC_CLEARANCE + outset
+  const baseRz = body.rz * girth + FABRIC_CLEARANCE + outset
   // 上衣要压在下装外面。松量小的上衣（真丝衬衫 4cm）单独靠 ease 盖不住宽松牛仔裤，
   // 所以腰线以下给一个与自身松量无关的最小垂坠量。
   const drapeEase = Math.max(ease, 0.02)
   const belowWaist = smooth((lm.waistY - y) / (0.16 * lm.H))
-  const hangRx = lm.hipR.rx + drapeEase + 0.03 + outset
-  const hangRz = lm.hipR.rz + drapeEase + 0.03 + outset
+  // 髋部也要跟着尺码放大，否则 XL 大衣的下摆会收进身体
+  const hangRx = lm.hipR.rx * girth + drapeEase + 0.03 + outset
+  const hangRz = lm.hipR.rz * girth + drapeEase + 0.03 + outset
   return {
     rx: lerp(baseRx, Math.max(baseRx, hangRx), belowWaist),
     rz: lerp(baseRz, Math.max(baseRz, hangRz), belowWaist),
@@ -203,7 +240,11 @@ function buildTop(
   // 贴身款（T恤 / 衬衫 / 马甲 / 基础层）直接贴住实测截面。
   // 宽松款（外套 / 卫衣）腰线以下要压在下装外面，额外给一个垂坠量。
   const fitted = isTee || spec.category === 'shirt' || isVest || spec.isBase === true
-  const clear = ease + FABRIC_CLEARANCE + outset
+  // 档案尺码倍率：衣身按满倍率放大，肩宽与袖子各收一档，
+  // 否则一个 oversize 卫衣会把肩头撑成两个球
+  const girth = girthScale(rig, spec)
+  const shoulderGirth = 1 + (girth - 1) * 0.55
+  const sleeveGirth = 1 + (girth - 1) * 0.65
 
   // 主筒身
   let prev: RingResult | null = null
@@ -220,9 +261,12 @@ function buildTop(
     const points: THREE.Vector3[] = []
     for (let i = 0; i < SEG; i++) {
       const theta = (i / SEG) * Math.PI * 2
-      // 人体真实轮廓 + 松量 + 间隙。不再用椭圆近似，也不再额外堆一层"乳房隆起"：
+      // 人体真实轮廓 × 档案尺码倍率 + 间隙。不再用椭圆近似，也不再额外堆一层"乳房隆起"：
       // 实测截面里本来就有乳房，再叠一个球冠就成了两块硬边贴片。
-      const r = rig.radiusAtTheta(y, theta) + clear + hang
+      // 胸线以上把倍率平滑收到肩部倍率，否则肩圈会和筒身差出一截台阶
+      const toShoulder = smooth(clamp((y - lm.chestY) / Math.max(lm.shoulderY - lm.chestY, 1e-3), 0, 1))
+      const rowGirth = lerp(girth, shoulderGirth, toShoulder)
+      const r = rig.radiusAtTheta(y, theta) * rowGirth + FABRIC_CLEARANCE + outset + hang
       const m =
         (1 + drape * Math.sin(theta * 7 + 0.6)) *
         (1 - rib * (0.5 + 0.5 * Math.cos(theta * 26)))
@@ -267,7 +311,10 @@ function buildTop(
       // 肩圈：该高度的人体实测轮廓（绕 z=0 的星形）。要并上【含三角肌】的
       // 肩部截面——躯干那张表排除了手臂，肩顶会窄 6cm，收口时切进肉里。
       const shR =
-        Math.max(rig.radiusAtTheta(shoulderY, theta), rig.shoulderRadiusAt(shoulderY, theta)) + clear
+        Math.max(rig.radiusAtTheta(shoulderY, theta), rig.shoulderRadiusAt(shoulderY, theta)) *
+          shoulderGirth +
+        FABRIC_CLEARANCE +
+        outset
       // 领圈：绕颈根的椭圆
       const nx = sn * neckX
       const nz = neckCz + cs * neckZ
@@ -285,10 +332,13 @@ function buildTop(
         // 拿参数 θ 去查表等于查错了 30°，地板给的半径比真实肩头小 2cm，
         // 肩顶那条肉就是这么来的。
         const ang = Math.atan2(px, pz)
-        // 地板的间隙必须和筒身用同一个 `clear`。之前写成固定 1cm，
-        // 而筒身是 2cm：地板一激活，衣身就在肩头凹进去 1cm 形成一圈台阶，
+        // 地板的间隙必须和筒身用同一套算法（尺码倍率 + 面料间隙），
+        // 否则地板一激活，衣身就在肩头凹进去一截形成一圈台阶，
         // 台阶下沿正对镜头，看起来就是"肩上一条肉"。
-        const need = Math.max(rig.radiusAtTheta(y, ang), rig.shoulderRadiusAt(y, ang)) + clear
+        const need =
+          Math.max(rig.radiusAtTheta(y, ang), rig.shoulderRadiusAt(y, ang)) * shoulderGirth +
+          FABRIC_CLEARANCE +
+          outset
         const pr = Math.hypot(px, pz)
         const want = pr + (need - pr) * fade
         if (pr > 1e-6 && want > pr) {
@@ -346,7 +396,7 @@ function buildTop(
   // 袖子（马甲 sleeve=0 自然无袖）
   const sleeveLen = isCoat ? Math.max(spec.sleeve, 56) / 100 : spec.sleeve / 100
   if (sleeveLen > 0.02) {
-    addSleeves(b, rig, spec, ease, sleeveLen, details.ribbedCuffs, outset)
+    addSleeves(b, rig, spec, ease, sleeveLen, details.ribbedCuffs, outset, sleeveGirth)
   }
 
   // 前片贴袋
@@ -365,6 +415,8 @@ function addSleeves(
   sleeveLen: number,
   ribbedCuffs: boolean,
   outset: number,
+  /** 袖筒跟着尺码放大的倍率（比衣身小一档，避免袖山鼓包） */
+  sleeveGirth = 1,
 ) {
   const lm = rig.lm
   const H = lm.H
@@ -398,7 +450,7 @@ function addSleeves(
     for (let j = 0; j <= rowsS; j++) {
       const t = lerp(tStart, tEnd, j / rowsS)
       const base = armRadius(H, lm, t)
-      const raw = base + ease * 0.85 + 0.006 + outset
+      const raw = (base + ease * 0.85) * sleeveGirth + 0.006 + outset
       const dome = t < tFull
         ? lerp(domeFloor, 1, clamp((t - tStart) / (tFull - tStart), 0, 1))
         : 1
@@ -661,7 +713,7 @@ function buildDress(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: num
   // 吊带/短袖
   const sleeveLen = spec.sleeve / 100
   if (sleeveLen > 0.02) {
-    addSleeves(b, rig, spec, ease, sleeveLen, false, outset)
+    addSleeves(b, rig, spec, ease, sleeveLen, false, outset, 1 + (girthScale(rig, spec) - 1) * 0.65)
   }
 }
 
@@ -671,6 +723,7 @@ function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: num
   const SEG = 40
   const ease = spec.ease / 100 / (2 * Math.PI)
   const isShorts = spec.category === 'shorts'
+  const girth = girthScale(rig, spec)
   const waistY = lm.waistY + 0.01 * H
   // hemFloor 是「最低能到哪」（最长），hemCeil 是「最高能到哪」（最短）。
   // 这两个边界原先都写反了：短裤的 hemFloor 被抬到胯骨以上、hemCeil 又落在膝盖，
@@ -692,7 +745,6 @@ function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: num
   // ---- 髋部：单筒，从腰到分腿点 ----
   const hipRows = 12
   const hipBottom = hasLegs ? split - 0.02 * H : hemY
-  const clear = ease + FABRIC_CLEARANCE + outset
   let prev: RingResult | null = null
   let hipFirst: RingResult | null = null
   for (let j = 0; j <= hipRows; j++) {
@@ -708,7 +760,7 @@ function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: num
       const theta = (i / SEG) * Math.PI * 2
       // 髋筒只到裆部附近，那里身体还是单一团块，用实测轮廓即可。
       // 不加"分腿点以下的椭圆过渡"——那会把髋筒前片撑成裙摆。
-      const r = rig.bodyRadiusAt(y, theta) + clear
+      const r = rig.bodyRadiusAt(y, theta) * girth + FABRIC_CLEARANCE + outset
       points.push(new THREE.Vector3(Math.sin(theta) * r, y, Math.cos(theta) * r))
     }
     const ring = makeRing(b, points, rig.torsoWeights(y), t)
@@ -743,10 +795,19 @@ function buildPants(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: num
       // 腿管只要比髋筒宽一点点，就会在侧面翻出一片"裙边"（浅色上衣盖不住，
       // 渲染出来是白 T 下摆上的黑三角）。
       const outerBody = rig.bodyRadiusAt(y, Math.PI / 2)
-      // 短裤下摆略放，才有"短裤"的版型；长裤按原样收细
-      const flare = isShorts ? 1 + 0.05 * st : 1
-      const rx = Math.min(leg.rx, Math.max(0.02, outerBody - leg.cx)) * flare + cl
-      const rz = leg.rz * flare + cl
+      // 腿管外侧不能超过髋部实测轮廓：髋筒和腿管在裆部附近是重叠的两层，
+      // 腿管只要比髋筒宽一点点，就会在侧面翻出一片"裙边"（浅色上衣盖不住，
+      // 渲染出来是白 T 下摆上的黑三角）。
+      // 这个限制只对裆部附近（t < 0.35）生效：再往下已经没有髋筒，
+      // 继续按髋部轮廓夹住会把阔腿裤的裤脚压回直筒。
+      const nearCrotch = Math.min(leg.rx, Math.max(0.02, outerBody - leg.cx))
+      const baseW = lerp(nearCrotch, leg.rx, smooth(clamp(t / 0.35, 0, 1)))
+      // 阔腿/工装裤：松量越大裤脚越放（spec.ease 5-6 的窄脚牛仔裤保持原样）。
+      // 早先长裤一律按腿型收细，档案里的"高腰阔腿裤"渲染出来是直筒裤。
+      const wide = isShorts ? 0 : smooth(clamp((spec.ease - 5) / 7, 0, 1))
+      const flare = isShorts ? 1 + 0.05 * st : 1 + 0.45 * wide * st
+      const rx = baseW * girth * flare + cl
+      const rz = leg.rz * girth * flare + cl
       const cx = sign * lerp(leg.cx, leg.cx * 0.94, st)
       const cz = leg.cz
       const kneePinch = isShorts
