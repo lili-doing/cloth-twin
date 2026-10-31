@@ -137,7 +137,7 @@ function drawPattern(ctx: CanvasRenderingContext2D, size: number, spec: GarmentS
   }
 }
 
-function makeTexture(spec: GarmentSpec): THREE.CanvasTexture {
+function makeTexture(spec: GarmentSpec, reps: { u: number; v: number }): THREE.CanvasTexture {
   const size = 256
   const canvas = document.createElement('canvas')
   canvas.width = size
@@ -149,54 +149,123 @@ function makeTexture(spec: GarmentSpec): THREE.CanvasTexture {
   tex.wrapT = THREE.RepeatWrapping
   tex.colorSpace = THREE.SRGBColorSpace
   tex.anisotropy = 8
-  const s = Math.max(0.4, spec.patternScale)
-  const repeat = patternRepeat(spec.pattern) * s
-  tex.repeat.set(repeat, repeat)
+  tex.repeat.set(reps.u, reps.v)
+  tex.center.set(0.5, 0.5)
   return tex
 }
 
-function patternRepeat(pattern: PatternKind) {
-  switch (pattern) {
-    case 'stripe':
-      return 3
-    case 'check':
-      return 2.5
-    case 'dot':
-      return 2
-    case 'knit':
-      return 4
-    case 'denim':
-      return 2
-    default:
-      return 1.4
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+
+/** 图案一个重复单元对应的布料边长（厘米） */
+const PATTERN_TILE_CM: Record<PatternKind, number> = {
+  // 条纹单元含 8 条，条距约 1.2cm
+  stripe: 9.6,
+  // 格纹单元含 6 格，格约 1.5cm
+  check: 9,
+  dot: 10,
+  knit: 14,
+  // 牛仔斜纹每 5px 一条，单元 6cm 时纹路约 1.2mm
+  denim: 6,
+  solid: 12,
+}
+
+/** 图案重复次数需要的衣服尺寸（厘米） */
+export interface FabricDims {
+  /** 横向一圈的周长：横向 UV 是 0→1 绕一圈 */
+  girthCm: number
+  /** 纵向衣长：纵向 UV 是 0→1 贯穿整件 */
+  lengthCm: number
+}
+
+/**
+ * 图案重复次数。
+ *
+ * 原先每种图案写死 3 / 2.5 / 2 / 4 次，与衣服多大无关：一件下摆 176cm 的裙子
+ * 和一件胸围 92cm 的 T 恤铺同样数量的条纹，于是大件的条纹粗、小件的细，
+ * 和实物永远对不上。这里改成按厘米折算——同一图案单元在任何尺码上占同样的
+ * 布料长度，尺码越大重复次数越多。
+ *
+ * patternScale 也不再是"倍乘重复次数"（那会让 1.4 的粗棒针反而更密），
+ * 而是缩放图案单元本身的物理尺寸，与档案里的"图案周期"语义一致。
+ */
+function patternRepeats(spec: GarmentSpec, dims: FabricDims) {
+  const scale = Math.max(0.4, spec.patternScale)
+  const tile = PATTERN_TILE_CM[spec.pattern] * scale
+  return {
+    u: clamp(dims.girthCm / tile, 1, 40),
+    v: clamp(dims.lengthCm / tile, 1, 40),
   }
 }
 
-export function createFabricMaterial(spec: GarmentSpec): THREE.MeshPhysicalMaterial {
+/**
+ * 织物褶皱凹凸图。
+ *
+ * 原先凹凸贴图直接复用颜色贴图，纯色衣服等于没有任何起伏——布料看起来是硬壳。
+ * 这里单独画一层低频柔和起伏（竖向褶皱 + 斜向轻压 + 细噪声），
+ * 在灯光下能读出"布在悬垂"的松弛感；周期取 256 的整数分频，接缝处连续。
+ */
+function makeBump(reps: { u: number; v: number }): THREE.CanvasTexture {
+  const size = 256
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  const img = ctx.createImageData(size, size)
+  const rand = seeded(11)
+  for (let y = 0; y < size; y++) {
+    const fy = (y / size) * Math.PI * 2
+    for (let x = 0; x < size; x++) {
+      const fx = (x / size) * Math.PI * 2
+      const fold = Math.sin(fx * 8 + Math.sin(fy * 3) * 1.2)
+      const crease = Math.sin(fx * 17 + fy * 11)
+      const n = (rand() - 0.5) * 22
+      const v = 128 + fold * 26 + crease * 12 + n
+      const i = (y * size + x) * 4
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v
+      img.data[i + 3] = 255
+    }
+  }
+  ctx.putImageData(img, 0, 0)
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.colorSpace = THREE.NoColorSpace
+  tex.repeat.set(reps.u, reps.v)
+  return tex
+}
+
+export function createFabricMaterial(
+  spec: GarmentSpec,
+  dims: FabricDims = { girthCm: spec.chest, lengthCm: spec.length },
+): THREE.MeshPhysicalMaterial {
+  const reps = patternRepeats(spec, dims)
   const key = [
     spec.color,
     spec.pattern,
     spec.patternScale,
     spec.material,
     spec.category,
+    Math.round(dims.girthCm),
+    Math.round(dims.lengthCm),
   ].join('|')
   const hit = cache.get(key)
   if (hit) return hit
 
   const phys = PHYSICAL[spec.material]
-  const map = makeTexture(spec)
-  const bump = makeTexture(spec)
-  bump.colorSpace = THREE.NoColorSpace
+  const map = makeTexture(spec, reps)
+  const bump = makeBump(reps)
 
   const material = new THREE.MeshPhysicalMaterial({
     map,
     bumpMap: bump,
-    bumpScale: spec.material === 'leather' ? 0.02 : 0.008,
+    bumpScale: spec.material === 'leather' ? 0.02 : 0.011,
     roughness: phys.roughness,
     metalness: 0,
     sheen: phys.sheen,
     sheenRoughness: phys.sheenRoughness,
-    sheenColor: new THREE.Color(spec.color).lerp(new THREE.Color('#ffffff'), 0.55),
+    // 丝光混白原先是 0.55，会把藏青、驼色这类中深色整体拉灰；
+    // 降到 0.3 只保留绒面反光，颜色不再被冲淡
+    sheenColor: new THREE.Color(spec.color).lerp(new THREE.Color('#ffffff'), 0.3),
     clearcoat: phys.clearcoat ?? 0,
     clearcoatRoughness: 0.6,
     side: THREE.DoubleSide,

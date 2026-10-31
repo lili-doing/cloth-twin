@@ -44,6 +44,23 @@ const POSES: Record<PoseName, PoseMap> = {
   },
 }
 
+/**
+ * 图案按厘米折算所需的衣物尺寸。
+ *
+ * UV 是"绕一圈 / 贯穿全长"的参数化坐标，所以横向重复次数必须按实际周长算：
+ * 上衣用档案胸围，裙装用腰围到下摆的均值，裤装的横向 UV 是单条裤腿一圈、
+ * 取腿围 58cm 左右。
+ */
+function fabricDims(spec: GarmentSpec) {
+  const girthCm =
+    spec.category === 'pants' || spec.category === 'shorts'
+      ? 58
+      : spec.category === 'skirt' || spec.category === 'dress'
+        ? (spec.waist + spec.hem) / 2
+        : spec.chest
+  return { girthCm, lengthCm: spec.length }
+}
+
 export class TwinViewer {
   readonly renderer: THREE.WebGLRenderer
   readonly scene = new THREE.Scene()
@@ -90,8 +107,11 @@ export class TwinViewer {
       preserveDrawingBuffer: true,
     })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.05
+    // 原先 ACES 会把中深色压暗、把饱和色往灰白拉：藏青 #31405A 渲染成近黑，
+    // 驼色 #B8A88A 渲染成灰棕。Neutral（Khronos PBR Neutral）在保持色相与
+    // 饱和度的前提下只压高光，衣服颜色才和档案色对得上。
+    this.renderer.toneMapping = THREE.NeutralToneMapping
+    this.renderer.toneMappingExposure = 1.0
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
@@ -124,7 +144,9 @@ export class TwinViewer {
   }
 
   private setupLights() {
-    const hemi = new THREE.HemisphereLight(0xffffff, 0xcfc7bb, 0.5)
+    // 半球光抬高一档：Neutral 色调映射不再像 ACES 那样自动提亮中间调，
+    // 靠环境光把深色面料（藏青、墨绿）从"近黑"拉回到档案色
+    const hemi = new THREE.HemisphereLight(0xffffff, 0xcfc7bb, 0.72)
     this.scene.add(hemi)
 
     const key = new THREE.DirectionalLight(0xfff6ec, 2.4)
@@ -157,7 +179,7 @@ export class TwinViewer {
       const pmrem = new THREE.PMREMGenerator(this.renderer)
       const env = pmrem.fromScene(new RoomEnvironment(), 0.06)
       this.scene.environment = env.texture
-      this.scene.environmentIntensity = 0.5
+      this.scene.environmentIntensity = 0.62
       pmrem.dispose()
     } catch {
       /* 环境贴图失败不影响主渲染 */
@@ -257,7 +279,7 @@ export class TwinViewer {
         : hasInner
           ? LAYER_OUTSET
           : 0
-      const meshes = buildGarment(this.rig, spec, createFabricMaterial(spec), outset)
+      const meshes = buildGarment(this.rig, spec, createFabricMaterial(spec, fabricDims(spec)), outset)
       for (const mesh of meshes) {
         mesh.bind(this.rig.skeleton, new THREE.Matrix4())
         this.garments.push(mesh)
@@ -320,6 +342,9 @@ export class TwinViewer {
     for (const [i, g] of this.garments.entries()) {
       const spec = this.garmentSpecs[i]
       if (!spec) continue
+      // 结构件（腰带/门襟/拉链/纽扣）是硬质小件，不挂布料模拟，
+      // 否则会被横向推离衣身，腰带会"飘"出来
+      if (g.userData.noCloth) continue
       // 基础层按品类单独定动态强度：黑短裤 = 0（整件不挂物理，保持生成时的
       // 贴体位形），白短袖 = 0.35（只留余量呼吸感）。外衣一律 1。
       const flutter = spec.isBase ? (BASE_FLUTTER[spec.category] ?? 0.35) : 1
