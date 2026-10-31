@@ -126,13 +126,14 @@ function structureOf(spec: GarmentSpec): StructureFlags {
 /** 躯干截面外扩一圈的点：结构件统一用它取面，保证和衣身同一套轮廓 */
 function torsoPoint(
   rig: BodyRig,
+  spec: GarmentSpec,
   y: number,
   theta: number,
   girth: number,
   outset: number,
   lift = 0,
 ): THREE.Vector3 {
-  const r = rig.radiusAtTheta(y, theta) * girth + FABRIC_CLEARANCE + outset + lift
+  const r = shellRadius(rig, spec, y, theta, girth, outset) + lift
   return new THREE.Vector3(Math.sin(theta) * r, y, Math.cos(theta) * r)
 }
 
@@ -220,14 +221,56 @@ export function girthScale(rig: BodyRig, spec: GarmentSpec): number {
   return clamp(ratio, 1, 1.6)
 }
 
-/** 衣物截面半径：人体半径 × 尺码倍率 + 层间外扩，腰线以下转为盖过下装的垂坠轮廓 */
+/**
+ * 版型松量权重：0 = 贴身，1 = 宽松。
+ *
+ * spec.ease 是成衣围度与人体围度之差（厘米）。8cm 以内按贴身处理
+ * （T 恤、衬衫、针织），16cm 以上算宽松（大衣、oversize 卫衣），中间平滑过渡。
+ */
+function looseness(spec: GarmentSpec) {
+  return smooth((spec.ease - 8) / 8)
+}
+
+/**
+ * 衣身壳半径（米，沿 θ 方向从中轴量到布面）。
+ *
+ * 原先生成时每个高度都乘同一个尺码倍率、逐点照抄人体截面：腰和髋的每一处
+ * 凹陷都原样出现在衣服上，一件 ease 18cm 的大衣穿起来仍然掐着腰，看起来就是
+ * "所有衣服都是紧身衣"。这里按松量在胸线以下把人体的收腰抹平——宽松款的截面
+ * 宽度改由胸围决定，不再随腰、髋起伏；成衣下摆比胸围大出的部分再按高度张开。
+ * 松量为 0 的贴身款保持原样，仍然逐点贴住实测截面。
+ */
+function shellRadius(
+  rig: BodyRig,
+  spec: GarmentSpec,
+  y: number,
+  theta: number,
+  girth: number,
+  outset: number,
+) {
+  const lm = rig.lm
+  const loose = looseness(spec)
+  const bodyR = rig.radiusAtTheta(y, theta)
+  // 只抹平胸线以下：领口、肩线本来就该贴身
+  const below = smooth((lm.chestY - y) / (0.09 * lm.H))
+  const chestR = rig.radiusAtTheta(lm.chestY, theta)
+  let r = lerp(bodyR, Math.max(bodyR, chestR), below * loose)
+  // 下摆外扩：成衣下摆围比胸围大出的部分，折算成半径按高度张开
+  const hemGrow = Math.max(0, spec.hem - spec.chest) / 100 / (2 * Math.PI)
+  if (hemGrow > 0) {
+    r += hemGrow * smooth((lm.hipY - y) / (0.26 * lm.H)) * loose
+  }
+  return r * girth + FABRIC_CLEARANCE + outset
+}
+
+/** 衣物截面半径：与 shellRadius 同一套轮廓，供口袋、纽扣、连衣裙上身取面 */
 function garmentRadius(rig: BodyRig, spec: GarmentSpec, y: number, outset = 0) {
   const lm = rig.lm
   const ease = spec.ease / 100 / (2 * Math.PI)
   const girth = girthScale(rig, spec)
-  const body = rig.radiusAt(y)
-  const baseRx = body.rx * girth + FABRIC_CLEARANCE + outset
-  const baseRz = body.rz * girth + FABRIC_CLEARANCE + outset
+  // 两个主方向各取一次壳半径，正好就是截面的半轴
+  const rx0 = shellRadius(rig, spec, y, Math.PI / 2, girth, outset)
+  const rz0 = shellRadius(rig, spec, y, 0, girth, outset)
   // 上衣要压在下装外面。松量小的上衣（真丝衬衫 4cm）单独靠 ease 盖不住宽松牛仔裤，
   // 所以腰线以下给一个与自身松量无关的最小垂坠量。
   const drapeEase = Math.max(ease, 0.02)
@@ -236,8 +279,8 @@ function garmentRadius(rig: BodyRig, spec: GarmentSpec, y: number, outset = 0) {
   const hangRx = lm.hipR.rx * girth + drapeEase + 0.03 + outset
   const hangRz = lm.hipR.rz * girth + drapeEase + 0.03 + outset
   return {
-    rx: lerp(baseRx, Math.max(baseRx, hangRx), belowWaist),
-    rz: lerp(baseRz, Math.max(baseRz, hangRz), belowWaist),
+    rx: lerp(rx0, Math.max(rx0, hangRx), belowWaist),
+    rz: lerp(rz0, Math.max(rz0, hangRz), belowWaist),
     ease,
   }
 }
@@ -372,8 +415,11 @@ function buildTop(
   // 档案尺码倍率：衣身按满倍率放大，肩宽与袖子各收一档，
   // 否则一个 oversize 卫衣会把肩头撑成两个球
   const girth = girthScale(rig, spec)
+  // 版型松量：大衣、oversize 卫衣在胸线以下不再跟着身体收腰
+  const loose = looseness(spec)
   const shoulderGirth = 1 + (girth - 1) * 0.55
-  const sleeveGirth = 1 + (girth - 1) * 0.65
+  // 宽松款的袖子也放一档，否则大衣是宽身配两条紧袖，一眼就能看出是"贴图"
+  const sleeveGirth = 1 + (girth - 1) * 0.65 + 0.06 * loose
 
   // 主筒身
   let prev: RingResult | null = null
@@ -382,7 +428,8 @@ function buildTop(
     const y = lerp(hemY, shoulderY, t)
     // 宽松款才张开。原先不分品类一律按 hipR + 5cm 张开，T恤下摆被撑成 A 字裙，
     // 66% 的面积离身体超过 1.6cm——这就是"白T像连衣裙"的直接原因。
-    const hang = fitted ? 0 : smooth((lm.waistY - y) / (0.16 * H)) * (0.02 + ease)
+    // 收腰部分已由 shellRadius 按松量处理，这里只留一点下摆的自然悬垂
+    const hang = fitted ? 0 : smooth((lm.waistY - y) / (0.16 * H)) * (0.003 + 0.01 * loose)
     const drape = smooth((lm.hipY - y) / (0.22 * H)) * 0.006
     // 下摆罗纹：最后 10% 行做环向沟槽调制
     const rib = details.ribbedHem && t > 0.9 ? 0.045 * smooth((t - 0.9) / 0.1) : 0
@@ -398,7 +445,7 @@ function buildTop(
       // 胸线以上把倍率平滑收到肩部倍率，否则肩圈会和筒身差出一截台阶
       const toShoulder = smooth(clamp((y - lm.chestY) / Math.max(lm.shoulderY - lm.chestY, 1e-3), 0, 1))
       const rowGirth = lerp(girth, shoulderGirth, toShoulder)
-      const r = rig.radiusAtTheta(y, theta) * rowGirth + FABRIC_CLEARANCE + outset + hang + quilt
+      const r = shellRadius(rig, spec, y, theta, rowGirth, outset) + hang + quilt
       const m =
         (1 + drape * Math.sin(theta * 7 + 0.6)) *
         (1 - rib * (0.5 + 0.5 * Math.cos(theta * 26)))
@@ -883,7 +930,17 @@ function buildDress(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
   // 吊带/短袖
   const sleeveLen = spec.sleeve / 100
   if (sleeveLen > 0.02) {
-    addSleeves(b, trim, rig, spec, ease, sleeveLen, false, outset, 1 + (girthScale(rig, spec) - 1) * 0.65)
+    addSleeves(
+      b,
+      trim,
+      rig,
+      spec,
+      ease,
+      sleeveLen,
+      false,
+      outset,
+      1 + (girthScale(rig, spec) - 1) * 0.65 + 0.06 * looseness(spec),
+    )
   }
 }
 
@@ -987,9 +1044,15 @@ function buildPants(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
       // 阔腿/工装裤：松量越大裤脚越放（spec.ease 5-6 的窄脚牛仔裤保持原样）。
       // 早先长裤一律按腿型收细，档案里的"高腰阔腿裤"渲染出来是直筒裤。
       const wide = isShorts ? 0 : smooth(clamp((spec.ease - 5) / 7, 0, 1))
+      // 直筒裤：膝下不再顺着小腿继续收细。只按腿型取点，直筒西裤、工装裤也会
+      // 渲染成紧身裤；这里按松量抬高膝下宽度的下限，小腿处留出裤管的空间。
+      const belowKnee = isShorts ? 0 : smooth((lm.kneeY - y) / (0.16 * H))
+      const kneeR = rig.legAt(lm.kneeY).rx
+      const baseW2 = lerp(baseW, Math.max(baseW, kneeR * (0.92 + 0.08 * wide)), belowKnee * 0.55)
+      const widthRatio = baseW2 / Math.max(baseW, 1e-6)
       const flare = isShorts ? 1 + 0.05 * st : 1 + 0.45 * wide * st
-      const rx = baseW * girth * flare + cl
-      const rz = leg.rz * girth * flare + cl
+      const rx = baseW2 * girth * flare + cl
+      const rz = leg.rz * girth * flare * widthRatio + cl
       const cx = sign * lerp(leg.cx, leg.cx * 0.94, st)
       const cz = leg.cz
       const kneePinch = isShorts
@@ -1146,7 +1209,7 @@ function addTorsoBand(
     const ring: number[] = []
     for (let i = 0; i < SEG; i++) {
       const theta = (i / SEG) * TWO_PI
-      ring.push(b.addVertex(torsoPoint(rig, y, theta, girth, outset, lift), 0, 0, rig.torsoWeights(y)))
+      ring.push(b.addVertex(torsoPoint(rig, spec, y, theta, girth, outset, lift), 0, 0, rig.torsoWeights(y)))
     }
     if (prev) b.bridge(prev, ring)
     prev = ring
@@ -1177,7 +1240,7 @@ function addVerticalStrip(
       const theta = (u - 0.5) * 2 * halfAngle
       const edge = 1 - Math.pow(Math.abs(u - 0.5) * 2, 3)
       ring.push(
-        b.addVertex(torsoPoint(rig, y, theta, girth, outset, lift * edge), 0, 0, rig.torsoWeights(y)),
+        b.addVertex(torsoPoint(rig, spec, y, theta, girth, outset, lift * edge), 0, 0, rig.torsoWeights(y)),
       )
     }
     if (prev) b.bridge(prev, ring, false)
@@ -1207,7 +1270,7 @@ function addLapels(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: numb
         const theta = sign * (0.1 + span * u)
         // 翻折边离身体更远：内侧 4mm，外沿 1.7cm，形成一道有厚度的折面
         const lift = 0.004 + 0.013 * smooth(u) * (1 - 0.3 * v)
-        ring.push(b.addVertex(torsoPoint(rig, y, theta, girth, outset, lift), 0, 0, rig.torsoWeights(y)))
+        ring.push(b.addVertex(torsoPoint(rig, spec, y, theta, girth, outset, lift), 0, 0, rig.torsoWeights(y)))
       }
       if (prev) b.bridge(prev, ring, false)
       prev = ring
@@ -1236,7 +1299,7 @@ function addZipper(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, hemY: number
   if (yBot >= yTop - 0.04 * H) return
   addVerticalStrip(b, rig, spec, yTop, yBot, 0.022, 0.004, outset)
   // 拉头：胸线上一小块金属板
-  const z = torsoPoint(rig, lm.chestY, 0, girth, outset, 0.016).z
+  const z = torsoPoint(rig, spec, lm.chestY, 0, girth, outset, 0.016).z
   const w = 0.016 * H
   const h = 0.026 * H
   let prev: number[] | null = null
@@ -1265,7 +1328,7 @@ function addBelt(
   const girth = girthScale(rig, spec)
   addTorsoBand(b, rig, spec, lm.waistY, 0.024 * H, 0.008, outset)
   // 带扣：正面一块金属方板
-  const z = torsoPoint(rig, lm.waistY, 0, girth, outset, 0.02).z
+  const z = torsoPoint(rig, spec, lm.waistY, 0, girth, outset, 0.02).z
   const w = 0.05 * H
   const h = 0.055 * H
   let prev: number[] | null = null
@@ -1302,7 +1365,7 @@ function addCollarPoints(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset
         const u = i / cols
         const theta = sign * lerp(0.12, span, u)
         const lift = 0.007 + 0.007 * smooth(u)
-        ring.push(b.addVertex(torsoPoint(rig, y, theta, girth, outset, lift), 0, 0, rig.torsoWeights(y)))
+        ring.push(b.addVertex(torsoPoint(rig, spec, y, theta, girth, outset, lift), 0, 0, rig.torsoWeights(y)))
       }
       if (prev) b.bridge(prev, ring, false)
       prev = ring
@@ -1323,7 +1386,7 @@ function addDrawstrings(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset:
     for (let j = 0; j <= 8; j++) {
       const v = j / 8
       const y = y0 - len * v
-      const z = torsoPoint(rig, y, 0, girth, outset, 0.01 + 0.004 * v).z
+      const z = torsoPoint(rig, spec, y, 0, girth, outset, 0.01 + 0.004 * v).z
       const x0 = sign * 0.032 * H
       const ring: number[] = []
       for (const dx of [-w, w]) {
@@ -1369,7 +1432,7 @@ function addKangarooPocket(
       // 边缘贴住衣身、中心略微鼓起，袋口下沿收进一点
       const edge = Math.sin(u * Math.PI)
       const bulge = 0.004 + 0.005 * edge * Math.sin(Math.min(1, v * 1.3) * Math.PI)
-      ring.push(b.addVertex(torsoPoint(rig, y, theta, girth, outset, bulge), 0, 0, rig.torsoWeights(y)))
+      ring.push(b.addVertex(torsoPoint(rig, spec, y, theta, girth, outset, bulge), 0, 0, rig.torsoWeights(y)))
     }
     if (prev) b.bridge(prev, ring, false)
     prev = ring
