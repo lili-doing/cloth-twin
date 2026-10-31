@@ -346,7 +346,8 @@ export class TwinViewer {
       // 否则会被横向推离衣身，腰带会"飘"出来
       if (g.userData.noCloth) continue
       // 基础层按品类单独定动态强度：黑短裤 = 0（整件不挂物理，保持生成时的
-      // 贴体位形），白短袖 = 0.35（只留余量呼吸感）。外衣一律 1。
+      // 贴体位形），白短袖 = 0.35（只留余量呼吸感）。外衣一律 1，
+      // 面料之间的差别（摆幅/频率/阻尼/刚度）由 ClothSim 的 FABRIC_STYLE 决定。
       const flutter = spec.isBase ? (BASE_FLUTTER[spec.category] ?? 0.35) : 1
       if (flutter <= 0) continue
       this.sims.push(new ClothSim(g, this.model, this.rig, this.physics, spec.material, flutter))

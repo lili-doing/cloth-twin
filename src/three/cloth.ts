@@ -9,21 +9,27 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 const STEP = 1 / 60
 
 /**
- * 面料动态风格。物理只负责"形态表达"，不改变版型：
- * - 轻飘面料（真丝）摆幅大、回弹快
- * - 厚重面料（毛呢/丹宁）摆幅小、稳
+ * 面料动态风格。物理只负责"形态表达"，不改变版型。
+ *
+ * - wind：风力加速度幅值
+ * - rate：摆动频率倍率（真丝抖得快，皮革慢慢晃）
+ * - swing：位移上限倍率（决定这件衣服"能飘多远"）
+ * - damp：速度保留比例。越大越不容易停下——轻薄料会持续抖，
+ *   厚重料一两下就定住，所以真丝 0.985、皮革 0.945（注意是反的：
+ *   原先写成真丝阻尼低，等于把"轻飘"做成了"立刻停住"）
+ * - stiff：边约束刚度（面料抗拉伸）
  */
 const FABRIC_STYLE: Record<
   MaterialKind,
-  { wind: number; damp: number; stiff: number }
+  { wind: number; rate: number; swing: number; damp: number; stiff: number }
 > = {
-  silk: { wind: 0.8, damp: 0.958, stiff: 0.5 },
-  polyester: { wind: 0.6, damp: 0.97, stiff: 0.62 },
-  cotton: { wind: 0.5, damp: 0.976, stiff: 0.72 },
-  blend: { wind: 0.55, damp: 0.974, stiff: 0.68 },
-  wool: { wind: 0.36, damp: 0.985, stiff: 0.88 },
-  denim: { wind: 0.3, damp: 0.988, stiff: 0.94 },
-  leather: { wind: 0.26, damp: 0.99, stiff: 1 },
+  silk: { wind: 1.0, rate: 1.4, swing: 1.25, damp: 0.985, stiff: 0.5 },
+  polyester: { wind: 0.85, rate: 1.15, swing: 1.0, damp: 0.978, stiff: 0.62 },
+  cotton: { wind: 0.62, rate: 1.0, swing: 0.75, damp: 0.97, stiff: 0.72 },
+  blend: { wind: 0.66, rate: 0.96, swing: 0.8, damp: 0.972, stiff: 0.68 },
+  wool: { wind: 0.4, rate: 0.78, swing: 0.45, damp: 0.962, stiff: 0.88 },
+  denim: { wind: 0.32, rate: 0.7, swing: 0.3, damp: 0.955, stiff: 0.94 },
+  leather: { wind: 0.24, rate: 0.64, swing: 0.18, damp: 0.945, stiff: 1 },
 }
 
 /**
@@ -258,15 +264,20 @@ export class ClothSim {
     // flutter 越小 → 风更弱、回中更硬、位移上限更低，三条一起收才是"不飘"，
     // 只压风会把摆幅换成"慢慢飘过去不回来"的漂移。
     const fl = clamp(this.flutter, 0, 1)
-    const windAmp = (full ? this.style.wind : this.style.wind * 0.5) * fl
+    // 面料自身的摆幅与频率也要进物理：只改阻尼和刚度的话，真丝和皮革的
+    // 位移上限都是同一个 5cm、抖的是同一组正弦，看起来就是"所有衣服一样飘"。
+    const swing = this.style.swing
+    const rate = this.style.rate
+    const windAmp = (full ? this.style.wind : this.style.wind * 0.5) * fl * swing
     const wx =
-      (Math.sin(this.time * 1.15) * 0.6 + Math.sin(this.time * 2.31 + 1.7) * 0.4) * windAmp
-    const wz = Math.cos(this.time * 0.92 + 0.5) * 0.5 * windAmp
+      (Math.sin(this.time * 1.15 * rate) * 0.6 + Math.sin(this.time * 2.31 * rate + 1.7) * 0.4) *
+      windAmp
+    const wz = Math.cos(this.time * 0.92 * rate + 0.5) * 0.5 * windAmp
     const damping = this.style.damp
     const springXZ = (full ? 0.05 : 0.1) / Math.max(0.3, fl)
     // y 强锚定：衣长由版型决定，物理不允许改变长度
     const springY = 0.45
-    const maxOffXZ = (full ? 0.075 : 0.05) * fl
+    const maxOffXZ = (full ? 0.075 : 0.05) * fl * swing
     const maxOffY = 0.022
     // 朝身体方向只允许 3mm：版型最小松量是面料间隙 4mm，再往里就穿模了
     const maxInXZ = 0.003
