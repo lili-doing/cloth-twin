@@ -224,11 +224,12 @@ export const useStore = create<AppState>()(
     }),
     {
       name: 'clothtwin-v1',
-      version: 4,
+      version: 5,
       storage: createJSONStorage(() => idbStorage),
       // v2：新增连衣裙/外套品类，把对应种子衣物合并进已有档案（按 id 查重）
       // v3：引入分层渲染，基础贴身服饰成为可穿脱的衣橱条目，老档案补上
       // v4：新增毛衣品类与男女装种子库（风衣/冲锋衣/西装等），按 id 查重合并
+      // v5：种子衣物补充写实封面照，仅在该衣物还没有照片时回填
       migrate: (persisted, version) => {
         if (!persisted || typeof persisted !== 'object') return persisted
         let next = persisted as Partial<Pick<AppState, 'garments' | 'tryOnIds'>>
@@ -246,6 +247,17 @@ export const useStore = create<AppState>()(
           const have = new Set((next.garments ?? []).map((g) => g.id))
           const added = seedGarments().filter((g) => !have.has(g.id))
           next = { ...next, garments: [...(next.garments ?? []), ...added] }
+        }
+        if (version < 5) {
+          const covers = new Map(seedGarments().map((g) => [g.id, g.photos]))
+          next = {
+            ...next,
+            garments: (next.garments ?? []).map((g) =>
+              g.photos.length === 0 && covers.has(g.id)
+                ? { ...g, photos: covers.get(g.id) ?? [] }
+                : g,
+            ),
+          }
         }
         return next
       },

@@ -21,11 +21,20 @@ export function GarmentCard({
     <>
       <div
         className={cn(
-          'relative flex items-center justify-center rounded-xl bg-studio/70',
+          'relative flex items-center justify-center overflow-hidden rounded-xl bg-studio/70',
           compact ? 'h-[132px]' : 'h-[172px]',
         )}
       >
-        <GarmentFlat spec={garment.spec} size={compact ? 92 : 118} />
+        {garment.photos.length > 0 ? (
+          <img
+            src={garment.photos[0]}
+            alt={garment.name}
+            loading="lazy"
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+        ) : (
+          <GarmentFlat spec={garment.spec} size={compact ? 92 : 118} />
+        )}
         <div className="absolute right-2 top-2">
           <HealthRing score={garment.healthScore} size={compact ? 34 : 40} />
         </div>
