@@ -279,8 +279,12 @@ export class ClothSim {
     const springY = 0.45
     const maxOffXZ = (full ? 0.075 : 0.05) * fl * swing
     const maxOffY = 0.022
-    // 朝身体方向只允许 3mm：版型最小松量是面料间隙 4mm，再往里就穿模了
-    const maxInXZ = 0.003
+    // 朝身体方向的位移要单独收紧。
+    //
+    // xz 上限是"离体"和"贴体"两个方向共用的。布料生成时已经落在身体表面
+    // 外 4mm（FABRIC_CLEARANCE），所以往里只留 1.5mm 的数值抖动余量：
+    // 物理永远不能把布面推进身体里，也就不会出现"身体跑到衣服外边"。
+    const maxInXZ = 0.0015
 
     for (let s = 0; s < this.simIdx.length; s++) {
       const gi = this.simIdx[s]

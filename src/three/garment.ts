@@ -234,11 +234,14 @@ function looseness(spec: GarmentSpec) {
 /**
  * 衣身壳半径（米，沿 θ 方向从中轴量到布面）。
  *
- * 原先生成时每个高度都乘同一个尺码倍率、逐点照抄人体截面：腰和髋的每一处
- * 凹陷都原样出现在衣服上，一件 ease 18cm 的大衣穿起来仍然掐着腰，看起来就是
- * "所有衣服都是紧身衣"。这里按松量在胸线以下把人体的收腰抹平——宽松款的截面
- * 宽度改由胸围决定，不再随腰、髋起伏；成衣下摆比胸围大出的部分再按高度张开。
- * 松量为 0 的贴身款保持原样，仍然逐点贴住实测截面。
+ * 衣服是软的：它会顺着人体的起伏走，但不会把腰窝勒出来。
+ * 早先每个高度都乘同一个尺码倍率、逐点照抄人体截面，腰和髋的每一处凹陷
+ * 都原样出现在衣服上，一件 ease 18cm 的大衣穿起来仍然掐着腰；
+ * 上一版又矫枉过正，把它拉成了上下等宽的直筒（硬邦邦的壳）。
+ *
+ * 现在按松量把人体截面做「低频平滑」：取上下 ±5cm 的平均半径当中轴，
+ * 腰窝只收一点点、髋部仍顺着撑开，宽松款也不会变成圆柱。
+ * 无论如何 `max(bodyR, ...)` 保证布面永远在真实身体外面，不会出现穿模。
  */
 function shellRadius(
   rig: BodyRig,
@@ -251,15 +254,19 @@ function shellRadius(
   const lm = rig.lm
   const loose = looseness(spec)
   const bodyR = rig.radiusAtTheta(y, theta)
-  // 只抹平胸线以下：领口、肩线本来就该贴身
+  // 只平滑胸线以下：领口、肩线本来就该贴身
   const below = smooth((lm.chestY - y) / (0.09 * lm.H))
-  const chestR = rig.radiusAtTheta(lm.chestY, theta)
-  let r = lerp(bodyR, Math.max(bodyR, chestR), below * loose)
+  // 上下 5cm 的滑动平均 = 布面在自身张力下"跨过"腰窝的走向
+  const win = 0.05 * lm.H
+  let softR = 0
+  for (let k = -2; k <= 2; k++) {
+    softR += rig.radiusAtTheta(clamp(y + k * win * 0.5, lm.crotchY, lm.neckY), theta)
+  }
+  softR /= 5
   // 下摆外扩：成衣下摆围比胸围大出的部分，折算成半径按高度张开
   const hemGrow = Math.max(0, spec.hem - spec.chest) / 100 / (2 * Math.PI)
-  if (hemGrow > 0) {
-    r += hemGrow * smooth((lm.hipY - y) / (0.26 * lm.H)) * loose
-  }
+  const flare = hemGrow > 0 ? hemGrow * smooth((lm.hipY - y) / (0.26 * lm.H)) : 0
+  const r = lerp(bodyR, Math.max(bodyR, softR + flare), below * loose)
   return r * girth + FABRIC_CLEARANCE + outset
 }
 
@@ -1051,19 +1058,27 @@ function buildPants(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
       const baseW2 = lerp(baseW, Math.max(baseW, kneeR * (0.92 + 0.08 * wide)), belowKnee * 0.55)
       const widthRatio = baseW2 / Math.max(baseW, 1e-6)
       const flare = isShorts ? 1 + 0.05 * st : 1 + 0.45 * wide * st
-      const rx = baseW2 * girth * flare + cl
-      const rz = leg.rz * girth * flare * widthRatio + cl
       const cx = sign * lerp(leg.cx, leg.cx * 0.94, st)
       const cz = leg.cz
+      // 硬下限：布面无论如何不能窄于大腿本身（和 shellRadius 里的 max(bodyR, …) 同理）。
+      // 上面的 nearCrotch 为了不翻出"裙边"会把腿管外侧夹到髋轮廓以内，
+      // 尺码偏小时就夹到比大腿还窄，肉正好从裤管外侧顶出来（实测余量 0mm）。
+      // 腿管中心还比大腿中心内收了 6%，这段内收也要补回来。
+      const legFloor = leg.rx + cl + Math.max(0, leg.cx - Math.abs(cx))
+      const rx = Math.max(baseW2 * girth * flare + cl, legFloor)
+      const rz = Math.max(leg.rz * girth * flare * widthRatio + cl, leg.rz + cl)
       const kneePinch = isShorts
         ? 0
         : Math.exp(-Math.pow((y - lm.kneeY) / (0.06 * H), 2)) * 0.04
       const points: THREE.Vector3[] = []
+      // 膝线微收是"裤型"的一部分，但不能收到比腿还窄，否则膝盖顶出来
+      const m = 1 - kneePinch
+      const rxA = Math.max(rx * m, leg.rx + cl)
+      const rzA = Math.max(rz * m, leg.rz + cl)
       for (let i = 0; i < SEG; i++) {
         const theta = (i / SEG) * Math.PI * 2
-        const m = 1 - kneePinch
         points.push(
-          new THREE.Vector3(cx + Math.sin(theta) * rx * m, y, cz + Math.cos(theta) * rz * m),
+          new THREE.Vector3(cx + Math.sin(theta) * rxA, y, cz + Math.cos(theta) * rzA),
         )
       }
       const weights = pantsWeights(rig, y, side, waistY, hemY)
