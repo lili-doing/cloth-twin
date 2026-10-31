@@ -39,7 +39,11 @@ export function baseWearSpecs(body: BodyParams): GarmentSpec[] {
   const top: GarmentSpec = {
     ...common,
     category: 'tee',
-    length: 52,
+    // 衣长 46 而不是 52：52 的下摆在 88.4cm，正好压在大腿根两条裤腿的顶端
+    // （短裤腿管从 88.0cm 起往上插进髋筒）。髋筒在裆前只有 5cm 半径，
+    // 腿管顶端前缘却到 9.6cm——白 T 下摆从这两块黑裤腿前面切过去，
+    // 渲染出来就是下摆两侧各一团黑色锯齿。下摆抬到 95.4cm 就整体在上面了。
+    length: 46,
     sleeve: 17,
     collar: 'crew',
     color: TOP_COLOR,

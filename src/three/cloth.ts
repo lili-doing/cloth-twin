@@ -129,7 +129,7 @@ export class ClothSim {
     this.selectVertices()
   }
 
-  /** 选参与顶点：hem 取腰线以下且不属于手臂链的区域（裙摆/衣摆），full 取全部 */
+  /** 选参与顶点：hem 只取下摆一圈（裙摆/裤脚/衣摆），full 取全部 */
   private selectVertices() {
     const geo = this.mesh.geometry
     const skinIdx = geo.getAttribute('skinIndex') as THREE.BufferAttribute
@@ -137,10 +137,21 @@ export class ClothSim {
     const pos = this.posAttr
     const lm = this.rig.lm
 
+    // hem 模式只模拟下摆这一圈。早先取「腰线以下全部」，
+    // 髋部/裤腰都在摆动，位移上限 5cm 直接把裤腰推进白 T 里面——
+    // 渲染出来就是腰胯上一片白色斑驳，以及看起来像灯笼裤的鼓包。
+    // 真实的物理也如此：裤腰被腰头箍住，会动的只有垂下来的下摆。
+    if (this.mode === 'hem') geo.computeBoundingBox()
+    const bbox = geo.boundingBox
+    const hemTop =
+      this.mode === 'hem' && bbox
+        ? bbox.min.y + Math.min(0.16 * (bbox.max.y - bbox.min.y), 0.2 * lm.H)
+        : 0
+
     for (let i = 0; i < pos.count; i++) {
       if (this.mode === 'hem') {
         // 几何判据比权重判据可靠：裙子权重是常量，腰部 hips 占比不保证够高
-        if (pos.getY(i) > lm.waistY + 0.02) continue
+        if (pos.getY(i) > hemTop) continue
         let best = 0
         let bestW = -1
         for (let k = 0; k < 4; k++) {
@@ -168,20 +179,11 @@ export class ClothSim {
         this.mainBone.push(best)
       }
     }
-
-    // 锁定带：肩部以上永远跟随蒙皮；hem 模式把参与区顶部锁住防崩边
-    if (this.mode === 'full') {
-      this.locked = this.simIdx.map((i) => {
-        const y = pos.getY(i)
-        return y > lm.shoulderY - 0.03 || y > lm.waistY + 0.015
-      })
-    } else {
-      let maxY = -Infinity
-      for (const i of this.simIdx) maxY = Math.max(maxY, pos.getY(i))
-      const band = maxY - 0.035
-      this.locked = this.simIdx.map((i) => pos.getY(i) > band)
-    }
-
+    // 锁定带：full 模式把肩部以上和腰线以上钉住防崩边；hem 只锁摆动区的上沿
+    this.locked =
+      this.mode === 'full'
+        ? this.simIdx.map((i) => pos.getY(i) > lm.shoulderY - 0.03 || pos.getY(i) > lm.waistY + 0.015)
+        : this.simIdx.map((i) => pos.getY(i) > hemTop - 0.035)
     this.extractEdges()
   }
 
@@ -443,11 +445,16 @@ export class ClothSim {
    */
   private resolveBody(i3: number, lm: BodyRig['lm']) {
     const y = this.pos[i3 + 1]
-    if (y > lm.crotchY + 0.02) {
-      this.pushOutRadial(i3, clamp(y, lm.crotchY, lm.neckY))
+    // 分界用【真实裆点】而不是髋关节高度。髋关节在 92.8cm，真实裆点在 84.55cm，
+    // 差 8cm——这一段身体还是一整块（臀、髋），不是两条独立的腿。
+    // 原先按髋关节分界，白 T 的下摆（88.4cm，真实裆点上方 4cm）也被当成腿区，
+    // 交给两根"半径 11.5cm"的通用大腿圆柱去碰撞；圆柱比真实大腿（7.7cm）粗 3.8cm，
+    // 下摆整圈被撑到直径 43cm，渲染出来就是胯上一块白色横台。
+    if (y > lm.perineumY) {
+      this.pushOutRadial(i3, clamp(y, lm.perineumY, lm.neckY))
       return
     }
-    if (y < lm.crotchY - 0.45) return
+    if (y < lm.perineumY - 0.45) return
 
     const H = lm.H
     const build = this.rig.params.build
@@ -458,11 +465,10 @@ export class ClothSim {
     let fixX = 0
     let fixZ = 0
 
-    // 髋/臀这一带（真实裆点以上）身体还是"一整块"，不是两条独立的腿：
-    // 臀部最外到 z=-14cm，而两根大腿圆柱在正后方只到 -13cm，且 x=0 处
-    // 落在两柱的空隙里——白T下摆正在这一段（88.5cm），被吹进去就露肉。
-    // 所以这一段先用实测轮廓兜一遍，再交给腿部圆柱（圆柱负责走路时跟随）。
-    if (y > lm.perineumY - 0.03) this.pushOutRadial(i3, clamp(y, lm.perineumY, lm.crotchY))
+    // 裆点上下这一小段（两腿刚分开）仍按整块兜一遍：
+    // 两根大腿圆柱在正后方只到 -13cm，且 x=0 处落在两柱的空隙里，
+    // 布料被吹进去就会在两腿之间露出肉。
+    if (y > lm.perineumY - 0.03) this.pushOutRadial(i3, lm.perineumY)
 
     for (let k = 0; k < 2; k++) {
       const idx = this.thighIdx[k]

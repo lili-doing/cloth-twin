@@ -162,7 +162,7 @@ function makeRing(
  * 与身体胸围的差。早先这里用 0.014（1.4cm/侧），会让椭圆周长凭空多出约
  * 8.8cm：界面报告 106cm 的胸围，网格实际是 114cm，相当于虚报了一个尺码。
  */
-const FABRIC_CLEARANCE = 0.004
+export const FABRIC_CLEARANCE = 0.004
 
 /**
  * 层间外扩量（米，半径方向）。
@@ -170,21 +170,18 @@ const FABRIC_CLEARANCE = 0.004
  * 同一具身体上叠穿时，外层必须比内层大出这么多，否则内层会从外层里顶出来——
  * 深色内衣/基础短裤从浅色外衣里冒出来，就是用户看到的"黑色穿模"。
  *
- * 逐层加一次，由 viewer 按"身上有几层"算好传进来（见 viewer 的 layerOutsets）。
- * 不做成全局常量，是因为只有真的叠穿时才需要外扩：只穿一件的时候
- * 凭空外扩 8mm 会让衣服看起来是浮在身上的。
- */
-export const LAYER_OUTSET = 0.014
-
-/**
- * 基础层内部的分层间隙（米，半径方向）。
+ * 注意不能只用一个固定常量：每件衣服的围度倍率不同，白 T 比西裤大 4 个百分点，
+ * 在人体最宽处是 6mm，到了腰腹只剩 1-2mm。两件围度接近时会几乎共面，
+ * 光栅化时谁在前看运气，渲染成腰上一圈白色锯齿。
+ * 所以 viewer 按【外层布面 ≥ 内层布面 + LAYER_GAP】逐层累加，
+ * 用叠穿重叠区里人体最薄截面的半径折算成每层的 outset（见 viewer 的 rebuildGarments）。
  *
- * 基础白短袖是穿在基础黑短裤外面的，但两件都标了 isBase，原先拿同一个
- * outset=0 去生成，于是在腰腹重叠区两个面几乎共面——光栅化时谁在前看运气，
- * 渲染出来就是腰上一圈锯齿状的黑洞（深色短裤从白 T 里透出来）。
- * 这里给基础层内部也排个序：下装 0、上装 1，逐层加这么多。
+ * 取 12mm 而不是贴身间隙的量级：下装的松量是"整段加常量"（cl 里换算成半径），
+ * 上衣的松量是"按人体半径成比例放大"，在裆前这种只有 4~5cm 半径的薄截面上，
+ * 成比例放大只能多出 2mm，常量松量却有 9.5mm——外层会反过来落进内层里面。
+ * 12mm 保证这一处也稳稳盖住，同时厚度在腰腹只有 1.8cm，肉眼仍是合体。
  */
-export const BASE_LAYER_STEP = 0.008
+export const LAYER_GAP = 0.012
 
 /** 人体某高度的围度（椭圆周长近似 π(rx+rz)，圆截面时精确） */
 function bodyGirth(rig: BodyRig, y: number) {
@@ -201,23 +198,24 @@ function bodyGirth(rig: BodyRig, y: number) {
  * 的下限——基础贴身服饰的 chest 等于人体实测，倍率仍在 1 以上，不会切进身体。
  */
 export function girthScale(rig: BodyRig, spec: GarmentSpec): number {
-  const lm = rig.lm
-  const ease = spec.ease / 100 / (2 * Math.PI)
-  const ratioAt = (y: number, circumference: number) => {
-    const body = rig.radiusAt(y)
-    const mean = (body.rx + body.rz) / 2
-    if (mean <= 1e-6) return 1
-    // 成衣围度折算成等效圆半径，再与「人体半径 + 松量」取大：
-    // 偏小的尺码（S 裙腰 66cm < 人体 76cm）贴着身体走，而不是切进去
-    const target = Math.max(circumference / 100 / (2 * Math.PI), mean + ease)
-    return target / mean
+  const p = rig.params
+  // 对照基准是【人体参数围度】而不是网格实测半径。
+  // 人体网格是同一件资产做的统一缩放，胸围折算只有约 81cm，而参数写着 92cm；
+  // 早先拿成衣围度和实测半径比，每件衣服都被当成"比人体大 11cm"，
+  // 整体放大 10~15%——白 T 下摆凸成一条白色翻边、大衣肩下撑成罩袍，都源于此。
+  // 人体参数才是档案尺码的对照基准，网格半径只负责形状。
+  const ratioCm = (bodyCm: number, garmentCm: number, withEase: boolean) => {
+    const body = Math.max(bodyCm, 1)
+    const target = Math.max(garmentCm, body + (withEase ? spec.ease : 0))
+    return target / body
   }
   const isBottom = spec.category === 'pants' || spec.category === 'shorts' || spec.category === 'skirt'
-  // 下装的腰围、臀围各自和人体同高度的围度比，不能拿臀围去和腰围比
-  // （那样每条裤子都会被当成"比腰围大 30cm"而整体放大）
+  // 下装的腰围、臀围各自和人体同部位比，取大值：
+  // 只取腰围，臀围大的裤型会被髋部顶住；只取臀围，腰头又会松出一圈。
+  // 下装不带 ease——髋筒/腿管的 cl 里已经单独加了 ease，再算一次就是双重松量。
   const ratio = isBottom
-    ? Math.max(ratioAt(lm.waistY, spec.waist), ratioAt(lm.hipY, spec.hip))
-    : ratioAt(lm.chestY, spec.chest)
+    ? Math.max(ratioCm(p.waist, spec.waist, false), ratioCm(p.hip, spec.hip, false))
+    : ratioCm(p.chest, spec.chest, true)
   return clamp(ratio, 1, 1.6)
 }
 
@@ -253,7 +251,25 @@ function shellRadius(
 ) {
   const lm = rig.lm
   const loose = looseness(spec)
-  const bodyR = rig.radiusAtTheta(y, theta)
+  // 裆点以下的人体是两条腿，既不能直接照抄两腿凸包（正前方只有 3~4cm，
+  // 衣摆会顺着凹口扎进两腿之间，黑短裤从下摆正面翻出来），
+  // 也不能只照抄髋线轮廓（大腿外侧比骨盆宽 1.5cm，下摆会切进大腿）。
+  // 两者取大：跨过两腿之间的凹口，同时始终比大腿宽。
+  // 分界用【真实裆点】而不是髋关节：髋关节在 92.8cm、真实裆点在 84.6cm，
+  // 中间这 8cm 人体仍是一整块，正侧向轮廓是连续收窄的。
+  // 原先按髋关节分界，白 T 的下摆（88cm 上下）也被算进腿区，
+  // 取到的是"大腿椭圆外缘 + 髋线"，侧向半径被撑到 17.6cm，
+  // 比外面 A 字裙的同高度（17.2cm）还宽，裙侧就露出一块白色。
+  let bodyR = rig.radiusAtTheta(y, theta)
+  if (y < lm.perineumY) {
+    const hipR = rig.radiusAtTheta(lm.crotchY, theta)
+    const leg = rig.legAt(y)
+    const thighR = Math.hypot(
+      leg.cx + Math.sin(theta) * leg.rx,
+      leg.cz + Math.cos(theta) * leg.rz,
+    )
+    bodyR = Math.max(hipR, thighR)
+  }
   // 只平滑胸线以下：领口、肩线本来就该贴身
   const below = smooth((lm.chestY - y) / (0.09 * lm.H))
   // 上下 5cm 的滑动平均 = 布面在自身张力下"跨过"腰窝的走向
@@ -322,6 +338,30 @@ function hemRadius(
 }
 
 /**
+ * 裙面在某个方向上的实际半径：椭圆展开 + 逐角度人体下限。
+ *
+ * 只按 rx/rz 两个半轴拼椭圆是不够的：裆点以下身体是两条大腿，
+ * 侧向 16.6cm、正前向只有 3cm 左右，椭圆在 ±45° 这些斜向只有约 13.9cm，
+ * 比人体（约 16cm）还窄——里面的黑短裤就从裙腰两侧的斜向顶出来，
+ * 渲染成两条对称的黑色月牙。下限必须逐角度取，布面才始终在身体外面。
+ */
+function hemSurfaceR(
+  rig: BodyRig,
+  y: number,
+  theta: number,
+  ease: number,
+  outset: number,
+  rx: number,
+  rz: number,
+  mul = 1,
+) {
+  const s = Math.sin(theta)
+  const c = Math.cos(theta)
+  const ell = 1 / Math.hypot(s / (rx || 1e-5), c / (rz || 1e-5))
+  return Math.max(ell * mul, rig.radiusAtTheta(y, theta) + ease + FABRIC_CLEARANCE + outset)
+}
+
+/**
  * 建造一件衣物。返回 [主网格, ...细节网格]——纽扣这类需要独立材质的细节
  * 会生成跟随同一骨架的附加网格，渲染层把它们一并加入场景。
  */
@@ -329,7 +369,7 @@ export function buildGarment(
   rig: BodyRig,
   spec: GarmentSpec,
   material: THREE.Material,
-  /** 层间外扩：身上有内层时由 viewer 传入 LAYER_OUTSET，单件时为 0 */
+  /** 层间外扩：由 viewer 按叠穿顺序算出，保证外层布面裹住内层，单件时为 0 */
   outset = 0,
 ): THREE.SkinnedMesh[] {
   // 主网格只有一种面料材质；结构件（腰带/门襟/领尖/拉链/带扣）用独立网格 +
@@ -857,22 +897,19 @@ function buildDress(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
   // 主筒身：肩到腰走上衣轮廓，腰以下展开为裙摆
   const rows = 34
   let prev: RingResult | null = null
+  // 上身要按【逐角度】壳半径取点，不能只取左右/前后两个半轴拼一个椭圆：
+  // 乳房在 40° 方位比"胸宽 + 胸厚"围出的椭圆凸出 1~2cm，
+  // 贴身的白 T 就从连衣裙胸前顶出两块白斑（试穿图上像贴了两块圆贴片）。
+  const girth = girthScale(rig, spec)
   for (let j = 0; j <= rows; j++) {
     const t = j / rows
     const y = lerp(hemY, shoulderY, t)
     const points: THREE.Vector3[] = []
-    let rx: number
-    let rz: number
-    if (y > waistY) {
-      const r = garmentRadius(rig, spec, y, outset)
-      rx = r.rx
-      rz = r.rz
-    } else {
+    let skirt: { rx: number; rz: number } | null = null
+    if (y <= waistY) {
       const ts = clamp((waistY - y) / (waistY - hemY || 1), 0, 1)
       const spread = Math.pow(ts, 0.9)
-      const r = hemRadius(rig, y, ease, outset, lerp(lm.waistR.rx, hemR, spread), lerp(lm.waistR.rz, hemR * 0.86, spread))
-      rx = r.rx
-      rz = r.rz
+      skirt = hemRadius(rig, y, ease, outset, lerp(lm.waistR.rx, hemR, spread), lerp(lm.waistR.rz, hemR * 0.86, spread))
     }
     const pleatAmp = pleats > 0 ? 0.065 * smooth(clamp((waistY - y) / (0.12 * H), 0, 1)) : 0
     for (let i = 0; i < SEG; i++) {
@@ -882,7 +919,13 @@ function buildDress(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
       const wave = Math.cos(theta * pleats)
       const knife = wave >= 0 ? Math.pow(wave, 0.55) : -Math.pow(-wave, 0.55)
       const m = 1 + pleatAmp * knife
-      points.push(new THREE.Vector3(Math.sin(theta) * rx * m, y, Math.cos(theta) * rz * m))
+      if (skirt) {
+        const rad = hemSurfaceR(rig, y, theta, ease, outset, skirt.rx, skirt.rz, m)
+        points.push(new THREE.Vector3(Math.sin(theta) * rad, y, Math.cos(theta) * rad))
+      } else {
+        const r = shellRadius(rig, spec, y, theta, girth, outset)
+        points.push(new THREE.Vector3(Math.sin(theta) * r, y, Math.cos(theta) * r))
+      }
     }
     const ring = makeRing(b, points, weightAt(y), t)
     if (prev) b.bridge(prev.indices, ring.indices)
@@ -979,23 +1022,55 @@ function buildPants(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
 
   // ---- 髋部：单筒，从腰到分腿点 ----
   const hipRows = 12
-  const hipBottom = hasLegs ? split - 0.02 * H : hemY
-  let prev: RingResult | null = null
-  let hipFirst: RingResult | null = null
-  for (let j = 0; j <= hipRows; j++) {
-    const t = j / hipRows
-    const y = lerp(waistY, hipBottom, t)
+  // 髋筒必须正好收在分腿点，不能提前 2cm 结束：
+  // 提前结束会在髋筒与裤腿之间留下一条 3.5cm 的环向空隙（正面看就是
+  // 腰胯一圈皮肤带），而且那一圈还落在"两腿已经分开"的高度上，
+  // 用单团块的人体轮廓取点会折出一片尖刺翻边。
+  const hipBottom = hasLegs ? split : hemY
+  const cl = ease + FABRIC_CLEARANCE + outset
+  // 裤腿顶端的外缘（裆点高度）。髋筒下沿要张到这个宽度，否则两条裤腿
+  // 会从髋筒两侧探出去，形成一圈台阶（看着像短裤外面又套了一条长裤）。
+  // 只取裆点这一个值、全程不变：legAt 在裆点以上没有意义（那里返回的是
+  // 整段骨盆截面，rx 能到 19cm），若按高度逐个取，髋筒会被撑成 60cm 宽的裙摆。
+  const legW0 = rig.legAt(split - 0.02 * H)
+  const outerBody0 = rig.bodyRadiusAt(split, Math.PI / 2)
+  const nearCrotch0 = Math.min(legW0.rx, Math.max(0.02, outerBody0 - legW0.cx))
+  const legTopOuter = legW0.cx + Math.max(nearCrotch0 * girth + cl, legW0.rx + cl)
+  // 髋筒的截面半径。髋筒本体和腰头带都按这一个函数取点：
+  // 腰头若沿用「腰口那一圈」的固定半径往下长，腰线以下身体收窄时它会
+  // 悬在衣服外面 1cm（白 T 恤上那条黑带就是这么来的）。
+  const hipSurface = (y: number, theta: number) => {
+    const t = clamp((waistY - y) / (waistY - hipBottom || 1), 0, 1)
+    const body = rig.bodyRadiusAt(y, theta)
     // 直接用实测轮廓。原先这里用「参数 hipR 的保底半径」防止臀部穿模，
     // 但 hipR 是用户 hip 参数（94cm）算的椭圆，比资产实测的腰/髋截面大 2.5cm，
     // 于是短裤腰口被撑到比贴身 T 恤还宽，深色短裤就从 T 恤里翻出来
     // （渲染图里腰上一圈锯齿状黑洞就是这个）。实测轮廓本身已经含臀部外凸，
     // 保底不再需要。
+    //
+    // 最下面几圈要收回到「贴身 + 间隙」：裤腿在裆点的前后缘就是这个位置，
+    // 髋筒若还按尺码倍率停在 12% 外，它的下沿会在臀部后面探出 3cm，
+    // 侧视能看见一片尖角（像裤腰外面翻出来一圈裙边）。
+    const nearCrotchHip = smooth((t - 0.72) / 0.28)
+    const tight = body + FABRIC_CLEARANCE + outset
+    const loose = body * girth + FABRIC_CLEARANCE + outset
+    const base = lerp(loose, tight, nearCrotchHip)
+    // 髋筒下沿要和裤腿对齐。裤腿最细处也是「大腿半径 + 间隙」，
+    // 它比同一高度的人体单团块截面还要宽出 2cm 左右；髋筒若只按单团块取点，
+    // 裆部就会形成一圈台阶——渲染出来像一条短裤外面又套了一条长裤。
+    // 这里只在下半段把两侧按裤腿外缘补齐。
+    const side = Math.sin(theta) ** 2 * smooth(clamp((t - 0.6) / 0.4, 0, 1)) ** 2
+    return base + Math.max(0, legTopOuter - base) * side
+  }
+  let prev: RingResult | null = null
+  let hipFirst: RingResult | null = null
+  for (let j = 0; j <= hipRows; j++) {
+    const t = j / hipRows
+    const y = lerp(waistY, hipBottom, t)
     const points: THREE.Vector3[] = []
     for (let i = 0; i < SEG; i++) {
       const theta = (i / SEG) * Math.PI * 2
-      // 髋筒只到裆部附近，那里身体还是单一团块，用实测轮廓即可。
-      // 不加"分腿点以下的椭圆过渡"——那会把髋筒前片撑成裙摆。
-      const r = rig.bodyRadiusAt(y, theta) * girth + FABRIC_CLEARANCE + outset
+      const r = hipSurface(y, theta)
       points.push(new THREE.Vector3(Math.sin(theta) * r, y, Math.cos(theta) * r))
     }
     const ring = makeRing(b, points, rig.torsoWeights(y), t)
@@ -1004,21 +1079,27 @@ function buildPants(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
     prev = ring
   }
   if (hipFirst) b.cap(hipFirst.indices, rig.torsoWeights(waistY))
-  if (prev) b.cap(prev.indices, rig.torsoWeights(hipBottom), true)
+  // 裤腰以下不封底：髋筒下端是裤脚/裤腿的开口，封成一片圆盘后
+  // 大腿会直接从盘面上穿出来，短裤下摆渲染成一圈锯齿。
 
-  // 腰头：沿腰口往上一圈略厚的独立带，把"裤子"和"筒身"分开
+  // 腰头：沿腰口往下一圈略厚的独立带，把"裤子"和"筒身"分开。
+  // 必须向下长在裤身上：向上长会盖到肚子（腰口以上是裸皮肤），
+  // 渲染出来就像腰上悬了一条黑带。
   if (st.waistband && hipFirst) {
-    addRingBand(trim, hipFirst, 0.028 * H, 0.006, rig.torsoWeights(waistY), 1)
+    addRingBand(trim, hipFirst, 0.028 * H, 0.002, rig.torsoWeights(waistY), -1, hipSurface)
   }
   // 裤门襟：腰口到裆点的窄条（拉链门襟的视觉替代）
   if (st.fly) {
     const yTop = waistY - 0.004 * H
     const yBot = Math.max(split + 0.012 * H, yTop - 0.12 * H)
-    addVerticalStrip(trim, rig, spec, yTop, yBot, 0.05, 0.006, outset)
+    addVerticalStrip(trim, rig, spec, yTop, yBot, 0.05, 0.002, outset, hipSurface)
   }
 
   // ---- 分腿：从髋部内部起筒，往下到裤脚 ----
   const rows = 26
+  // 腿管顶端插进髋筒里 3cm：两个壳重叠而不是对着接缝，
+  // 否则接缝处那条水平边会露出一圈深色内壁。
+  const legTopY = split + 0.018 * H
   // 腿管中心取实测股骨位。原先写 hipR.rx*0.46 = 6.4cm，实测股骨在 8.8cm——
   // 中心偏内 2cm，两条腿管就在中间粘成一整块，同时外侧盖不住大腿（露肉）。
   const xLeg = lm.thighCx
@@ -1027,16 +1108,17 @@ function buildPants(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
   for (const side of legSides) {
     const sign = side === 'L' ? 1 : -1
     let prevLeg: RingResult | null = null
-    let legFirst: RingResult | null = null
     for (let j = 0; j <= rows; j++) {
       const t = j / rows
-      const y = lerp(split, hemY, t)
+      const y = lerp(legTopY, hemY, t)
       const st = smooth(t)
-      const cl = ease + FABRIC_CLEARANCE + outset
       // 腿管按实测腿型取点：每个高度直接读这条腿的中心与半轴。
       // 原先用"整身按角度轮廓"在腿区是错的（两腿之间是空的），
       // 也不再用一个固定椭圆套整条腿（顶部会比髋还宽、外侧又盖不住）。
-      const leg = rig.legAt(y)
+      // 腿型截面在裆点附近会被骨盆撑到 14cm（那是整段髋部截面，不是大腿），
+      // 直接拿它建裤腿，两条腿会在裆部粘成一整块、像一条裙子。
+      // 裆点以下 2cm 的截面才是真实大腿：从那里往上取同一个值。
+      const leg = rig.legAt(Math.min(y, split - 0.02 * H))
       // 腿管外侧不能超过髋部实测轮廓：髋筒和腿管在裆部附近是重叠的两层，
       // 腿管只要比髋筒宽一点点，就会在侧面翻出一片"裙边"（浅色上衣盖不住，
       // 渲染出来是白 T 下摆上的黑三角）。
@@ -1074,7 +1156,14 @@ function buildPants(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
       // 膝线微收是"裤型"的一部分，但不能收到比腿还窄，否则膝盖顶出来
       const m = 1 - kneePinch
       const rxA = Math.max(rx * m, leg.rx + cl)
-      const rzA = Math.max(rz * m, leg.rz + cl)
+      // 裆点附近人体还是一片团块，前裆比大腿前缘靠前 5cm 左右。
+      // 裤管只按腿型取 z 向半径，前裆那块皮肤就从裤管前面露出来——
+      // 正面看是髋筒下沿与裤腿上沿之间的一条大腿肉带。
+      // 这里在裆点上下 10cm 内把 z 向下限抬到人体前后缘，往下快速衰减。
+      const nearCrotchY = smooth((y - (split - 0.1 * H)) / (0.1 * H))
+      const bodyZ = Math.max(rig.bodyRadiusAt(y, 0), rig.bodyRadiusAt(y, Math.PI))
+      const rzCrotch = Math.max(0, bodyZ + cl - cz) * nearCrotchY
+      const rzA = Math.max(rz * m, leg.rz + cl, rzCrotch)
       for (let i = 0; i < SEG; i++) {
         const theta = (i / SEG) * Math.PI * 2
         points.push(
@@ -1084,10 +1173,8 @@ function buildPants(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
       const weights = pantsWeights(rig, y, side, waistY, hemY)
       const ring = makeRing(b, points, weights, t)
       if (prevLeg) b.bridge(ring.indices, prevLeg.indices)
-      else legFirst = ring
       prevLeg = ring
     }
-    if (legFirst) b.cap(legFirst.indices, pantsWeights(rig, split, side, waistY, hemY))
     if (prevLeg) {
       b.cap(prevLeg.indices, pantsWeights(rig, hemY, side, waistY, hemY), true)
       // 牛仔裤脚翻边：沿裤脚往上 2.5cm 的一圈，明暗分界就是"卷边"
@@ -1153,7 +1240,8 @@ function buildSkirt(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
       const wave = Math.cos(theta * pleats)
       const knife = wave >= 0 ? Math.pow(wave, 0.55) : -Math.pow(-wave, 0.55)
       const m = 1 + pleatAmp * knife
-      points.push(new THREE.Vector3(Math.sin(theta) * r.rx * m, y, Math.cos(theta) * r.rz * m))
+      const rad = hemSurfaceR(rig, y, theta, ease, outset, r.rx, r.rz, m)
+      points.push(new THREE.Vector3(Math.sin(theta) * rad, y, Math.cos(theta) * rad))
     }
     const ring = makeRing(b, points, weights, t)
     if (prev) b.bridge(prev.indices, ring.indices)
@@ -1161,9 +1249,9 @@ function buildSkirt(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
     prev = ring
   }
 
-  // 腰头：比裙身收窄一圈的独立带，腰口与褶面有了明确分界
+  // 腰头：比裙身收窄一圈的独立带，腰口与褶面有了明确分界（向下长在裙身上）
   if (st.waistband && first) {
-    addRingBand(trim, first, 0.032 * H, 0.006, weights, 1)
+    addRingBand(trim, first, 0.032 * H, 0.006, weights, -1)
   }
 }
 
@@ -1182,18 +1270,27 @@ function addRingBand(
   lift: number,
   weights: SkinWeight[],
   dir: 1 | -1 = 1,
+  /** 衣身在该高度的实际半径；给了就按它重新取点，不给就沿用底圈缩放 */
+  surface?: (y: number, theta: number) => number,
 ) {
   const c = new THREE.Vector3()
   for (const p of ring.points) c.add(p)
   c.multiplyScalar(1 / ring.points.length)
-  let prev = ring.indices
-  for (let k = 1; k <= 2; k++) {
-    const s = k / 2
-    const y = ring.points[0].y + dir * height * s
+  /** 按环的轮廓生成一圈顶点（lift 为沿半径方向的额外外扩） */
+  const ringAt = (y: number, extra: number) => {
     const idx: number[] = []
-    for (const p of ring.points) {
+    for (let i = 0; i < ring.points.length; i++) {
+      if (surface) {
+        // 有衣身轮廓时逐点取半径：腰线以下身体会收窄，
+        // 固定半径的带子会悬在衣面外（贴身上衣上那条黑腰带就是这样透出来的）
+        const theta = (i / ring.points.length) * TWO_PI
+        const r = surface(y, theta) + extra
+        idx.push(b.addVertex(new THREE.Vector3(Math.sin(theta) * r, y, Math.cos(theta) * r), 0, 0, weights))
+        continue
+      }
+      const p = ring.points[i]
       const r = Math.hypot(p.x - c.x, p.z - c.z)
-      const scale = (r + lift) / (r || 1)
+      const scale = (r + extra) / (r || 1)
       idx.push(
         b.addVertex(
           new THREE.Vector3(c.x + (p.x - c.x) * scale, y, c.z + (p.z - c.z) * scale),
@@ -1201,6 +1298,17 @@ function addRingBand(
         ),
       )
     }
+    return idx
+  }
+  // 底圈必须在【目标 builder】里重新生成。
+  // 原先直接复用 ring.indices——那是衣身在另一个 MeshBuilder 里的索引，
+  // 拿它去 bridge 等于把腰头连到布料网格里任意几条不相干的边上：
+  // 渲染出来是一圈悬空的黑色横条（基础短裤腰头就是这么飘在肚子上的）。
+  let prev = ringAt(ring.points[0].y, 0)
+  for (let k = 1; k <= 2; k++) {
+    const s = k / 2
+    const y = ring.points[0].y + dir * height * s
+    const idx = ringAt(y, lift)
     b.bridge(prev, idx)
     prev = idx
   }
@@ -1241,6 +1349,8 @@ function addVerticalStrip(
   halfAngle: number,
   lift: number,
   outset: number,
+  /** 衣身实际半径（裤门襟要贴着髋筒走，不能按上衣的壳半径取点） */
+  surface?: (y: number, theta: number) => number,
 ) {
   const girth = girthScale(rig, spec)
   const rows = 14
@@ -1254,8 +1364,16 @@ function addVerticalStrip(
       const u = i / cols
       const theta = (u - 0.5) * 2 * halfAngle
       const edge = 1 - Math.pow(Math.abs(u - 0.5) * 2, 3)
+      const liftR = lift * edge
+      if (surface) {
+        const r = surface(y, theta) + liftR
+        ring.push(
+          b.addVertex(new THREE.Vector3(Math.sin(theta) * r, y, Math.cos(theta) * r), 0, 0, rig.torsoWeights(y)),
+        )
+        continue
+      }
       ring.push(
-        b.addVertex(torsoPoint(rig, spec, y, theta, girth, outset, lift * edge), 0, 0, rig.torsoWeights(y)),
+        b.addVertex(torsoPoint(rig, spec, y, theta, girth, outset, liftR), 0, 0, rig.torsoWeights(y)),
       )
     }
     if (prev) b.bridge(prev, ring, false)

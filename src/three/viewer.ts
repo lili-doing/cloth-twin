@@ -5,7 +5,7 @@ import { BodyRig } from './skeleton'
 import { buildMannequin } from './mannequin'
 import { buildRealBody, getCachedBodyTemplate, loadBodyTemplate, type BodyTemplate } from './body'
 import { templateAnchors } from './avatar'
-import { BASE_LAYER_STEP, buildGarment, LAYER_OUTSET } from './garment'
+import { buildGarment, FABRIC_CLEARANCE, girthScale, isTop, LAYER_GAP } from './garment'
 import { createFabricMaterial, mannequinMaterial } from './fabric'
 import { buildCap, disposeCap, measureHeadFit, wearCap, type HeadFit } from './accessories'
 import { baseWearSpecs } from './basewear'
@@ -262,23 +262,38 @@ export class TwinViewer {
     if (!this.rig) return
 
     const list = this.effectiveSpecs()
-    // 由内向外分层：基础下装(0) → 基础上装(1) → 用户外衣(2)。
-    // 同层共面会 z-fighting（黑短裤从白T里透出来），逐层让开一点才稳。
-    const isBaseBottom = (s: GarmentSpec) =>
-      s.isBase === true &&
-      (s.category === 'shorts' || s.category === 'pants' || s.category === 'skirt' || s.category === 'dress')
-    const hasBaseBottom = list.some(isBaseBottom)
-    const hasInner = list.some((s) => s.isBase)
-    for (const spec of list) {
-      const outset = spec.isBase
-        ? isBaseBottom(spec)
+    // 由内向外分层：基础下装 → 用户下装 → 基础上装 → 用户上装。
+    // 下装永远在里、上装永远在外：上衣是罩在裤腰上的，反过来会把下摆压进裤子。
+    const bottomLike = (s: GarmentSpec) =>
+      s.category === 'pants' || s.category === 'shorts' || s.category === 'skirt'
+    const tierOf = (s: GarmentSpec) => (s.isBase ? 0 : 2) + (bottomLike(s) ? 0 : 1)
+    // 逐层累加层间外扩：外层布面必须比内层再大出 LAYER_GAP。
+    // 不能给每层一个固定常量——各件围度倍率不同（白 T 1.05 / 西裤 1.03），
+    // 在人体胸部最宽处差 6mm，到了正胸前只剩 1mm，两个面几乎共面，
+    // 光栅化时谁在前看运气，白 T 下摆就渲染成一片白色斑驳。
+    //
+    // 参照半径必须取叠穿重叠区里人体【最薄】的截面（腰/胸正前后向），
+    // 不能取髋部最宽半径：按 0.14 折算时，裤子自己的常松量（ease 6cm → 9.5mm）
+    // 比白 T 分摊到的外扩（3.6mm）还大，白 T 下摆在正前方反而落进裤面里，
+    // 髋部露出白色碎块。按最薄截面折算，外层在薄处够开、在厚处只会更开。
+    const lm = this.rig.lm
+    const refR = Math.min(this.rig.radiusAt(lm.waistY).rz, this.rig.radiusAt(lm.chestY).rz)
+    const ordered = [...list].sort(
+      (a, b) => tierOf(a) - tierOf(b) || girthScale(this.rig!, a) - girthScale(this.rig!, b),
+    )
+    const outsetOf = new Map<GarmentSpec, number>()
+    let prevSurface = -Infinity
+    for (const spec of ordered) {
+      const baseR = girthScale(this.rig, spec) * refR
+      const outset =
+        prevSurface === -Infinity
           ? 0
-          : hasBaseBottom
-            ? BASE_LAYER_STEP
-            : 0
-        : hasInner
-          ? LAYER_OUTSET
-          : 0
+          : Math.max(0, prevSurface + LAYER_GAP - baseR - FABRIC_CLEARANCE)
+      outsetOf.set(spec, outset)
+      prevSurface = baseR + FABRIC_CLEARANCE + outset
+    }
+    for (const spec of list) {
+      const outset = outsetOf.get(spec) ?? 0
       const meshes = buildGarment(this.rig, spec, createFabricMaterial(spec, fabricDims(spec)), outset)
       for (const mesh of meshes) {
         mesh.bind(this.rig.skeleton, new THREE.Matrix4())
@@ -304,24 +319,42 @@ export class TwinViewer {
   private effectiveSpecs(): GarmentSpec[] {
     const body = this.rig!.params
     const hasBase = this.specs.some((s) => s.isBase)
-    if (!hasBase) {
-      return this.autoBaseWear ? [...baseWearSpecs(body), ...this.specs] : [...this.specs]
-    }
+    const list = !hasBase
+      ? (this.autoBaseWear ? [...baseWearSpecs(body), ...this.specs] : [...this.specs])
+      : this.specs.map((s) => {
+          if (!s.isBase) return s
+          const ref = baseWearSpecs(body).find((f) => f.category === s.category)
+          return {
+            ...s,
+            // 只借尺寸，颜色/版型/品类以用户身上这件为准
+            chest: ref ? ref.chest : s.chest,
+            waist: ref ? ref.waist : s.waist,
+            hip: ref ? ref.hip : s.hip,
+            shoulder: ref ? ref.shoulder : s.shoulder,
+            ease: ref ? ref.ease : s.ease,
+          }
+        })
+    return this.fitBaseSleeves(list)
+  }
 
-    const fitted = baseWearSpecs(body)
-    return this.specs.map((s) => {
-      if (!s.isBase) return s
-      const ref = fitted.find((f) => f.category === s.category) ?? fitted[0]
-      return {
-        ...s,
-        // 只借尺寸，颜色/版型/品类以用户身上这件为准
-        chest: ref.chest,
-        waist: ref.waist,
-        hip: ref.hip,
-        shoulder: ref.shoulder,
-        ease: ref.ease,
-      }
-    })
+  /**
+   * 基础 T 恤的袖长不能超过外衣袖口。
+   *
+   * 基础层是"看不见的底层"，它只负责盖住身体，不参与造型。外衣袖口一短，
+   * 白 T 的袖筒就从袖口下面探出来一截——试穿图里连衣裙袖口下那条白色方块
+   * 就是白 T 袖口的端面。这里按外衣最短的那只袖子再留 3cm 收短，
+   * 袖口以下就只剩手臂。外衣没有袖子（背心/吊带裙）时不收：
+   * 那时露出基础层的短袖，本来就是正常叠穿。
+   */
+  private fitBaseSleeves(list: GarmentSpec[]): GarmentSpec[] {
+    const outer = list.filter((s) => !s.isBase && isTop(s.category) && s.sleeve > 0)
+    if (!outer.length) return list
+    const cover = Math.min(...outer.map((s) => s.sleeve)) - 3
+    return list.map((s) =>
+      s.isBase && isTop(s.category)
+        ? { ...s, sleeve: Math.max(0, Math.min(s.sleeve, cover)) }
+        : s,
+    )
   }
 
   /** 布料物理模式：off 关闭 / hem 下摆轻摆 / full 全物理模拟 */
