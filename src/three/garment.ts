@@ -109,7 +109,9 @@ function structureOf(spec: GarmentSpec): StructureFlags {
     lapel: coat && !hood,
     // 长外套系腰带（风衣 104cm、大衣 100cm），西装 76cm 不系
     belt: coat && !hood && spec.length >= 88,
-    placket: (coat && !hood) || spec.category === 'shirt',
+    // 只有衬衫需要一条压襟布。外套正面交给驳领 + 纽扣 + 腰带：
+    // 大衣再叠一条 6cm 宽的深色压襟布，和驳领连起来就是正面那个"箭头"。
+    placket: spec.category === 'shirt',
     zipper: coat && hood,
     // 羽绒：涤纶 + 无袖马甲或连帽外套，做横向绗缝段
     quilt: polyester && (spec.category === 'vest' || (coat && hood)),
@@ -286,19 +288,19 @@ interface FitProfile {
 
 const FIT: Record<Category, FitProfile> = {
   // T 恤是真的贴身：不下垂、领口开大、前领压低，一眼是"圆领短袖"
-  tee: { loose: 0, hang: 0.002, flare: 0, neckPad: 0.018, neckDrop: 0.026, sleevePad: 0 },
+  tee: { loose: 0.3, hang: 0.010, flare: 0.003, neckPad: 0.018, neckDrop: 0.026, sleevePad: 0 },
   // 衬衫是"合体"不是"紧身"：腰上要留褶量，前门襟压一条布
-  shirt: { loose: 0.45, hang: 0.013, flare: 0.002, neckPad: 0.012, neckDrop: 0.018, sleevePad: 0.008 },
+  shirt: { loose: 0.5, hang: 0.024, flare: 0.008, neckPad: 0.016, neckDrop: 0.018, sleevePad: 0.008 },
   // 针织衫比衬衫再松一档，下摆自然垂坠
-  sweater: { loose: 0.55, hang: 0.016, flare: 0.004, neckPad: 0.022, neckDrop: 0.026, sleevePad: 0.016 },
+  sweater: { loose: 0.6, hang: 0.030, flare: 0.010, neckPad: 0.022, neckDrop: 0.026, sleevePad: 0.016 },
   // 卫衣是整件箱型：不跟身体收腰，袖子也肥一圈
-  hoodie: { loose: 0.8, hang: 0.024, flare: 0.005, neckPad: 0.026, neckDrop: 0.012, sleevePad: 0.026 },
+  hoodie: { loose: 0.85, hang: 0.040, flare: 0.014, neckPad: 0.026, neckDrop: 0.012, sleevePad: 0.026 },
   // 连衣裙上身合体、下摆交给裙摆（buildDress 另算）
   dress: { loose: 0.35, hang: 0.010, flare: 0.004, neckPad: 0.020, neckDrop: 0.024, sleevePad: 0.01 },
   // 大衣/风衣：最松，胸线以下基本直身，下摆外扩；驳领外套开一个 V 形领口
-  coat: { loose: 0.85, hang: 0.026, flare: 0.012, neckPad: 0.018, neckDrop: 0.038, sleevePad: 0.040 },
+  coat: { loose: 0.9, hang: 0.045, flare: 0.022, neckPad: 0.018, neckDrop: 0.038, sleevePad: 0.040 },
   // 马甲：箱型、无袖，领口开大
-  vest: { loose: 0.6, hang: 0.016, flare: 0.004, neckPad: 0.024, neckDrop: 0.026, sleevePad: 0 },
+  vest: { loose: 0.65, hang: 0.030, flare: 0.010, neckPad: 0.024, neckDrop: 0.026, sleevePad: 0 },
   pants: { loose: 0, hang: 0, flare: 0, neckPad: 0, neckDrop: 0, sleevePad: 0 },
   skirt: { loose: 0, hang: 0, flare: 0, neckPad: 0, neckDrop: 0, sleevePad: 0 },
   shorts: { loose: 0, hang: 0, flare: 0, neckPad: 0, neckDrop: 0, sleevePad: 0 },
@@ -375,6 +377,16 @@ function shellRadius(
     const cover = smooth((lm.crotchY - y) / (0.03 * lm.H))
     bodyR = Math.max(bodyR, lerp(bodyR, Math.max(bodyR, hull), cover))
   }
+  // 上衣在臀线以下是"从最宽处直着垂下来"，不再跟着大腿往里收。
+  // 布面一旦把腿型描出来，长 T 恤 / 衬衫 / 毛衣 / 大衣就全变成包臀连体裙，
+  // 正面看每一件都一样，侧面连臀沟的起伏都印在布上。
+  // 取臀线截面做柱形底线：往下只允许不变宽、不允许变窄。
+  // max 里仍然包含 bodyR，所以永远在身体和大腿外面，不会穿模。
+  if (isTop(spec.category) && y < lm.hipY) {
+    const fall = smooth((lm.hipY - y) / (0.06 * lm.H))
+    const hipR = rig.radiusAtTheta(lm.hipY, theta)
+    bodyR = Math.max(bodyR, lerp(bodyR, Math.max(bodyR, hipR), fall))
+  }
   // 只平滑胸线以下：领口、肩线本来就该贴身
   const below = smooth((lm.chestY - y) / (0.09 * lm.H))
   // 上下 5cm 的滑动平均 = 布面在自身张力下"跨过"腰窝的走向
@@ -389,7 +401,9 @@ function shellRadius(
   // 印在布面上——大衣即使 ease 18 也还是收腰的连衣裙。这里再取上下 ±9.5cm 的
   // 【最大】截面：布面挂在最宽处直着往下垂，才是外套/卫衣的箱型轮廓。
   // max 里包含 bodyR 本身，所以仍然永远在身体外面，不会穿模。
-  let wideR = bodyR
+  // ±9.5cm 的窗口够不到胸线（胸线到腰线差 23cm），腰窝处取到的还是腰的宽度，
+  // 所以箱型永远只剩"填凹"那一点点。布面要能整段跨过胸围，必须把胸线截面并进来。
+  let wideR = Math.max(bodyR, rig.radiusAtTheta(lm.chestY, theta))
   const wide = 0.055 * lm.H
   for (let k = -3; k <= 3; k++) {
     wideR = Math.max(
@@ -404,7 +418,9 @@ function shellRadius(
   const flare = Math.max(hemGrow, fitOf(spec).flare) * smooth((lm.hipY - y) / (0.26 * lm.H))
   // loose 越高越接近"箱型"：0 = 跟着胸腰走，1 = 从最宽处直垂
   const target = Math.max(bodyR, lerp(softR, wideR, loose) + flare)
-  const r = lerp(bodyR, target, below * loose)
+  // 混合强度放大一档：loose 0.55 只走一半的话，腰还是收进去的，
+  // 毛衣/马甲/大衣穿起来依旧是收腰筒。0.5 以上基本就是箱型。
+  const r = lerp(bodyR, target, below * smooth(Math.min(1, loose * 1.5)))
   return r * girth + FABRIC_CLEARANCE + outset
 }
 
@@ -544,7 +560,10 @@ export function buildGarment(
   const parts: [MeshBuilder, THREE.Material, string][] = [
     // 大衣的结构件再压暗一档：同样的 tint 下，结构件是平面、衣身是有绒面光泽的
     // 羊毛，正面看驳领/门襟反而比衣身亮，像贴上去的浅色胶带。
-    [trim, trimMaterial(spec.color, spec.category === 'coat' ? 0.68 : 0.78), '-trim'],
+    // 0.68 压得太暗：驳领、袋盖、腰带在正面都变成一块块深色贴片。
+    // 真实的大衣结构件和衣身是同一种布，差别只有折痕处的阴影，
+    // 所以只压暗 16%，立体感交给几何的抬升。
+    [trim, trimMaterial(spec.color, spec.category === 'coat' ? 0.84 : 0.78), '-trim'],
     [metal, metalMaterial(), '-metal'],
   ]
   for (const [builder, mat, suffix] of parts) {
@@ -657,11 +676,18 @@ function buildTop(
       const cs = Math.cos(theta)
       // 肩圈：该高度的人体实测轮廓（绕 z=0 的星形）。要并上【含三角肌】的
       // 肩部截面——躯干那张表排除了手臂，肩顶会窄 6cm，收口时切进肉里。
-      const shR =
+      // 但底下最后一圈衣身只有躯干轮廓，直接接上去等于在一行 5mm 里向外
+      // 撑出 2~3cm（θ≈105° 处实测 17.2 → 19.8），变成一圈近乎水平的
+      // "肩章台面"：外沿正对斜上方，是那片亮面平板连同硬边的根。
+      // 把这段差量摊进收口的前六成高度，肩顶才是斜面而不是台面。
+      const bodyR = shellRadius(rig, spec, shoulderY, theta, girth, outset)
+      const rampedR =
         Math.max(rig.radiusAtTheta(shoulderY, theta), rig.shoulderRadiusAt(shoulderY, theta)) *
           shoulderGirth +
         FABRIC_CLEARANCE +
         outset
+      const ramp = smooth(clamp(e / 0.6, 0, 1))
+      const shR = lerp(bodyR, rampedR, ramp)
       // 领圈：绕颈根的椭圆
       const nx = sn * neckX
       const nz = neckCz + cs * neckZ
@@ -672,7 +698,9 @@ function buildTop(
       // 肩顶地板：肩线以上三角肌仍撑在外侧（实测 18.9cm），而"无手臂"的
       // 躯干轮廓只有 12.6cm，光按后者线性收口会把肩顶切掉一条肉。
       // 地板随 e 淡出，最上一圈仍是精确的领圈，不会被撑大。
-      const fade = 1 - smooth(clamp((e - 0.72) / 0.28, 0, 1))
+      // 地板也按同一 ramp 淡入：低处衣身仍贴着躯干，若此时就按地板推到
+      // 三角肌外沿，前面摊开的差量又会被一次性补回去，台面照样出现。
+      const fade = (1 - smooth(clamp((e - 0.72) / 0.28, 0, 1))) * ramp
       if (fade > 0.001) {
         // 取角必须用【这个点自己的方位角】。领圈圆心在颈根（比中轴靠后 5.6cm），
         // 所以从肩圈插值到领圈时点的方位角会一路从 112° 转到 141°；
@@ -682,12 +710,18 @@ function buildTop(
         // 地板的间隙必须和筒身用同一套算法（尺码倍率 + 面料间隙），
         // 否则地板一激活，衣身就在肩头凹进去一截形成一圈台阶，
         // 台阶下沿正对镜头，看起来就是"肩上一条肉"。
+        // 只补 4mm 而不是 12mm：多出来这 8mm 会让肩顶整圈布面高过人体 1cm 多，
+        // 在肩头撑成一块又平又宽的"肩章"台面——比它遮住的那条细缝显眼得多。
         const need =
           Math.max(rig.radiusAtTheta(y, ang), rig.shoulderRadiusAt(y, ang)) * shoulderGirth +
           FABRIC_CLEARANCE +
-          outset
+          outset +
+          0.004
         const pr = Math.hypot(px, pz)
-        const want = pr + (need - pr) * fade
+        // 软过渡：直接取 max 在 need≈pr 处导数突变，布面会留下一道折线；
+        // 用 softMax 把切换摊开 6mm，肩斜的曲率才是连续的。
+        const push = (need - pr) * fade
+        const want = pr + 0.5 * (push + Math.sqrt(push * push + 6e-3 * 6e-3))
         if (pr > 1e-6 && want > pr) {
           px *= want / pr
           pz *= want / pr
@@ -702,19 +736,20 @@ function buildTop(
 
   // 领口滚边 / 立体兜帽
   if (last) {
-    // 驳领外套不滚边：领口要开成 V 形，让驳领本身充当领子。
-    // 领圈再压一道 roll（band）时，大衣正面看就是一件"高领"，和 T 恤的领口
-    // 只差一圈宽度——这正是风衣/大衣怎么换都像同一件的原因。
-    const withRoll = !st.lapel
+    // 驳领外套同样要一圈领座：领座一去掉，那两片驳领就悬在颈侧，
+    // 正面看是两个尖角，读不出"领子"。领座压矮（2.2cm）以后再叠驳领才成套。
+    const withRoll = true
     // T 恤领口极薄（像单层包边），外套/卫衣保留原有厚度
+    // 立领 3.1cm 太高：衬衫穿上去领口直抵下巴，看着像高领针织衫。
+    // 降到 2.2cm 才是衬衫的领座高度；同时把领圈放宽，不再箍着脖子。
     const bandH = isTee
       ? 0.001 * H
       : spec.collar === 'band'
-        ? 0.018 * H
+        ? 0.013 * H
         : spec.collar === 'hood'
           ? 0.014 * H
           : 0.008 * H
-    const flare = isTee ? 1.005 : spec.collar === 'band' ? 1.18 : 1.06
+    const flare = isTee ? 1.005 : spec.collar === 'band' ? 1.24 : 1.06
     const ribRows = isTee ? 1 : 3
     // 领圈是偏心椭圆（圆心在颈根），滚边必须绕它自己的中心放大，
     // 绕原点放大会把整个领圈往前推。
@@ -806,24 +841,39 @@ function addSleeves(
     // 最高点只有 141.1cm 且位于 x≈20.7（外侧），而三角肌顶在 (x≈17.6, y≈140.9)：
     // 那一小块既在袖筒的"内侧"、又在衣身肩顶的"外侧"，两头都盖不住，
     // 于是留下一条 1cm 宽、但因为肩头几乎是水平面而被投影成一大片的缺口。
-    // 把起点提到肩关节（tStart 略小于 0，即沿臂轴往回 5mm），袖山最高点
-    // 抬到 141.9cm 并且横跨 x=14.5~21，三角肌被整个罩住。
+    // 肩关节就是袖山的正确起点：再往上退只会把袖山抬到衣身领圈外面。
     //
     // 顶端保留 78% 半径（≈5.5cm）是"够包住、又不鼓包"的折中：
     // 收得更多肩头会露肉，收得更少袖山会变成一个戳出来的尖角。
-    const tStart = -0.01
+    //
+    // 起点必须正好落在肩关节：袖山的封口是一个【垂直于臂轴的平圆盘】，
+    // 它比轴心高 0.4r。早先为了让袖山盖住三角肌把起点往回退了 5mm，
+    // 平盘被抬到肩线以上 2.5cm——那里衣身已经收成领圈，圆盘整片露在肩外，
+    // 正面看就是肩头一块斜着的蓝布片。三角肌现在由衣身肩顶地板负责盖住，
+    // 袖山不需要再往上顶，平盘压回肩线以下就藏进衣身里了。
+    const tStart = 0
     const tFull = 0.15
-    const domeFloor = 0.78
+    const domeFloor = 0.82
     let prevS: RingResult | null = null
     let firstS: RingResult | null = null
     for (let j = 0; j <= rowsS; j++) {
       const t = lerp(tStart, tEnd, j / rowsS)
       const base = armRadius(H, lm, t)
-      const raw = (base + ease * 0.85) * sleeveGirth + 0.006 + outset
+      // 袖山这一小段再外扩 1cm：衣身肩线以下到大臂之间本来就有一道窄缝
+      //（躯干截面表不含手臂，肩头外侧那一条没有任何衣身布面），
+      // 袖筒严格贴着骨骼走时正好从这道缝里露出肤色。
+      const shoulderPad = 0.010 * smooth(clamp((tFull - t) / tFull, 0, 1))
+      const raw = (base + ease * 0.85) * sleeveGirth + 0.006 + outset + shoulderPad
       const dome = t < tFull
         ? lerp(domeFloor, 1, clamp((t - tStart) / (tFull - tStart), 0, 1))
         : 1
       const r = raw * dome
+      // 袖山顶把截面【压扁】：袖筒沿 21° 斜轴，圆截面在肩头会比衣身肩线高出
+      // 0.4r（约 3cm），正好在肩线上戳出一个尖角。压扁后顶边落在衣身肩线上，
+      // 封口圆盘收进衣身里，肩头就是一个平顺的肩缝而不是小凸台。
+      const upScale = t < tFull
+        ? lerp(0.68, 1, clamp((t - tStart) / (tFull - tStart), 0, 1))
+        : 1
       const center = origin.clone().addScaledVector(dir, t * length)
       // 袖口罗纹：末端 15% 行做环向沟槽
       const cuffT = j / rowsS
@@ -836,7 +886,7 @@ function addSleeves(
           center
             .clone()
             .addScaledVector(right, Math.cos(theta) * r * m)
-            .addScaledVector(up, Math.sin(theta) * r * m),
+            .addScaledVector(up, Math.sin(theta) * r * m * upScale),
         )
       }
       const ring = makeRing(b, points, rig.armWeights(Math.max(0, t), side), j / rowsS)
@@ -923,12 +973,13 @@ function addPocket(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, topY: number
   const H = rig.lm.H
   const rows = 4
   const cols = 6
-  // 袋盖 5.5cm 高。原先 7.7cm，正面看是两块贴在大胯上的方板
-  const h = 0.032 * H
+  // 袋盖高 4.6cm。原先 5.5cm，正面看是两块贴在大胯上的方板
+  const h = 0.027 * H
   // 半角 0.24 rad ≈ 前片 9cm 宽：3cm 宽的是"贴纸"，不是袋盖
-  const halfArc = 0.24
-  // 袋位再往外挪一点：0.46 rad 时袋盖内沿会压到门襟上，两片叠在一起看是四个角
-  for (const thetaC of [-0.52, 0.52]) {
+  const halfArc = 0.22
+  // 袋位要落在侧前方（0.66 rad ≈ 38°），不能再贴近前中线：
+  // 0.52 时袋盖出现在小腹两侧，正面看就是两块浮帖上去的深色方块。
+  for (const thetaC of [-0.66, 0.66]) {
     addRaisedPanel(
       b, rig, spec, outset, rows, cols,
       (v, u) => ({
@@ -1065,25 +1116,81 @@ function buildDress(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
   }
 
   // 肩部收口 → 领口（连衣裙通常圆领/V 领，不做兜帽）
+  //
+  // 肩圈必须和 buildTop 用同一套轮廓：躯干截面表不含手臂，肩顶只有 12.6cm，
+  // 而三角肌实测 18.9cm。早先这里直接取 garmentRadius（纯躯干椭圆）做肩圈，
+  // 收口时那 6cm 三角肌整段露到衣外——肩头两侧各一条米色三角缝隙。
   const capRows = 9
-  const shR = garmentRadius(rig, spec, shoulderY, outset)
+  const shoulderGirth = 1 + (girth - 1) * 0.55
   const neckX = lm.neckR.rx + ease * 0.55 + 0.008
   const neckZ = lm.neckR.rz + ease * 0.55 + 0.008
+  // 领圈圆心落在颈根（比躯干中轴靠后约 5.6cm），否则领口前面空一圈、后面切进脖子
+  const neckCz = lm.neckCz
   const rise = Math.max(0.03 * H, lm.neckY - shoulderY)
-  const vDepth = spec.collar === 'v' ? 0.075 * H : 0
+  // 连衣裙的 V 领先按圆领处理：只把前领圈压下去而不向外张开，
+  // 领口会被拉成一根细管，管口两侧还翘出两片小耳片
+  const vDepth = 0
   let last: RingResult | null = prev
   for (let k = 1; k <= capRows; k++) {
     const s = k / capRows
-    const e = smooth(s)
-    const y = shoulderY + rise * e
-    const rx = lerp(shR.rx, neckX, e)
-    const rz = lerp(shR.rz, neckZ, e)
+    // 线性过渡：smooth() 起步几乎不动，第一条带只升 0.4cm 却要收 6cm 半径，
+    // 肩头会出现一道 70° 的硬折
+    const e = s
     const points: THREE.Vector3[] = []
     for (let i = 0; i < SEG; i++) {
       const theta = (i / SEG) * Math.PI * 2
       const front = Math.max(0, Math.cos(theta))
+      const sn = Math.sin(theta)
+      const cs = Math.cos(theta)
+      // 与 buildTop 同一个根：肩圈是"含三角肌"的实测轮廓，而底下最后一圈
+      // 衣身只有躯干轮廓，一行 5mm 里向外撑出 2~3cm，就成了肩上那圈
+      // 近乎水平的台面（外沿正对斜上方，是整片亮面平板的来源）。
+      // 差量摊进收口前六成高度，肩顶才是斜面。
+      const bodyR = shellRadius(rig, spec, shoulderY, theta, girth, outset)
+      const ramp = smooth(clamp(e / 0.45, 0, 1))
+      const shR = lerp(
+        bodyR,
+        Math.max(rig.radiusAtTheta(shoulderY, theta), rig.shoulderRadiusAt(shoulderY, theta)) *
+          shoulderGirth +
+          FABRIC_CLEARANCE +
+          outset,
+        ramp,
+      )
+      const nx = sn * neckX
+      const nz = neckCz + cs * neckZ
       const dip = k === capRows ? vDepth * front ** 2.2 : 0
-      points.push(new THREE.Vector3(Math.sin(theta) * rx, y - dip, Math.cos(theta) * rz))
+      const y = shoulderY + rise * e - dip
+      let px = lerp(sn * shR, nx, e)
+      let pz = lerp(cs * shR, nz, e)
+      // 肩顶地板：肩线以上三角肌仍撑在外侧，纯躯干轮廓会把肩头切掉一条肉。
+      // 淡出太晚时肩顶那一圈布面停在袖筒上方，边缘正对镜头，看起来像肩线上一道折痕。
+      // 地板一直管到领圈前 45% 为止：肩斜靠领口的那一段（θ≈40~80°）
+      // 是斜方肌最厚的地方，收得太早会从领侧漏出一小块肤色。
+      const fade = 1 - smooth(clamp((e - 0.55) / 0.45, 0, 1))
+      if (fade > 0.001) {
+        // 取角用点自己的方位角：领圈圆心在颈根，插值时方位角会一路偏转
+        const ang = Math.atan2(px, pz)
+        // 地板不能整段照抄"三角肌"轮廓。那张表在 θ≈105°~125° 量到的是【手臂】，
+        // 比躯干宽 2~3cm；照它把肩顶撑满，就会在袖山上方留出一圈向外挑出的
+        // 平板（外沿正对斜上方，是整片亮面台面的来源）。手臂那一段本来就由
+        // 袖筒包住，地板只需要盖住"躯干与袖筒之间"那条窄缝，
+        // 所以补偿量从躯干轮廓往上封顶，并随 ramp 放开——这样它只在肩斜
+        // 低处补几毫米，不会在高处撑出台面。
+        const cover =
+          Math.max(rig.radiusAtTheta(y, ang), rig.shoulderRadiusAt(y, ang)) * shoulderGirth +
+          FABRIC_CLEARANCE +
+          outset
+        const need = Math.min(cover, bodyR + 0.006 + 0.012 * ramp) + 0.004
+        const pr = Math.hypot(px, pz)
+        // 与 buildTop 同一套软过渡，否则肩斜上还会留一道折线
+        const push = (need - pr) * fade
+        const want = pr + 0.5 * (push + Math.sqrt(push * push + 6e-3 * 6e-3))
+        if (pr > 1e-6 && want > pr) {
+          px *= want / pr
+          pz *= want / pr
+        }
+      }
+      points.push(new THREE.Vector3(px, y, pz))
     }
     const ring = makeRing(b, points, weightAt(shoulderY), s)
     if (last) b.bridge(last.indices, ring.indices)
@@ -1093,12 +1200,16 @@ function buildDress(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
   // 领口滚边
   if (last) {
     const bandH = 0.008 * H
+    // 领圈是偏心椭圆（圆心在颈根），滚边必须绕它自己的中心放大
+    const cx0 = last.points.reduce((a, p) => a + p.x, 0) / last.points.length
+    const cz0 = last.points.reduce((a, p) => a + p.z, 0) / last.points.length
     let ribPrev = last
     for (let k = 1; k <= 3; k++) {
       const s = k / 3
       const scale = 1 + 0.06 * Math.sin(s * Math.PI * 0.8)
       const points = last.points.map(
-        (p) => new THREE.Vector3(p.x * scale, p.y + bandH * s, p.z * scale),
+        (p) =>
+          new THREE.Vector3(cx0 + (p.x - cx0) * scale, p.y + bandH * s, cz0 + (p.z - cz0) * scale),
       )
       const ring = makeRing(b, points, weightAt(shoulderY), 1 + s * 0.05)
       b.bridge(ribPrev.indices, ring.indices)
@@ -1680,18 +1791,22 @@ function addLapels(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: numb
         // 会越过驳点，整片翻成一条歪斜的窄条；3.4cm 时左右两片连起来
         // 又像一个尖顶的"心形叶片"，正是用户说的那两片叶子。
         const y = lerp(yTop, yBot, v) - 0.012 * H * u * (1 - v)
-        // 驳领是"从颈点向下张开"的三角翻折面：颈根处窄、到驳点最宽。
-        // 原先 span 是从上往下【收窄】（0.24 → 0.05），两片在领口处合成一个结，
-        // 正面看就是一条挂在脖子上的领带 / 蝴蝶结，而不是驳领。
-        const inner = lerp(0.06, 0.12, v)
-        const span = lerp(0.10, 0.24, smooth(v))
+        // 平驳领是一块【下尖上宽】的三角翻折面：
+        //  · 内沿（胸口 V 的边）在颈根离中线最远，向下收拢到驳点几乎并拢；
+        //  · 领面本身在颈根/驳头处最宽，到驳点收成一个尖。
+        // 原先两者都反了（inner 0.06→0.12、span 0.10→0.24），
+        // 两片在颈口并拢、往下张开，正面就是胸口的"向上箭头"图案。
+        // 颈根处两片内沿相距约 10cm（一个领口的宽度），到驳点并拢；
+        // 领面本身的宽度在驳头处约 4.5cm，到驳点收成尖。
+        const inner = lerp(0.26, 0.02, smooth(v))
+        const span = lerp(0.26, 0.06, smooth(v))
         const theta = sign * (inner + span * u)
-        // 上下两端把 lift 收到 0：翻折边只在中段抬起，端头贴着衣身，
-        // 不会再露出那块方方正正、悬在胸前的端面。
-        // 抬起量也从 9mm 收到 6mm：翻折面越高，肩膀方向的直射光越容易
-        // 把那两片打成比衣身亮一截的浅色板。
-        const endTaper = smooth(clamp(v / 0.14, 0, 1)) * smooth(clamp((1 - v) / 0.1, 0, 1))
-        const lift = (0.0015 + 0.0045 * u) * endTaper
+        // 翻折面要真的"抬起来"：只抬 4~6mm 时和衣身几乎共面，
+        // 光照下看不出是翻折，只像贴在胸口的深色贴片。
+        // 只在驳点（下端尖端）收掉抬升；颈根那一端必须抬满——
+        // 原先两端都收，最宽的那条上沿被压回衣身里，剩下的中段就成了一片"叶子"。
+        const endTaper = smooth(clamp((1 - v) / 0.12, 0, 1))
+        const lift = (0.0015 + 0.0075 * smooth(u)) * endTaper
         return { y, theta, lift }
       },
       { left: true, right: true },
@@ -1836,12 +1951,14 @@ function addCollarPoints(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset
     for (let j = 0; j <= rows; j++) {
       const v = j / rows
       const y = lerp(yTop, yBot, v)
-      // 领尖向下逐渐张开，形成翻折的三角
-      const span = lerp(0.2, 0.52, v)
+      // 领尖向下逐渐张开，形成翻折的三角。
+      // 角度收到 0.05~0.34：原先张到 0.52 rad，两片尖领跑到肩头外，
+      // 正面看是肩缝上两块三角形，而不是领子。
+      const span = lerp(0.16, 0.34, v)
       const ring: number[] = []
       for (let i = 0; i <= cols; i++) {
         const u = i / cols
-        const theta = sign * lerp(0.12, span, u)
+        const theta = sign * lerp(0.05, span, u)
         const lift = 0.007 + 0.007 * smooth(u)
         ring.push(b.addVertex(torsoPoint(rig, spec, y, theta, girth, outset, lift), 0, 0, rig.torsoWeights(y)))
       }
