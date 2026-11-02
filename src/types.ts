@@ -10,7 +10,7 @@ export type Category =
   | 'skirt'
   | 'shorts'
 
-export type PatternKind = 'solid' | 'stripe' | 'check' | 'denim' | 'knit' | 'dot'
+export type PatternKind = 'solid' | 'stripe' | 'check' | 'denim' | 'knit' | 'dot' | 'floral'
 
 export type MaterialKind =
   | 'cotton'
@@ -21,7 +21,7 @@ export type MaterialKind =
   | 'leather'
   | 'blend'
 
-export type CollarKind = 'crew' | 'v' | 'band' | 'hood'
+export type CollarKind = 'crew' | 'v' | 'band' | 'hood' | 'shirt'
 
 /**
  * 人体参数：全部为厘米，便于直接对齐尺码表。
@@ -314,6 +314,7 @@ export const PATTERN_LABEL: Record<PatternKind, string> = {
   denim: '斜纹',
   knit: '针织罗纹',
   dot: '圆点',
+  floral: '碎花',
 }
 
 export const STATUS_LABEL: Record<OrderStatus, string> = {

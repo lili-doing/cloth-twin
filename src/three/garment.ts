@@ -115,7 +115,7 @@ function structureOf(spec: GarmentSpec): StructureFlags {
     zipper: coat && hood,
     // 羽绒：涤纶 + 无袖马甲或连帽外套，做横向绗缝段
     quilt: polyester && (spec.category === 'vest' || (coat && hood)),
-    collarPoints: spec.category === 'shirt',
+    collarPoints: spec.collar === 'shirt' || spec.category === 'shirt',
     cuffs: spec.category === 'shirt',
     drawstrings: spec.category === 'hoodie',
     kangaroo: spec.category === 'hoodie',
@@ -655,7 +655,7 @@ function buildTop(
   const vDepth = spec.collar === 'v' ? 0.075 * H : 0
   // 圆领的前领口比后领低：前后同高就是"一字领/船领"。
   // 下降量按品类给——T 恤/针织是真正的圆领，要露出锁骨；立领只低一点点。
-  const openCollar = isTee || spec.collar === 'crew' || spec.collar === 'v'
+  const openCollar = isTee || spec.collar === 'crew' || spec.collar === 'v' || spec.collar === 'shirt'
   const frontDrop = openCollar
     ? fit.neckDrop * H
     : Math.max(0.006 * H, fit.neckDrop * H)
@@ -1122,14 +1122,17 @@ function buildDress(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
   // 收口时那 6cm 三角肌整段露到衣外——肩头两侧各一条米色三角缝隙。
   const capRows = 9
   const shoulderGirth = 1 + (girth - 1) * 0.55
-  const neckX = lm.neckR.rx + ease * 0.55 + 0.008
-  const neckZ = lm.neckR.rz + ease * 0.55 + 0.008
+  const fit = fitOf(spec)
+  const neckPad = spec.collar === 'band' ? Math.min(fit.neckPad, 0.01) : fit.neckPad
+  const neckX = lm.neckR.rx + ease * 0.55 + 0.008 + neckPad
+  const neckZ = lm.neckR.rz + ease * 0.55 + 0.008 + neckPad * 0.92
   // 领圈圆心落在颈根（比躯干中轴靠后约 5.6cm），否则领口前面空一圈、后面切进脖子
   const neckCz = lm.neckCz
   const rise = Math.max(0.03 * H, lm.neckY - shoulderY)
-  // 连衣裙的 V 领先按圆领处理：只把前领圈压下去而不向外张开，
-  // 领口会被拉成一根细管，管口两侧还翘出两片小耳片
-  const vDepth = 0
+  // 衬衫裙 / V 领 / 圆领：前领口下降，露出锁骨；立领只低一点点
+  const openCollar = spec.collar === 'v' || spec.collar === 'crew' || spec.collar === 'shirt'
+  const frontDrop = openCollar ? fit.neckDrop * H : 0.006 * H
+  const vDepth = spec.collar === 'v' ? 0.075 * H : 0
   let last: RingResult | null = prev
   for (let k = 1; k <= capRows; k++) {
     const s = k / capRows
@@ -1158,8 +1161,8 @@ function buildDress(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
       )
       const nx = sn * neckX
       const nz = neckCz + cs * neckZ
-      const dip = k === capRows ? vDepth * front ** 2.2 : 0
-      const y = shoulderY + rise * e - dip
+      const drop = (frontDrop * front ** 1.4 + (k === capRows ? vDepth * front ** 2.2 : 0)) * e
+      const y = shoulderY + rise * e - drop
       let px = lerp(sn * shR, nx, e)
       let pz = lerp(cs * shR, nz, e)
       // 肩顶地板：肩线以上三角肌仍撑在外侧，纯躯干轮廓会把肩头切掉一条肉。
@@ -1219,6 +1222,9 @@ function buildDress(b: MeshBuilder, trim: MeshBuilder, rig: BodyRig, spec: Garme
 
   // 腰节：连衣裙的上下身接缝，一道窄带把腰线显出来（否则整件是一条直筒）
   if (st.waistband) addTorsoBand(trim, rig, spec, waistY, 0.008 * H, 0.006, outset)
+
+  // 衬衫裙的领尖
+  if (st.collarPoints) addCollarPoints(trim, rig, spec, outset)
 
   // 吊带/短袖
   const sleeveLen = spec.sleeve / 100

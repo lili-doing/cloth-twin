@@ -58,11 +58,11 @@ export function GarmentFlat({
       <defs>
         <pattern id={pid} width="10" height="10" patternUnits="userSpaceOnUse">
           <rect width="10" height="10" fill={base} />
-          {spec.pattern === 'stripe' && <rect x="0" y="0" width="5" height="10" fill={dark} />}
+          {spec.pattern === 'stripe' && <rect x="0" y="0" width="10" height="5" fill={dark} />}
           {spec.pattern === 'check' && (
             <>
-              <rect x="0" y="0" width="5" height="10" fill={dark} opacity="0.75" />
-              <rect x="0" y="0" width="10" height="5" fill={dark} opacity="0.45" />
+              <rect x="0" y="0" width="10" height="5" fill={dark} opacity="0.75" />
+              <rect x="0" y="0" width="5" height="10" fill={dark} opacity="0.45" />
             </>
           )}
           {spec.pattern === 'denim' && (
@@ -77,7 +77,16 @@ export function GarmentFlat({
               <rect x="6" y="0" width="1.6" height="10" fill={light} opacity="0.5" />
             </>
           )}
-          {spec.pattern === 'dot' && <circle cx="5" cy="5" r="1.6" fill={dark} opacity="0.8" />}
+          {spec.pattern === 'dot' && <circle cx="5" cy="5" r="1.6" fill={light} opacity="0.9" />}
+          {spec.pattern === 'floral' && (
+            <>
+              <circle cx="3" cy="3" r="0.9" fill="#D98C8C" />
+              <circle cx="7" cy="3" r="0.9" fill="#7FA87A" />
+              <circle cx="5" cy="5" r="0.9" fill="#E8C468" />
+              <circle cx="3" cy="7" r="0.9" fill="#B07FA8" />
+              <circle cx="7" cy="7" r="0.9" fill="#C97B5A" />
+            </>
+          )}
         </pattern>
       </defs>
 

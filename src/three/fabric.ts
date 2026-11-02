@@ -50,14 +50,20 @@ function drawPattern(ctx: CanvasRenderingContext2D, size: number, spec: GarmentS
 
   const rand = seeded(7)
 
+  // 底色相对亮度：决定波点/碎花用深色还是浅色
+  const { r, g, b } = hexToRgb(color)
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
+  const lightOnDark = lum < 0.5
+
   switch (pattern) {
     case 'stripe': {
+      // 实物衬衫是横条纹（沿水平方向），不是竖条纹。
       const n = 8
       const w = size / n
       for (let i = 0; i < n; i++) {
         if (i % 2 === 1) continue
         ctx.fillStyle = shade(color, 0.82)
-        ctx.fillRect(i * w, 0, w, size)
+        ctx.fillRect(0, i * w, size, w)
       }
       break
     }
@@ -103,12 +109,44 @@ function drawPattern(ctx: CanvasRenderingContext2D, size: number, spec: GarmentS
       break
     }
     case 'dot': {
-      ctx.fillStyle = shade(color, 0.75)
+      // 实物波点裙是深底浅白点。原先一律 shade(color, 0.75)（比底色深），
+      // 藏青底上画出深靛点几乎看不见。改成按底色亮度自动选深浅。
+      ctx.fillStyle = lightOnDark ? shade(color, 1.35) : shade(color, 0.72)
       const step = size / 8
       for (let y = step / 2; y < size; y += step) {
         for (let x = step / 2; x < size; x += step) {
           ctx.beginPath()
           ctx.arc(x, y, step * 0.18, 0, Math.PI * 2)
+          ctx.fill()
+        }
+      }
+      break
+    }
+    case 'floral': {
+      // 小碎花：在底色上散布多色小花。每朵花 = 中心 + 5 片花瓣，
+      // 颜色从粉/绿/黄/橙中随机，模拟茶歇裙的田园碎花。
+      const flowerColors = ['#D98C8C', '#7FA87A', '#E8C468', '#C97B5A', '#B07FA8']
+      const step = size / 6
+      for (let gy = 0; gy < 6; gy++) {
+        for (let gx = 0; gx < 6; gx++) {
+          const cx = gx * step + step * (0.3 + rand() * 0.4)
+          const cy = gy * step + step * (0.3 + rand() * 0.4)
+          const petalColor = flowerColors[Math.floor(rand() * flowerColors.length)]
+          const petalR = step * 0.11
+          // 5 片花瓣
+          for (let p = 0; p < 5; p++) {
+            const a = (p / 5) * Math.PI * 2
+            const px = cx + Math.cos(a) * petalR * 0.9
+            const py = cy + Math.sin(a) * petalR * 0.9
+            ctx.fillStyle = petalColor
+            ctx.beginPath()
+            ctx.arc(px, py, petalR * 0.7, 0, Math.PI * 2)
+            ctx.fill()
+          }
+          // 花心
+          ctx.fillStyle = lightOnDark ? '#F5E6A8' : '#C9A84A'
+          ctx.beginPath()
+          ctx.arc(cx, cy, petalR * 0.45, 0, Math.PI * 2)
           ctx.fill()
         }
       }
@@ -167,6 +205,8 @@ const PATTERN_TILE_CM: Record<PatternKind, number> = {
   // 牛仔斜纹每 5px 一条，单元 6cm 时纹路约 1.2mm
   denim: 6,
   solid: 12,
+  // 碎花 6x6 网格，花距约 3cm
+  floral: 18,
 }
 
 /** 图案重复次数需要的衣服尺寸（厘米） */
