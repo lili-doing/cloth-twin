@@ -109,7 +109,7 @@ function structureOf(spec: GarmentSpec): StructureFlags {
     lapel: coat && !hood,
     // 长外套系腰带（风衣 104cm、大衣 100cm），西装 76cm 不系
     belt: coat && !hood && spec.length >= 88,
-    placket: coat && !hood,
+    placket: (coat && !hood) || spec.category === 'shirt',
     zipper: coat && hood,
     // 羽绒：涤纶 + 无袖马甲或连帽外套，做横向绗缝段
     quilt: polyester && (spec.category === 'vest' || (coat && hood)),
@@ -143,10 +143,12 @@ function topBodyRadius(
 ): number {
   const lm = rig.lm
   const H = lm.H
-  const loose = looseness(spec)
-  const fitted =
-    spec.category === 'tee' || spec.category === 'shirt' || spec.category === 'vest' || spec.isBase === true
-  const hang = fitted ? 0 : smooth((lm.waistY - y) / (0.16 * H)) * (0.003 + 0.01 * loose)
+  const fit = fitOf(spec)
+  // 悬垂量按品类给：T 恤几乎不离身，衬衫留褶量，卫衣/大衣从胸线往下逐渐离身。
+  // 起点必须落在【胸线】，不能落在腰线：从腰线起垂，腰窝那一圈还是被身体带着
+  // 收进去，大衣/卫衣穿起来仍然是收腰的连衣裙。早先只有"非 T 恤/衬衫/马甲"
+  // 才下垂，衬衫的悬垂恒为 0——这正是衬衫穿起来和 T 恤一模一样的一半原因。
+  const hang = fit.hang * smooth((lm.chestY + 0.02 * H - y) / (0.20 * H))
   const drape = smooth((lm.hipY - y) / (0.22 * H)) * 0.006
   // 胸线以上把倍率平滑收到肩部倍率（与 buildTop 的肩圈一致）
   const toShoulder = smooth(clamp((y - lm.chestY) / Math.max(lm.shoulderY - lm.chestY, 1e-3), 0, 1))
@@ -257,13 +259,63 @@ export function girthScale(rig: BodyRig, spec: GarmentSpec): number {
 }
 
 /**
+ * 品类的版型档案。
+ *
+ * 早先所有上衣共用"spec.ease → 松量权重"这唯一一条曲线：衬衫 ease 9~10 只比
+ * 贴身阈值高 1~2cm，权重几乎为 0；卫衣/大衣的权重也只到 0.6。于是不同品类
+ * 穿在同一具身体上都是同一条贴着胸腰的筒，下摆都落在同一处、领口都是同一圈
+ * 紧箍，远看就是同一件——用户说的"所有类型的衣服穿身上都一样"。
+ *
+ * 所以每个品类给一份版型下限：松量权重、下摆悬垂、下摆外扩、领口放宽、
+ * 前领下降、袖肥。spec.ease 只在这个下限之上继续加松，不能把衬衫再压回贴身。
+ */
+interface FitProfile {
+  /** 松量权重下限：0 = 贴身，1 = 完全不跟身体收腰 */
+  loose: number
+  /** 腰线以下的悬垂外扩（米，半径方向） */
+  hang: number
+  /** 下摆最小外扩（米，半径方向）：档案没给更大的 hem 时的品类基础廓形 */
+  flare: number
+  /** 领口在脖子外再放宽多少（米） */
+  neckPad: number
+  /** 圆领/领口前沿比后领低多少（H 的比例） */
+  neckDrop: number
+  /** 袖肥增量（半径比例） */
+  sleevePad: number
+}
+
+const FIT: Record<Category, FitProfile> = {
+  // T 恤是真的贴身：不下垂、领口开大、前领压低，一眼是"圆领短袖"
+  tee: { loose: 0, hang: 0.002, flare: 0, neckPad: 0.018, neckDrop: 0.026, sleevePad: 0 },
+  // 衬衫是"合体"不是"紧身"：腰上要留褶量，前门襟压一条布
+  shirt: { loose: 0.45, hang: 0.013, flare: 0.002, neckPad: 0.012, neckDrop: 0.018, sleevePad: 0.008 },
+  // 针织衫比衬衫再松一档，下摆自然垂坠
+  sweater: { loose: 0.55, hang: 0.016, flare: 0.004, neckPad: 0.022, neckDrop: 0.026, sleevePad: 0.016 },
+  // 卫衣是整件箱型：不跟身体收腰，袖子也肥一圈
+  hoodie: { loose: 0.8, hang: 0.024, flare: 0.005, neckPad: 0.026, neckDrop: 0.012, sleevePad: 0.026 },
+  // 连衣裙上身合体、下摆交给裙摆（buildDress 另算）
+  dress: { loose: 0.35, hang: 0.010, flare: 0.004, neckPad: 0.020, neckDrop: 0.024, sleevePad: 0.01 },
+  // 大衣/风衣：最松，胸线以下基本直身，下摆外扩；驳领外套开一个 V 形领口
+  coat: { loose: 0.85, hang: 0.026, flare: 0.012, neckPad: 0.018, neckDrop: 0.038, sleevePad: 0.040 },
+  // 马甲：箱型、无袖，领口开大
+  vest: { loose: 0.6, hang: 0.016, flare: 0.004, neckPad: 0.024, neckDrop: 0.026, sleevePad: 0 },
+  pants: { loose: 0, hang: 0, flare: 0, neckPad: 0, neckDrop: 0, sleevePad: 0 },
+  skirt: { loose: 0, hang: 0, flare: 0, neckPad: 0, neckDrop: 0, sleevePad: 0 },
+  shorts: { loose: 0, hang: 0, flare: 0, neckPad: 0, neckDrop: 0, sleevePad: 0 },
+}
+
+function fitOf(spec: GarmentSpec): FitProfile {
+  return FIT[spec.category] ?? FIT.tee
+}
+
+/**
  * 版型松量权重：0 = 贴身，1 = 宽松。
  *
- * spec.ease 是成衣围度与人体围度之差（厘米）。8cm 以内按贴身处理
- * （T 恤、衬衫、针织），16cm 以上算宽松（大衣、oversize 卫衣），中间平滑过渡。
+ * spec.ease 是成衣围度与人体围度之差（厘米）。8cm 以内按贴身处理，
+ * 16cm 以上算宽松，中间平滑过渡；再与品类下限取大。
  */
 function looseness(spec: GarmentSpec) {
-  return smooth((spec.ease - 8) / 8)
+  return Math.max(fitOf(spec).loose, smooth((spec.ease - 8) / 8))
 }
 
 /**
@@ -332,10 +384,27 @@ function shellRadius(
     softR += rig.radiusAtTheta(clamp(y + k * win * 0.5, lm.crotchY, lm.neckY), theta)
   }
   softR /= 5
-  // 下摆外扩：成衣下摆围比胸围大出的部分，折算成半径按高度张开
+  // 宽松款不只是"填平腰窝"，还要把胸型整段跨过去。
+  // 平均值只能补凹处（腰窝），胸是凸的，取平均反而会切进去，所以胸型永远原样
+  // 印在布面上——大衣即使 ease 18 也还是收腰的连衣裙。这里再取上下 ±9.5cm 的
+  // 【最大】截面：布面挂在最宽处直着往下垂，才是外套/卫衣的箱型轮廓。
+  // max 里包含 bodyR 本身，所以仍然永远在身体外面，不会穿模。
+  let wideR = bodyR
+  const wide = 0.055 * lm.H
+  for (let k = -3; k <= 3; k++) {
+    wideR = Math.max(
+      wideR,
+      rig.radiusAtTheta(clamp(y + (k / 3) * wide, lm.crotchY, lm.neckY), theta),
+    )
+  }
+  // 下摆外扩：成衣下摆围比胸围大出的部分，折算成半径按高度张开。
+  // 档案没给更大的下摆时，用该品类的基础廓形——大衣/卫衣要一点 A 字，
+  // T 恤/衬衫不需要，否则所有上衣的下摆都是同一条竖直筒。
   const hemGrow = Math.max(0, spec.hem - spec.chest) / 100 / (2 * Math.PI)
-  const flare = hemGrow > 0 ? hemGrow * smooth((lm.hipY - y) / (0.26 * lm.H)) : 0
-  const r = lerp(bodyR, Math.max(bodyR, softR + flare), below * loose)
+  const flare = Math.max(hemGrow, fitOf(spec).flare) * smooth((lm.hipY - y) / (0.26 * lm.H))
+  // loose 越高越接近"箱型"：0 = 跟着胸腰走，1 = 从最宽处直垂
+  const target = Math.max(bodyR, lerp(softR, wideR, loose) + flare)
+  const r = lerp(bodyR, target, below * loose)
   return r * girth + FABRIC_CLEARANCE + outset
 }
 
@@ -364,7 +433,12 @@ function garmentRadius(rig: BodyRig, spec: GarmentSpec, y: number, outset = 0) {
 /** 衣长以肩点为基准向下量 */
 function hemFromLength(rig: BodyRig, spec: GarmentSpec) {
   const lm = rig.lm
-  return clamp(lm.shoulderY - spec.length / 100, lm.crotchY - 0.14 * lm.H, lm.shoulderY - 0.12 * lm.H)
+  // 外套的下摆要能到膝下/小腿：原先所有上衣共用 crotchY - 0.14H 这条下限，
+  // 92cm 的大衣和 100cm 的风衣都被截在同一处大腿中段，衣长差 8cm 也看不出区别。
+  // 大衣单独放宽到膝下一档，短款西装（76cm）仍然落在胯上，长款风衣才真正变长。
+  const floor =
+    spec.category === 'coat' ? lm.kneeY - 0.07 * lm.H : lm.crotchY - 0.14 * lm.H
+  return clamp(lm.shoulderY - spec.length / 100, floor, lm.shoulderY - 0.12 * lm.H)
 }
 
 /**
@@ -508,6 +582,7 @@ function buildTop(
   const isVest = spec.category === 'vest'
   const isTee = spec.category === 'tee'
   const st = structureOf(spec)
+  const fit = fitOf(spec)
 
   const weightAt = (y: number) => rig.torsoWeights(y)
 
@@ -518,7 +593,7 @@ function buildTop(
   const loose = looseness(spec)
   const shoulderGirth = 1 + (girth - 1) * 0.55
   // 宽松款的袖子也放一档，否则大衣是宽身配两条紧袖，一眼就能看出是"贴图"
-  const sleeveGirth = 1 + (girth - 1) * 0.65 + 0.06 * loose
+  const sleeveGirth = 1 + (girth - 1) * 0.65 + 0.06 * loose + fit.sleevePad
 
   // 主筒身
   let prev: RingResult | null = null
@@ -544,8 +619,12 @@ function buildTop(
 
   // 肩部收口 → 领口：沿肩线自然升起，而非在 3cm 内硬收成方肩
   const capRows = 9
-  const neckX = lm.neckR.rx + ease * 0.55 + 0.006
-  const neckZ = lm.neckR.rz + ease * 0.55 + 0.006
+  // 领口按品类放宽。原先所有上衣的领圈都只比脖子大 1~2cm，圆领 T 恤看起来
+  // 就是一圈贴着脖子的高领带；立领（band）本来就贴颈，不跟着放宽。
+  const isBand = spec.collar === 'band' && !st.lapel
+  const neckPad = isBand ? Math.min(fit.neckPad, 0.01) : fit.neckPad
+  const neckX = lm.neckR.rx + ease * 0.55 + 0.006 + neckPad
+  const neckZ = lm.neckR.rz + ease * 0.55 + 0.006 + neckPad * 0.92
   // 领圈圆心要落在颈根上（资产颈根比躯干中轴靠后 5.6cm）。
   // 原先按原点画椭圆：领口在脖子前面空出 6.6cm、在脖子后面又切进 5cm，
   // 渲染出来是一条横平的一字领。
@@ -555,9 +634,12 @@ function buildTop(
   const neckCz = lm.neckCz
   const rise = Math.max(0.03 * H, lm.neckY - shoulderY)
   const vDepth = spec.collar === 'v' ? 0.075 * H : 0
-  // 圆领的前领口比后领低 2.6cm：前后同高就是"一字领/船领"，
-  // 真人穿圆领 T 恤时后颈总比锁骨处高一截。
-  const frontDrop = isTee || spec.collar === 'crew' || spec.collar === 'v' ? 0.015 * H : 0
+  // 圆领的前领口比后领低：前后同高就是"一字领/船领"。
+  // 下降量按品类给——T 恤/针织是真正的圆领，要露出锁骨；立领只低一点点。
+  const openCollar = isTee || spec.collar === 'crew' || spec.collar === 'v'
+  const frontDrop = openCollar
+    ? fit.neckDrop * H
+    : Math.max(0.006 * H, fit.neckDrop * H)
   let last: RingResult | null = prev
 
   for (let k = 1; k <= capRows; k++) {
@@ -620,28 +702,26 @@ function buildTop(
 
   // 领口滚边 / 立体兜帽
   if (last) {
+    // 驳领外套不滚边：领口要开成 V 形，让驳领本身充当领子。
+    // 领圈再压一道 roll（band）时，大衣正面看就是一件"高领"，和 T 恤的领口
+    // 只差一圈宽度——这正是风衣/大衣怎么换都像同一件的原因。
+    const withRoll = !st.lapel
     // T 恤领口极薄（像单层包边），外套/卫衣保留原有厚度
     const bandH = isTee
       ? 0.001 * H
       : spec.collar === 'band'
         ? 0.018 * H
         : spec.collar === 'hood'
-          ? 0.026 * H
+          ? 0.014 * H
           : 0.008 * H
-    const flare = isTee
-      ? 1.005
-      : spec.collar === 'band'
-        ? 1.18
-        : spec.collar === 'hood'
-          ? 1.1
-          : 1.06
+    const flare = isTee ? 1.005 : spec.collar === 'band' ? 1.18 : 1.06
     const ribRows = isTee ? 1 : 3
     // 领圈是偏心椭圆（圆心在颈根），滚边必须绕它自己的中心放大，
     // 绕原点放大会把整个领圈往前推。
     const cx0 = last.points.reduce((a, p) => a + p.x, 0) / last.points.length
     const cz0 = last.points.reduce((a, p) => a + p.z, 0) / last.points.length
     let ribPrev = last
-    for (let k = 1; k <= ribRows; k++) {
+    for (let k = 1; withRoll && k <= ribRows; k++) {
       const s = k / ribRows
       const scale = 1 + (flare - 1) * Math.sin(s * Math.PI * 0.8)
       const dy = bandH * s
@@ -666,7 +746,18 @@ function buildTop(
 
   // ---- 品类结构件：同类不同款从这里开始分化 ----
   if (st.lapel) addLapels(trim, rig, spec, outset)
-  if (st.placket) addPlacket(trim, rig, spec, hemY, outset)
+  // 衬衫的门襟是 3cm 宽的纽扣搭门，外套是 6cm 的压襟布：不能共用同一条宽板
+  if (st.placket) {
+    addPlacket(
+      trim,
+      rig,
+      spec,
+      hemY,
+      outset,
+      spec.category === 'shirt' ? 0.09 : 0.14,
+      spec.category === 'shirt' ? 0.6 : 0.5,
+    )
+  }
   if (st.zipper) addZipper(metal, rig, spec, hemY, outset)
   if (st.belt) addBelt(trim, metal, rig, spec, outset)
   // 衬衫领尖要坐落在 buildTop 已经收出来的领圈上
@@ -872,7 +963,8 @@ function buildButtonStrip(rig: BodyRig, spec: GarmentSpec, outset: number): THRE
   // 双排扣的两列扣位落在门襟（半角 0.16）之内
   const cols = isCoat ? [-0.11, 0.11] : [0]
   // 扣子背面要贴住门襟外表面，不能沉进那层 4mm 厚的压襟布里
-  const lift = isCoat ? 0.0065 : 0.0015
+  // 衬衫的扣子要压在窄搭门上（搭门抬 2.4mm），所以比 T 恤/针织高 4.5mm
+  const lift = isCoat ? 0.0065 : spec.category === 'shirt' ? 0.006 : 0.0015
   const segs = 10
   const rBtn = 0.0062 * H
 
@@ -1569,11 +1661,11 @@ function addRaisedPanel(
   }
 }
 
-/** 平驳领：左右两片从上宽下窄的翻折面，外沿离开身体形成折边 */
+/** 平驳领：左右两片从颈点向下张开的翻折面，外沿离开身体形成折边 */
 function addLapels(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: number) {
   const lm = rig.lm
   const H = lm.H
-  const yTop = lm.shoulderY - 0.023 * H
+  const yTop = lm.shoulderY - 0.014 * H
   // 驳点落在胸线略上：原先一路垂到胸下 7cm，两片连成一块 17cm 高的"围兜"，
   // 正面看就是两块大浅色方板。真正的驳领只到驳点为止，下面交给门襟。
   const yBot = lm.chestY - 0.025 * H
@@ -1588,14 +1680,12 @@ function addLapels(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: numb
         // 会越过驳点，整片翻成一条歪斜的窄条；3.4cm 时左右两片连起来
         // 又像一个尖顶的"心形叶片"，正是用户说的那两片叶子。
         const y = lerp(yTop, yBot, v) - 0.012 * H * u * (1 - v)
-        // 驳领是"沿前门襟的一条斜带"，不是一片叶子：
-        // 内缘从前中偏外一点起（0.11 rad ≈ 2.5cm），两片之间留出一道 V 形领口，
-        // 不再是两片在颈下合成一个尖；外缘到肩头后向驳点收窄、和门襟接上。
-        // 半角 0.33 → 0.24、再收到 0.05：单侧最宽约 5cm，
-        // 两片合计约 15cm，是正常大衣驳领的宽度；原先 0.47 单侧 10cm，
-        // 正面看是两片盖住半个胸膛的浅色大板。
-        const span = lerp(0.24, 0.05, smooth(v))
-        const theta = sign * (0.11 + span * u)
+        // 驳领是"从颈点向下张开"的三角翻折面：颈根处窄、到驳点最宽。
+        // 原先 span 是从上往下【收窄】（0.24 → 0.05），两片在领口处合成一个结，
+        // 正面看就是一条挂在脖子上的领带 / 蝴蝶结，而不是驳领。
+        const inner = lerp(0.06, 0.12, v)
+        const span = lerp(0.10, 0.24, smooth(v))
+        const theta = sign * (inner + span * u)
         // 上下两端把 lift 收到 0：翻折边只在中段抬起，端头贴着衣身，
         // 不会再露出那块方方正正、悬在胸前的端面。
         // 抬起量也从 9mm 收到 6mm：翻折面越高，肩膀方向的直射光越容易
@@ -1609,8 +1699,16 @@ function addLapels(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, outset: numb
   }
 }
 
-/** 门襟：从上胸到衣摆的一条压襟布层（风衣/大衣/西装） */
-function addPlacket(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, hemY: number, outset: number) {
+/** 门襟：从上胸到衣摆的一条压襟布层（风衣/大衣/西装；衬衫是窄的纽扣搭门） */
+function addPlacket(
+  b: MeshBuilder,
+  rig: BodyRig,
+  spec: GarmentSpec,
+  hemY: number,
+  outset: number,
+  halfAngle = 0.16,
+  liftScale = 1,
+) {
   const lm = rig.lm
   const H = lm.H
   const yTop = lm.shoulderY - 0.085 * H
@@ -1622,10 +1720,10 @@ function addPlacket(b: MeshBuilder, rig: BodyRig, spec: GarmentSpec, hemY: numbe
     b, rig, spec, outset, 16, 2,
     (v, u) => ({
       y: lerp(yTop, yBot, v),
-      theta: (u - 0.5) * 2 * 0.16,
+      theta: (u - 0.5) * 2 * halfAngle,
       // 上下两端收到 1.2mm：门襟是一层压在上面的布，末端应该"没入"衣身，
       // 而不是留一个 4mm 厚的水平断面——那个端面就是衣摆上方那块外翻的方块。
-      lift: 0.0012 + 0.0028 * Math.pow(Math.sin(Math.PI * v), 0.7),
+      lift: (0.0012 + 0.0028 * Math.pow(Math.sin(Math.PI * v), 0.7)) * liftScale,
     }),
     { left: true, right: true },
   )

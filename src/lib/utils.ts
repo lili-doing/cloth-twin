@@ -45,8 +45,11 @@ export function hemLandmark(spec: GarmentSpec, body: BodyParams): string {
     return '脚踝上方 · 全长'
   }
 
-  // 上装/连衣裙：衣长从肩点向下量
-  const floor = cat === 'dress' ? ankle + 0.06 * H : crotch - 0.14 * H
+  // 上装/连衣裙：衣长从肩点向下量。
+  // 大衣的下限要放到膝下——和 garment.ts 的 hemFromLength 同一口径，
+  // 否则界面写"长款"，穿上却截在大腿中段。
+  const floor =
+    cat === 'dress' ? ankle + 0.06 * H : cat === 'coat' ? knee - 0.07 * H : crotch - 0.14 * H
   const ceil = shoulder - 0.12 * H
   const y = clamp(shoulder - L, floor, ceil)
   if (cat === 'dress') {
