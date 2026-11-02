@@ -132,9 +132,50 @@ export interface Garment {
   washCount: number
   wearCount: number
   listedForResale: boolean
+  /** 挂售时间。用于判断"长期未售出"——只看布尔值不知道挂了多久 */
+  listedAt?: string
+  /** 挂牌价。橱窗要显示、长期未售出的降价建议也要基于它 */
+  resalePrice?: number
+  /** 橱窗展示配置。没有就用默认（平铺图 + 无卖点文案） */
+  display?: GarmentDisplay
   archived: boolean
   /** 基础贴身服饰，不可删除，只能穿上/脱下 */
   isBase?: boolean
+}
+
+/**
+ * 橱窗里可以展示的几种视图。
+ *
+ * flat / onbody / detail 都由档案自己生成（平铺矢量图 + 孪生模型渲染 + 参数细节），
+ * photo 是卖家自己上传的实拍图——买家更信实拍，所以留了这个口子。
+ */
+export type DisplayView = 'flat' | 'onbody' | 'detail' | 'photo'
+
+export const DISPLAY_VIEW_LABEL: Record<DisplayView, string> = {
+  flat: '平铺图',
+  onbody: '上身图',
+  detail: '细节图',
+  photo: '实拍图',
+}
+
+/**
+ * 商品橱窗配置。
+ *
+ * 卖家的展示界面不该在挂牌那一刻就固定死——卖不动的时候换个封面、
+ * 补一张上身图，往往比直接降价更有效。所以这份配置挂在衣物档案上，
+ * 挂牌后随时可改。
+ */
+export interface GarmentDisplay {
+  /** 一句话卖点，显示在橱窗标题下方 */
+  headline?: string
+  /** 封面视图 */
+  cover: DisplayView
+  /** 参与展示的视图（顺序即轮播顺序） */
+  views: DisplayView[]
+  /** 卖家上传的实拍封面（dataURL，本地存着）。有它才能选 photo 视图 */
+  photo?: string
+  /** 手动降过价的痕迹，橱窗上会显示"已降价" */
+  priceDropAt?: string
 }
 
 export type OrderStatus =

@@ -19,7 +19,7 @@ const WIDE = ['/admin', '/agent']
 const HEADERS: Record<string, { title: string; desc: string }> = {
   '/outfits': { title: '智能搭配', desc: '色相、图案与成色共同决定的组合' },
   '/care': { title: '洗护估价', desc: '面料识别 → 养护方案 → 透明报价' },
-  '/resale': { title: '二手转卖', desc: '按折旧与成色给出可解释残值' },
+  '/resale': { title: '二手回收', desc: '档案直通 · 透明估价 · 全链路可追溯' },
   '/agent': { title: '代理端', desc: '接单、核验与档案同步' },
   '/admin': { title: '后台管理', desc: '运营数据、代理与订单治理' },
 }

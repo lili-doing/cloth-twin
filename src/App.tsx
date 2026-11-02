@@ -12,6 +12,9 @@ import Shop from './pages/Shop'
 import Care from './pages/Care'
 import Orders from './pages/Orders'
 import Resale from './pages/Resale'
+import SellWizard from './pages/SellWizard'
+import Trades from './pages/Trades'
+import Listing from './pages/Listing'
 import Agent from './pages/Agent'
 import Admin from './pages/Admin'
 import CapView from './pages/CapView'
@@ -33,6 +36,9 @@ export default function App() {
         <Route path="care" element={<Care />} />
         <Route path="orders" element={<Orders />} />
         <Route path="resale" element={<Resale />} />
+        <Route path="resale/sell" element={<SellWizard />} />
+        <Route path="trades" element={<Trades />} />
+        <Route path="listing/:id" element={<Listing />} />
         <Route path="agent" element={<Agent />} />
         <Route path="admin" element={<Admin />} />
         <Route path="*" element={<Navigate to="/" replace />} />

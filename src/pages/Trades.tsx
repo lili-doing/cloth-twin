@@ -1,0 +1,352 @@
+import { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import {
+  ArrowRight,
+  BadgeCheck,
+  Check,
+  ChevronRight,
+  Clock,
+  Copy,
+  Leaf,
+  Package,
+  Receipt,
+  Recycle,
+  Truck,
+} from 'lucide-react'
+import { GarmentFlat } from '../components/GarmentFlat'
+import { PageHeader } from '../components/Shell'
+import { Badge, Button, Card, Empty, Sheet, Tabs } from '../components/ui'
+import {
+  CONDITION_LABEL,
+  TRADE_FLOW,
+  TRADE_STAGE_LABEL,
+  TRADES,
+  type Trade,
+  type TradeStage,
+} from '../data/secondhand'
+import { cn, dateTime, money } from '../lib/utils'
+
+type Filter = 'active' | 'done' | 'all'
+
+const TONE: Record<TradeStage, 'neutral' | 'accent' | 'warn' | 'danger' | 'ink'> = {
+  listed: 'neutral',
+  ordered: 'warn',
+  shipped: 'accent',
+  inspecting: 'ink',
+  settling: 'accent',
+  done: 'neutral',
+  cancelled: 'danger',
+}
+
+/** 每个阶段给卖家一句"现在该干嘛"，比只显示状态有用 */
+const ACTION: Partial<Record<TradeStage, { label: string; hint: string }>> = {
+  ordered: { label: '去寄件', hint: '超时会自动取消订单' },
+  shipped: { label: '查看物流', hint: '包裹在途' },
+  inspecting: { label: '查看查验', hint: '核验成色与瑕疵' },
+  settling: { label: '催促打款', hint: '买家已确认收货' },
+  done: { label: '再卖一件', hint: '这笔已结算' },
+}
+
+export default function Trades() {
+  const navigate = useNavigate()
+  const [filter, setFilter] = useState<Filter>('active')
+  const [openId, setOpenId] = useState<string | null>(null)
+
+  const list = useMemo(() => {
+    const sorted = [...TRADES].sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
+    if (filter === 'active') return sorted.filter((t) => !['done', 'cancelled'].includes(t.stage))
+    if (filter === 'done') return sorted.filter((t) => t.stage === 'done')
+    return sorted
+  }, [filter])
+
+  const activeCount = TRADES.filter((t) => !['done', 'cancelled'].includes(t.stage)).length
+  const settled = TRADES.filter((t) => t.stage === 'done').reduce((s, t) => s + t.net, 0)
+  const trade = TRADES.find((t) => t.id === openId) ?? null
+
+  return (
+    <div className="pb-6">
+      <PageHeader
+        title="我的交易"
+        desc={`${activeCount} 笔进行中 · 累计到手 ${money(settled)}`}
+        back
+      />
+
+      <div className="px-4">
+        {/* 汇总 */}
+        <div className="grid grid-cols-3 gap-2">
+          {[
+            { t: '进行中', v: String(activeCount), icon: Clock },
+            { t: '累计到手', v: money(settled), icon: Receipt },
+            { t: '累计减碳', v: '23.4 kg', icon: Leaf },
+          ].map((x) => (
+            <div key={x.t} className="rounded-2xl bg-surface p-3 shadow-card">
+              <x.icon size={13} className="text-faint" />
+              <div className="mt-1.5 truncate text-[14px] font-semibold tracking-tight">{x.v}</div>
+              <div className="text-[9.5px] text-faint">{x.t}</div>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-4 flex items-center justify-between">
+          <Tabs
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: 'active', label: `进行中 ${activeCount}` },
+              { value: 'done', label: '已完成' },
+              { value: 'all', label: '全部' },
+            ]}
+          />
+          <button
+            onClick={() => navigate('/resale/sell?mode=used')}
+            className="flex items-center gap-1 rounded-full bg-accent-soft px-3 py-1.5 text-[11px] font-medium text-accent"
+          >
+            <Recycle size={12} /> 再卖一件
+          </button>
+        </div>
+
+        <div className="mt-3 space-y-3">
+          {list.length === 0 ? (
+            <Empty
+              title="这里还没有交易"
+              desc="把不穿的衣物挂到二手回收平台，成交后会在这里跟进查验、发货与打款。"
+              action={
+                <Button size="sm" onClick={() => navigate('/resale/sell?mode=used')}>
+                  开始回收
+                </Button>
+              }
+            />
+          ) : (
+            list.map((t) => <TradeCard key={t.id} trade={t} onOpen={() => setOpenId(t.id)} />)
+          )}
+        </div>
+
+        <div className="mt-4 rounded-3xl bg-studio/70 px-4 py-3.5 text-[10.5px] leading-relaxed text-muted">
+          <strong className="font-medium text-ink">资金怎么走</strong>
+          <br />
+          买家付款后钱先托管在平台，你寄出 → 平台查验 → 买家确认收货，
+          24 小时内打款到微信零钱。任一环节不通过，钱原路退回买家。
+        </div>
+      </div>
+
+      {/* 详情 */}
+      <Sheet open={!!trade} onClose={() => setOpenId(null)} title="交易详情" desc={trade?.code}>
+        {trade && <TradeDetail trade={trade} />}
+      </Sheet>
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------------ */
+
+function TradeCard({ trade, onOpen }: { trade: Trade; onOpen: () => void }) {
+  const idx = TRADE_FLOW.findIndex((f) => f.key === trade.stage)
+  const finished = trade.stage === 'done'
+  const action = ACTION[trade.stage]
+
+  return (
+    <div className="overflow-hidden rounded-3xl bg-surface shadow-card">
+      <button onClick={onOpen} className="block w-full p-4 text-left active:opacity-90">
+        <div className="flex items-center justify-between gap-2">
+          <span className="tabular text-[10.5px] text-faint">{trade.code}</span>
+          <Badge tone={TONE[trade.stage]}>{TRADE_STAGE_LABEL[trade.stage]}</Badge>
+        </div>
+
+        <div className="mt-2.5 flex items-center gap-3">
+          <div className="flex h-[62px] w-[52px] shrink-0 items-center justify-center rounded-xl bg-studio/60">
+            <GarmentFlat spec={trade.spec} size={36} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[12.5px] font-medium">
+              {trade.name} · {trade.brand}
+            </div>
+            <div className="mt-0.5 text-[10.5px] text-faint">
+              {trade.size} 码 · {CONDITION_LABEL[trade.condition]}
+            </div>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="tabular text-[14px] font-semibold">{money(trade.price)}</span>
+              <span className="text-[9.5px] text-faint">到手 {money(trade.net)}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* 进度轨 */}
+        {!finished && (
+          <div className="mt-4">
+            <div className="flex items-center">
+              {TRADE_FLOW.map((f, i) => {
+                const done = i < idx
+                const now = i === idx
+                return (
+                  <div key={f.key} className="flex flex-1 items-center last:flex-none">
+                    <div className="flex flex-col items-center gap-1">
+                      <div
+                        className={cn(
+                          'grid h-[18px] w-[18px] place-items-center rounded-full border text-[8px]',
+                          done && 'border-ink bg-ink text-white',
+                          now && 'border-accent bg-accent text-white',
+                          !done && !now && 'border-line bg-paper text-transparent',
+                        )}
+                      >
+                        {done ? <Check size={9} /> : <span className="h-1 w-1 rounded-full bg-current" />}
+                      </div>
+                      <span
+                        className={cn(
+                          'text-[8.5px]',
+                          now ? 'font-medium text-ink' : done ? 'text-muted' : 'text-faint',
+                        )}
+                      >
+                        {f.label}
+                      </span>
+                    </div>
+                    {i < TRADE_FLOW.length - 1 && (
+                      <div
+                        className={cn('mx-1 mb-3 h-px flex-1', i < idx ? 'bg-ink' : 'bg-line')}
+                      />
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {trade.note && (
+          <div className="mt-3 rounded-xl bg-paper px-3 py-2 text-[10.5px] leading-relaxed text-muted">
+            {trade.note}
+          </div>
+        )}
+      </button>
+
+      {action && (
+        <div className="flex items-center gap-2 border-t border-line/70 px-4 py-2.5">
+          <span className="min-w-0 flex-1 truncate text-[9.5px] text-faint">{action.hint}</span>
+          <button
+            onClick={trade.stage === 'done' ? () => undefined : onOpen}
+            className="flex shrink-0 items-center gap-0.5 rounded-full bg-ink px-3 py-1.5 text-[11px] font-medium text-white active:scale-[0.98]"
+          >
+            {action.label} <ChevronRight size={11} />
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function TradeDetail({ trade }: { trade: Trade }) {
+  const idx = TRADE_FLOW.findIndex((f) => f.key === trade.stage)
+  const fee = Math.round(trade.price * 0.05)
+  const ship = trade.price - fee - trade.net
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-3 rounded-2xl bg-paper p-3">
+        <div className="flex h-[68px] w-[56px] shrink-0 items-center justify-center rounded-xl bg-studio/70">
+          <GarmentFlat spec={trade.spec} size={40} />
+        </div>
+        <div className="min-w-0">
+          <div className="truncate text-[12.5px] font-medium">{trade.name}</div>
+          <div className="text-[10.5px] text-faint">
+            {trade.brand} · {trade.size} 码 · {CONDITION_LABEL[trade.condition]}
+          </div>
+          <div className="mt-1 flex gap-1">
+            <Badge tone={TONE[trade.stage]}>{TRADE_STAGE_LABEL[trade.stage]}</Badge>
+            {idx >= 3 && (
+              <Badge tone="mint">
+                <BadgeCheck size={9} /> 已验真
+              </Badge>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <Card>
+        <div className="text-[11.5px] font-medium">结算明细</div>
+        <div className="mt-2.5 space-y-2">
+          <DetailRow label="挂牌价" value={money(trade.price)} />
+          <DetailRow label="平台服务费 5%" value={`− ${money(fee)}`} />
+          <DetailRow label="运费" value={`− ${money(ship)}`} />
+          <div className="h-px bg-line" />
+          <div className="flex items-center justify-between">
+            <span className="text-[11.5px] font-medium">到手</span>
+            <span className="tabular text-[16px] font-semibold text-mint">{money(trade.net)}</span>
+          </div>
+        </div>
+      </Card>
+
+      <Card>
+        <div className="text-[11.5px] font-medium">流程</div>
+        <div className="mt-3 space-y-3">
+          {TRADE_FLOW.map((f, i) => {
+            const done = i <= idx || trade.stage === 'done'
+            const now = i === idx && trade.stage !== 'done'
+            return (
+              <div key={f.key} className="flex items-start gap-3">
+                <div
+                  className={cn(
+                    'mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full',
+                    done ? 'bg-ink text-white' : 'bg-ink/[0.07] text-faint',
+                  )}
+                >
+                  {done ? <Check size={10} /> : <span className="h-1 w-1 rounded-full bg-current" />}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className={cn('text-[11.5px]', now && 'font-medium')}>{f.label}</span>
+                    {now && <Badge tone="accent">进行中</Badge>}
+                  </div>
+                  {now && trade.note && (
+                    <div className="mt-0.5 text-[10.5px] leading-relaxed text-faint">{trade.note}</div>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </Card>
+
+      <Card>
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="text-muted">挂牌时间</span>
+          <span className="tabular">{dateTime(trade.createdAt)}</span>
+        </div>
+        <div className="mt-2 flex items-center justify-between text-[11px]">
+          <span className="text-muted">交易单号</span>
+          <button
+            onClick={() => navigator.clipboard?.writeText(trade.code)}
+            className="flex items-center gap-1 text-[11px] text-accent"
+          >
+            <span className="tabular">{trade.code}</span>
+            <Copy size={10} />
+          </button>
+        </div>
+        {trade.buyer && (
+          <div className="mt-2 flex items-center justify-between text-[11px]">
+            <span className="text-muted">买家</span>
+            <span>{trade.buyer}</span>
+          </div>
+        )}
+      </Card>
+
+      {trade.stage === 'ordered' && (
+        <Button size="lg" className="w-full" icon={<Truck size={15} />}>
+          去寄件
+        </Button>
+      )}
+      {trade.stage === 'done' && (
+        <Button size="lg" variant="outline" className="w-full" icon={<Package size={15} />}>
+          再卖一件
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function DetailRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between text-[11px]">
+      <span className="text-muted">{label}</span>
+      <span className="tabular">{value}</span>
+    </div>
+  )
+}
