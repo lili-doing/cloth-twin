@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { TwinViewer, type PoseName } from '../three/viewer'
+import { TwinViewer, type BodyVariant, type PoseName } from '../three/viewer'
 import type { PhysicsMode } from '../three/cloth'
 import type { BodyParams, GarmentSpec } from '../types'
 
@@ -22,6 +22,11 @@ interface Props {
    * 试穿页必须关掉，否则"全部脱下"脱不掉白 T 恤。
    */
   autoBase?: boolean
+  /**
+   * 人物变体：original = 现有人物（默认，零改动）；
+   * morph = 备份的新人物 avatar-morph.glb，按身材参数做真实形状形变。
+   */
+  bodyVariant?: BodyVariant
 }
 
 export function TwinCanvas({
@@ -35,6 +40,7 @@ export function TwinCanvas({
   onReady,
   cap,
   autoBase = true,
+  bodyVariant = 'original',
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewerRef = useRef<TwinViewer | null>(null)
@@ -73,6 +79,10 @@ export function TwinCanvas({
     if (!viewer) return
     viewer.setGarments(JSON.parse(garmentKey) as GarmentSpec[])
   }, [garmentKey])
+
+  useEffect(() => {
+    viewerRef.current?.setBodyVariant(bodyVariant)
+  }, [bodyVariant])
 
   useEffect(() => {
     viewerRef.current?.setPose(pose)

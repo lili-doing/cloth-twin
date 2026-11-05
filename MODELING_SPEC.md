@@ -165,6 +165,31 @@
 
 19 骨名称：`hips · spine · chest · neck · head · leftShoulder · leftUpperArm · leftForeArm · leftHand · rightShoulder · rightUpperArm · rightForeArm · rightHand · leftThigh · leftShin · leftFoot · rightThigh · rightShin · rightFoot`。
 
+### 2.8 形状形变场（Phase 2，仅「新人物」变体启用）
+
+> 定义：`public/models/body-morphs.json` + `src/three/bodymorph.ts`
+> 数据源：MakeHuman CC0 1.0 的 `data/targets/measure/*-circ-{incr,decr}.target`
+
+`girth` 只是等比缩放整个截面，而真实体型变化不是等比的：乳房前侧涨得比后背多、腰侧收得比腹部深。形变场补的就是这部分**形状分布**，不负责围度。
+
+| 字段 | 含义 |
+|---|---|
+| `binsY / binsA` | 48 层归一化身高 × 32 格角度（与 `SLICE_ANG` 一致） |
+| `channels.{bust,waist,hips}.dr` | 径向位移场，单位 = 归一化身高 |
+| `channels.*.dy` | 竖直位移场，**保留但暂不施加**（改顶点 y 却不改轮廓表行 y 会让两层错位） |
+| `channels.*.peakY / yLo / yHi` | MakeHuman 坐标系下的形变质心与有效区 |
+
+**双方必须遵守：**
+
+1. **零均值**：每层高度的环向 `dr` 均值为 0。整体围度只由 `girthAt(y)` 负责，形变场不得贡献围度。
+2. **同步写入**：形变必须同时施加到人体 `positions` **和** `meta.sliceProfile` / `meta.shoulderProfile` 的 `r[]`。衣服读的是后者，只改顶点必然穿模。`scripts/verify-body-morphs.mjs` 断言两者变化量偏差 < 1e-6。
+3. **不改 `torsoProfile`**：它是 `landmarks()` 计算 `girth` 的基线，改它会让围度反馈漂移。
+4. **不改 `jointHeads`**：骨位不随体型变，骨架仍完全跟随资产。
+5. **解剖对齐**：两套资产头身比不同，运行时按实测 `chestY / waistY / hipY` 平移形变质心，并用高斯窗限制在躯干。
+6. **衣服侧无需改动**：`radiusAtTheta()` 仍是唯一基线，衣服继续按它取点 + `FABRIC_CLEARANCE` 即可。
+
+**变体开关**：`TwinViewer.setBodyVariant('original' | 'morph')`。`original`（默认）= `avatar-f.glb`，零形变、现有渲染结果不变；`morph` = 备份资产 `avatar-morph.glb` + 上述形变。两份资产文件内容相同，可直接对比、随时回退。
+
 ---
 
 ## 三、衣服建模产出参数（文同学负责，人体侧消费）

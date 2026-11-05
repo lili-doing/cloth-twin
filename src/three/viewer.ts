@@ -5,6 +5,13 @@ import { BodyRig } from './skeleton'
 import { buildMannequin } from './mannequin'
 import { buildRealBody, getCachedBodyTemplate, loadBodyTemplate, type BodyTemplate } from './body'
 import { templateAnchors } from './avatar'
+import {
+  applyBodyMorph,
+  getCachedBodyMorphs,
+  getCachedMorphTemplate,
+  loadMorphTemplate,
+  morphLoadAttempted,
+} from './bodymorph'
 import { buildGarment, FABRIC_CLEARANCE, girthScale, isTop, LAYER_GAP } from './garment'
 import { buildPhotoGirthTexture, createFabricMaterial, mannequinMaterial } from './fabric'
 import { buildCap, disposeCap, measureHeadFit, wearCap, type HeadFit } from './accessories'
@@ -13,6 +20,14 @@ import { BASE_FLUTTER, ClothSim, type PhysicsMode } from './cloth'
 import type { BodyParams, GarmentSpec } from '../types'
 
 export type PoseName = 'a' | 't' | 'walk' | 'reach'
+
+/**
+ * 人物变体：
+ *   original —— 原人物 avatar-f.glb，零形变（默认，保持现有渲染结果不变）
+ *   morph    —— 备份的新人物 avatar-morph.glb，按身材参数叠加 MakeHuman 形状形变
+ * 两份资产文件相同，只是走不同的模板加载链路，便于对比和随时回退。
+ */
+export type BodyVariant = 'original' | 'morph'
 
 type PoseMap = Record<string, [number, number, number]>
 
@@ -69,6 +84,10 @@ export class TwinViewer {
   readonly model = new THREE.Group()
 
   private rig: BodyRig | null = null
+  /** 当前人物变体。默认 original，现有人物路径完全不变 */
+  private bodyVariant: BodyVariant = 'original'
+  /** 本次 setBody 实际使用的人体模板（morph 变体下是形变后的副本） */
+  private activeTemplate: BodyTemplate | null = null
   /** 当前显示的人体：优先写实网格，加载失败/未就绪时退回程序化人台 */
   private body: THREE.SkinnedMesh | null = null
   private bodyToken = 0
@@ -188,12 +207,42 @@ export class TwinViewer {
     }
   }
 
+  getBodyVariant(): BodyVariant {
+    return this.bodyVariant
+  }
+
+  /**
+   * 切换人物变体。默认 original = 现有人物，一行形变都不加；
+   * 切到 morph 才启用备份的新人物 + 按身材的形状形变。可随时切回来对比。
+   */
+  setBodyVariant(v: BodyVariant) {
+    if (this.bodyVariant === v) return
+    this.bodyVariant = v
+    if (this.rig) this.setBody(this.rig.params)
+  }
+
+  /**
+   * 当前变体该用哪份人体模板。
+   * original 直接返回原缓存模板（与改动前完全一致）；
+   * morph 返回 avatar-morph.glb 的模板按当前身材形变后的副本。
+   */
+  private currentTemplate(params: BodyParams): BodyTemplate | null {
+    if (this.bodyVariant === 'morph' && morphLoadAttempted()) {
+      const t = getCachedMorphTemplate()
+      if (t) {
+        const m = getCachedBodyMorphs()
+        return m ? applyBodyMorph(t, params, m) : t
+      }
+    }
+    return getCachedBodyTemplate()
+  }
+
   setBody(params: BodyParams) {
     this.clearModel()
     // 有模板就按实测比例建骨架：人物的腿长、腰线、头身比都以资产为准，
     // 衣服跟着骨架走。没有模板（首屏第一次）才退回平均人假设。
-    const cached = getCachedBodyTemplate()
-    this.rig = new BodyRig(params, cached ? templateAnchors(cached) : null)
+    this.activeTemplate = this.currentTemplate(params)
+    this.rig = new BodyRig(params, this.activeTemplate ? templateAnchors(this.activeTemplate) : null)
     this.model.add(this.rig.root)
 
     // 先用程序化人台占位（同步、零等待），写实人体在模板加载完成后替换
@@ -207,18 +256,27 @@ export class TwinViewer {
     this.applyPoseInstant()
   }
 
+  /** 按当前变体加载所需资产。返回 false 表示彻底失败，保持人台不空白 */
+  private async loadCurrentAssets(): Promise<boolean> {
+    if (this.bodyVariant === 'morph') {
+      await loadMorphTemplate()
+      // fetchMorphBase 失败时会回退到原人物模板，所以这里两个缓存都要看
+      return !!getCachedMorphTemplate() || !!getCachedBodyTemplate()
+    }
+    return !!(await loadBodyTemplate())
+  }
+
   /** 写实人体就绪后替换人台；失败则保持人台，页面不会空白 */
   private upgradeBody() {
     const rig = this.rig
     if (!rig) return
     const token = ++this.bodyToken
-    const cached = getCachedBodyTemplate()
-    if (cached) {
-      this.useRealBody(cached)
+    if (this.activeTemplate) {
+      this.useRealBody(this.activeTemplate)
       return
     }
-    void loadBodyTemplate().then((template) => {
-      if (!template || token !== this.bodyToken || this.rig !== rig) return
+    void this.loadCurrentAssets().then((ok) => {
+      if (!ok || token !== this.bodyToken || this.rig !== rig) return
       // 模板刚拿到时，骨架用的还是平均人比例。这里按资产比例重建一遍，
       // 否则人体会被拉伸成"腿短头大"。第二次进 setBody 时缓存已就绪，直接走 useRealBody。
       this.setBody(rig.params)
@@ -558,6 +616,7 @@ export class TwinViewer {
     this.garmentSpecs = []
     this.removeCapMesh()
     this.hairMesh = null
+    this.activeTemplate = null
     if (this.body) {
       this.model.remove(this.body)
       this.body.geometry.dispose()
