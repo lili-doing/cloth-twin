@@ -25,7 +25,7 @@
 
 | 项目 | 协议 | 写实度 | GLB 导出 | 蒙皮骨 | 体型形变 | 本地/在线 | 商用 | 集成难度 |
 |---|---|---|---|---|---|---|---|---|
-| **MakeHuman** | AGPL3 | 半写实→较写实 | 需转（FBX/OBJ/Collada） | ✅ | ✅ 3000+ morph | 本地 | 模型资产可商用* | 中（转 glb + 19 骨重映射） |
+| **MakeHuman** | **资产 CC0 1.0** / 代码 AGPL3 | 半写实→较写实 | 需转（FBX/OBJ/Collada） | ✅ | ✅ 3000+ morph | 本地 | ✅ 资产公有领域可商用 | 中（转 glb + 19 骨重映射） |
 | **HumGen3D** | GPL | 写实 | 经 Blender | ✅ | ✅ | 本地（需 Blender） | 研究/个人 | 高（依赖 Blender） |
 | **Ready Player Me** | 自定义免费许可 | 半写实卡通 | ✅ 原生 glb | ✅ | ⚠️ 有限滑块 | 在线 | 可商用（需账户/品牌） | 极低（官方 three.js SDK） |
 | **SMPL / SMPL-X** | 需申请授权 | 中性写实 | 需转 | ✅ + betas | ✅ betas 体型参数 | 本地（需模型文件） | 商用需授权 | 高（自建渲染） |
@@ -37,7 +37,7 @@
 | **SmartAvatar** | 研究 | 文本/图像引导 | 经 HumGen3D | ✅ | ✅ | 本地（需 Blender） | 研究 | 高 |
 | **UniRig** | 开源 | 自动骨架绑定工具 | 辅助 | 自动 | — | 本地 | — | 辅助工具 |
 
-> \* AGPL3 仅约束对 MakeHuman **代码本身**的修改分发；使用其导出模型资产不受传染，可商用。
+> \* **授权已核实更正（2026-11-05）**：`makehumancommunity/makehuman` 把代码与资产分开授权 —— `LICENSE.ASSETS.md` 是 **CC0 1.0**（公有领域，可商用、可再分发、无需署名，每个 `.target` 文件头也写明「explicitly released as CC0 in september 2020」），`LICENSE.CODE.md` 才是 **AGPL-3.0**（仅约束软件代码本身）。旧版本文档写「AGPL3，模型资产可商用」是把两者混为一谈了；CC0 比"可商用"更彻底，对产品化最友好。
 
 ---
 
@@ -50,25 +50,36 @@
 
 ---
 
-## 4. 本机环境约束（关键）
+## 4. 本机环境约束（2026-11-05 22:58 更新：外网已恢复）
 
-- **无外网**：`curl`/`Invoke-WebRequest` 超时；仅 `WebFetch` 可读文本；仅 `npm` 镜像 + `gitee` 可达；`raw.githubusercontent` / `npmjs` / `Sketchfab` / `Ready Player Me` 在线生成 **均不可达**。
-- 因此：**MakeHuman 官网下载、RPM 在线生成、Daz/CC/MetaHuman 成品获取**当前在本机均不可行；**可落地资产仅限本地已有**（`public/models/avatar-f.glb` 等 + `/d/3D_clothes/three-simplecloth-main/public/*.glb`）。
-- 联网资产获取需**在有网机器操作**，或**走 gitee 中转**回本机。
+> **用户告知并实测：外网已恢复，二进制文件也能直接下载。旧的「本机无外网 / 只能走 gitee 中转」约束作废。**
+
+实测通（HTTP 200）的端点：`raw.githubusercontent.com`、`registry.npmjs.org`、`api.github.com`、`github.com`、`pypi.org`、`huggingface.co`、`smpl.is.tue.mpg.de`、`gitee.com`、`registry.npmmirror.com`、`sketchfab.com`。
+二进制实测：从 GitHub raw 下载 `CesiumMan.glb` 成功（438044 字节，文件头 `glTF` 魔数校验通过），确认**不再需要中转**。
+
+- **仍然存在的限制**：本机**无法启动浏览器**（Edge headless / Playwright / agent-browser 均被沙箱 SIGTERM），要看渲染结果仍需离线光栅器 `tmp/glb.mjs` + `tmp/raster.mjs`。
+- 个别站点证书异常：`www.makehumancommunity.org` 报 `SEC_E_WRONG_PRINCIPAL`（SNI 主体不符），但 GitHub 上的 MakeHuman 仓库与 raw 文件完全可达，不影响取资产。
+- 因此本文后续所有「有网机器导出 → gitee 中转回本机」的措辞均可简化为**本机直接下载 + 本地转换**。
 
 ---
 
 ## 5. 推荐路线
 
-### 5.1 长期精确路线（推荐）：MakeHuman 系 + Morph Targets
-- **理由**：完全本地、开源（AGPL3）、3000+ morph 参数（体型/年龄/性别/肌肉全可调），与「按用户身材形变 + 参数精确对齐」目标最契合。
-- **做法**：在有网机器用 MakeHuman 导出带完整 morph targets 的精细 glb → gitee 中转回本机 → 按 `avatar.ts` 现有流程重映射到 19 骨；用 morph 权重驱动 chest/waist/hip 围度，反推衣服 `radiusAtTheta`。
-- **商用**：导出模型资产可商用；AGPL 不约束使用其输出。
-- **注意**：当前在用资产是 Mixamo/catwalk 系（不是 MakeHuman 衍生），换资产后 `avatar.ts` 的 `BONE_MAP` 需按新骨骼命名调整。
+### 5.1 长期精确路线（推荐，且**现已可在本机直接执行**）：MakeHuman CC0 资产 + Morph Targets
+- **理由**：资产 **CC0**（公有领域，商用无顾虑）、3000+ morph 参数、而且**自带按围度命名的 target**，与「按用户三围形变 + 参数精确对齐」目标最契合。
+- **关键发现（2026-11-05 联网核实）**：`makehuman/data/targets/measure/` 下有 38 个 `*-incr/-decr` 成对的围度 morph target，三围齐全：
+  - `measure-bust-circ-incr/decr.target`（胸围）
+  - `measure-waist-circ-incr/decr.target`（腰围）
+  - `measure-hips-circ-incr/decr.target`（臀围）
+  - 另有 neck / shoulder / thigh / calf / ankle / wrist / upperarm / underbust 等围度与长度 target —— 正好对上 `MODELING_SPEC.md` 里列的「待补参数」。
+  - 配套：`makehuman/data/3dobjs/base.obj`（1.75MB 基础网格）、`data/rigs/default.mhskel`（骨架）、`data/rigs/default_weights.mhw`（蒙皮权重）、`data/skins/`（贴图）。
+- **做法（无需再中转）**：本机直接下载上述文件 → 把 `.target` 转成 glTF morph targets（`.target` 是纯文本 `顶点索引 dx dy dz` 列表）→ 按 `avatar.ts` 现有流程重映射到 19 骨 → 用 chest/waist/hip 的比值驱动对应 morph 权重，再由同一组比值反推衣服 `radiusAtTheta`。
+- **商用**：CC0，无署名/传染要求。
+- **注意**：当前在用资产是 Mixamo/catwalk 系（不是 MakeHuman 衍生），换资产后 `avatar.ts` 的 `BONE_MAP` 需按新骨骼命名调整；`buildRealBody` 的「纯缩放」假设也要改成「morph 形变后重新量截面」。
 
 ### 5.2 快速 MVP 路线（演示用）：Ready Player Me
 - **理由**：原生 glb + 官方 three.js SDK，集成最快，半写实形象立即可用。
-- **限制**：体型滑块有限、依赖在线服务与账户、底层不透明，不适合「参数精确对齐」长期目标；本机需有网环境/gitee 中转。
+- **限制**：体型滑块有限、依赖在线服务与账户、底层不透明，不适合「参数精确对齐」长期目标。外网已恢复，此路线现在技术上可达，但仍不推荐作为主路线。
 
 ### 5.3 数学内核备选：SMPL / SMPL-X
 - **理由**：`betas` 参数直接对应体型（身高/围度），数学上最契合 `MODELING_SPEC` 的参数化思路，可作「体型参数模型」内核。
@@ -86,13 +97,14 @@
 
 ---
 
-## 7. 下一步行动
+## 7. 下一步行动（外网恢复后重排）
 
 1. ~~检查本地 ANNY 资产是否带 morph targets~~ —— **已核实：本机 5 个 glb 的 `morph` 全为 0，无一支持体型形变**（见第 8 节）。
 2. **本机不需要再"接入 catwalk"**：`avatar-f.glb` 就是 catwalk 的裸身版，已接入。完整版 catwalk 多出来的只是连衣裙/高跟鞋/走秀动画，接进来不会让人物更真实，反而与分层穿衣冲突。
-3. **有网机器**：用 MakeHuman 导出一个带完整 morph 的精细 glb，gitee 中转回本机，验证 19 骨重映射 + 围度反推。
-4. **若需快速真实形象演示**：在有网环境生成 RPM glb 走 gitee 中转。
-5. **Phase 2 起**：用 morph targets 替换当前「纯缩放骨架」方案（`body.ts` 的 `M_j = T·S·T` 仅整体缩放，无法真实改变体型轮廓）。
+3. **【现在可做，推荐】本机直接下载 MakeHuman CC0 资产**：`base.obj` + `default.mhskel` + `default_weights.mhw` + `targets/measure/*.target` + `skins/`，写一个 `.target → glTF morph target` 的转换脚本，产出带三围 morph 的 glb。不再需要 gitee 中转。
+4. **验证链路**：按 `avatar.ts` 现有流程重映射 19 骨 → 用 chest/waist/hip 比值驱动 morph → 重新量 `sliceProfile`/`torsoProfile` → 反推衣服 `radiusAtTheta`，用离线光栅器检查穿模。
+5. **Phase 2 落地**：用 morph targets 替换当前「纯缩放骨架」方案（`body.ts` 的 `M_j = T·S·T` 仅整体缩放，无法真实改变体型轮廓），让 6 种身材预设真正改变网格形状。
+6. **可选**：若只需快速换脸/换发型演示，再考虑 RPM（仍需账户）。
 
 ---
 
@@ -106,7 +118,7 @@
 | **格式与渲染绑定** | Daz (`.duf`/OBJ/FBX)、CC5 (`.ccProject`/FBX)、MetaHuman (UE 资产) 都不是 glb；MetaHuman 明确要求「必须通过虚幻引擎进行最终渲染」，不能导出网格给 Three.js/Web 直接用。Daz/CC 的成品要进 Web 需经 Blender 转 glb + 重绑骨骼 + 材质重做。 |
 | **骨骼与本项目不兼容** | 三者骨骼（Genesis 8/9、CC 骨架、MetaHuman 面部+身体 rig）与 ClothTwin 的 19 骨完全不同，必须重映射蒙皮权重，并重新实测 `torsoProfile`/`sliceProfile`/`legProfile`，否则衣服立刻穿模。 |
 | **无 morph / 体型不可调** | 成品人物是固定体型的单体网格；即使导入，也只能整体缩放，仍然做不到「按用户三围形变」。 |
-| **本机无外网** | Daz/CC 需下载安装器与商店内容，MetaHuman Creator 是云端服务；本机 `curl`/`Invoke-WebRequest` 超时，仅 WebFetch 可读文本，三者都下载不到。 |
+| ~~本机无外网~~（**已失效**） | 2026-11-05 22:58 外网已恢复，二进制可下载。此项不再是障碍，但**前四项（授权/格式/骨骼/morph）依然成立**，所以结论不变。 |
 
 > 补充：Daz 官网确有 `daz-licenses` 页说明「在游戏等交互场景使用 3D 模型」属于单独授权类别；CC5 于 2025-08-27 发布、商业化授权；MetaHuman Creator 2025 起完全并入 UE 5.6。三者都更接近「付费/受限授权的素材生态」，不是可直接放入开源项目的资产。
 
@@ -122,4 +134,4 @@
 
 **关键发现**：`avatar-f.glb` 的 `body`/`hair_inner`/`eyes_inner` 三个 mesh 的顶点数与 `catwalk.glb` **逐一完全一致**（26591 / 8184 / 386），材质名也相同 —— 它就是 catwalk 剥掉 `dress` 连衣裙、`Heels_V1` 高跟鞋、`Plane`/`Cylinder` 道具与走秀动画后的裸身版。`avatar.ts` 头部注释也写明「现成的写实人物（catwalk.glb，26.5k 顶点）已经在本地，运行时做一次提取」。
 
-**所以**：项目里其实早就用上了一个「做好的真实人物形象」，且 19 骨重映射、截面实测链路全部跑通。用户感觉"卡通"的根因不是缺写实资产，而是 ① 无 morph 导致身材不可变 ② 发色/皮肤材质渲染观感 ③ 头发造型。换 Daz/CC/MetaHuman 成品既下载不到、也不能解决 ①。
+**所以**：项目里其实早就用上了一个「做好的真实人物形象」，且 19 骨重映射、截面实测链路全部跑通。用户感觉"卡通"的根因不是缺写实资产，而是 ① 无 morph 导致身材不可变 ② 发色/皮肤材质渲染观感 ③ 头发造型。换 Daz/CC/MetaHuman 成品**即使现在能下载也解决不了 ①**（固定体型单体网格 + 授权受限），真正该做的是换用带围度 morph 的 CC0 资产（第 5.1 节）。
