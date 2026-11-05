@@ -11,24 +11,49 @@ export const DEFAULT_BODY: BodyParams = {
   build: 0.45,
 }
 
+/**
+ * 身材类型预设（6 种），参考运动健身 App 的体型分类。
+ *
+ * 每种预设给出该体型的典型围度组合，用户选中后再用滑杆微调。
+ * build 参数控制大腿/上臂围度的丰满度（0=纤细，1=丰满），
+ * 影响布料物理的腿圆柱半径 thighR = 0.058*H*(1+build*0.14)。
+ */
 export const BODY_PRESETS: { id: string; label: string; hint: string; patch: Partial<BodyParams> }[] = [
   {
     id: 'slim',
     label: '偏瘦',
-    hint: '身高 175 · 胸围 86',
-    patch: { height: 175, chest: 86, waist: 70, hip: 90, shoulder: 42, build: 0.18 },
+    hint: '175cm · 胸围 86 · 腰围 66',
+    patch: { height: 175, chest: 86, waist: 66, hip: 88, shoulder: 42, arm: 62, leg: 82, build: 0.15 },
   },
   {
     id: 'regular',
     label: '标准',
-    hint: '身高 172 · 胸围 92',
-    patch: { height: 172, chest: 92, waist: 76, hip: 96, shoulder: 44, build: 0.45 },
+    hint: '172cm · 胸围 92 · 腰围 76',
+    patch: { height: 172, chest: 92, waist: 76, hip: 96, shoulder: 44, arm: 60, leg: 80, build: 0.45 },
+  },
+  {
+    id: 'athletic',
+    label: '运动型',
+    hint: '176cm · 胸围 98 · 腰围 78',
+    patch: { height: 176, chest: 98, waist: 78, hip: 98, shoulder: 46, arm: 63, leg: 82, build: 0.65 },
   },
   {
     id: 'strong',
     label: '偏壮',
-    hint: '身高 178 · 胸围 104',
-    patch: { height: 178, chest: 104, waist: 88, hip: 102, shoulder: 48, build: 0.78 },
+    hint: '178cm · 胸围 104 · 腰围 88',
+    patch: { height: 178, chest: 104, waist: 88, hip: 102, shoulder: 48, arm: 63, leg: 82, build: 0.78 },
+  },
+  {
+    id: 'curvy',
+    label: '丰满',
+    hint: '165cm · 胸围 98 · 腰围 80',
+    patch: { height: 165, chest: 98, waist: 80, hip: 108, shoulder: 42, arm: 56, leg: 74, build: 0.72 },
+  },
+  {
+    id: 'plus',
+    label: '微胖',
+    hint: '168cm · 胸围 108 · 腰围 94',
+    patch: { height: 168, chest: 108, waist: 94, hip: 114, shoulder: 44, arm: 57, leg: 75, build: 0.88 },
   },
 ]
 

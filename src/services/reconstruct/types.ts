@@ -139,7 +139,7 @@ export interface BodyFitInput {
   /** 必填：人物实际身高，作为像素→厘米的比例尺 */
   heightCm: number
   weightKg?: number
-  preset?: 'slim' | 'regular' | 'strong'
+  preset?: 'slim' | 'regular' | 'athletic' | 'strong' | 'curvy' | 'plus'
   /** 用户手填的三围；填了就覆盖照片估计 */
   known?: Partial<Pick<BodyParams, 'chest' | 'waist' | 'hip' | 'shoulder'>>
   workWidth?: number

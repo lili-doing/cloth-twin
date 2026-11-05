@@ -59,9 +59,12 @@ export function armsSeparateSomewhere(sil: Silhouette, fromRow: number): boolean
 }
 
 const PRESETS: Record<string, Partial<BodyParams>> = {
-  slim: { chest: 86, waist: 70, hip: 90, shoulder: 42, build: 0.18 },
+  slim: { chest: 86, waist: 66, hip: 88, shoulder: 42, build: 0.15 },
   regular: { chest: 92, waist: 76, hip: 96, shoulder: 44, build: 0.45 },
+  athletic: { chest: 98, waist: 78, hip: 98, shoulder: 46, build: 0.65 },
   strong: { chest: 104, waist: 88, hip: 102, shoulder: 48, build: 0.78 },
+  curvy: { chest: 98, waist: 80, hip: 108, shoulder: 42, build: 0.72 },
+  plus: { chest: 108, waist: 94, hip: 114, shoulder: 44, build: 0.88 },
 }
 
 interface Landmarks {

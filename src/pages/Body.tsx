@@ -22,7 +22,10 @@ const POSES: { id: PoseName; label: string }[] = [
 const PRESETS = [
   { id: 'slim' as const, label: '偏瘦' },
   { id: 'regular' as const, label: '标准' },
-  { id: 'strong' as const, label: '健壮' },
+  { id: 'athletic' as const, label: '运动型' },
+  { id: 'strong' as const, label: '偏壮' },
+  { id: 'curvy' as const, label: '丰满' },
+  { id: 'plus' as const, label: '微胖' },
 ]
 
 function sizeFromChest(chest: number) {
@@ -45,7 +48,7 @@ export default function BodyPage() {
   const [busy, setBusy] = useState(false)
   const [applied, setApplied] = useState(false)
   const [weight, setWeight] = useState('')
-  const [preset, setPreset] = useState<'slim' | 'regular' | 'strong'>('regular')
+  const [preset, setPreset] = useState<'slim' | 'regular' | 'athletic' | 'strong' | 'curvy' | 'plus'>('regular')
   const [known, setKnown] = useState({ chest: '', waist: '', hip: '' })
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -148,7 +151,7 @@ export default function BodyPage() {
       </div>
 
       <div className="px-4 pt-4">
-        <SectionTitle title="体型预设" desc="先用预设接近真实体型，再用滑杆微调" />
+        <SectionTitle title="身材类型" desc="选择最接近的体型，再用下方滑杆微调" />
         <div className="mb-6 grid grid-cols-3 gap-2">
           {BODY_PRESETS.map((p) => {
             const active = Math.abs(body.height - (p.patch.height ?? 0)) < 0.6

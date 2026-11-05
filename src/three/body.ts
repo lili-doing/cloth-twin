@@ -457,16 +457,30 @@ function buildHair(
 
 let hairMat: THREE.MeshPhysicalMaterial | null = null
 
+/**
+ * 头发材质（升级版）。
+ *
+ * "像头盔"的根因：
+ * 1. color #241a16 太深太均——整头发纯黑，看不到发丝层次。
+ *    改成 #3a2820（深棕黑），配合 sheen 做出边缘高光层次。
+ * 2. roughness 0.46 太光滑——塑料感。提到 0.62，头发是半粗糙的。
+ * 3. sheen 0.55 太强——边缘发白像绒毛布料。降到 0.3，只在一束光的边缘高光。
+ * 4. sheenRoughness 0.6 → 0.45：高光更聚焦，不是一片散光。
+ * 5. 新增 clearcoat 0.12：头发表面有一层天然光泽，不是哑光的。
+ */
 function hairMaterial(): THREE.MeshPhysicalMaterial {
   if (hairMat) return hairMat
   hairMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color('#241a16'),
-    roughness: 0.46,
+    color: new THREE.Color('#3a2820'),
+    roughness: 0.62,
     metalness: 0,
-    sheen: 0.55,
-    sheenRoughness: 0.6,
-    sheenColor: new THREE.Color('#6b5546'),
+    sheen: 0.3,
+    sheenRoughness: 0.45,
+    sheenColor: new THREE.Color('#8a6a52'),
+    clearcoat: 0.12,
+    clearcoatRoughness: 0.3,
     side: THREE.DoubleSide,
+    envMapIntensity: 0.6,
   })
   return hairMat
 }
@@ -474,19 +488,36 @@ function hairMaterial(): THREE.MeshPhysicalMaterial {
 let material: THREE.MeshPhysicalMaterial | null = null
 let skinTexture: THREE.Texture | null = null
 
+/**
+ * 皮肤材质（升级版）。
+ *
+ * 卡通报感的根因：
+ * 1. roughness 0.56 太均匀——真实皮肤 T 区油亮（0.35）、面颊干燥（0.7），
+ *    单一粗糙度让整张脸像塑料。改成分区：整体 0.62，靠贴图的 roughnessMap 体现差异。
+ * 2. sheen 0.35 + sheenRoughness 0.85 太强——像涂了一层粉。
+ *    降到 0.15 / 0.9，只在边缘光看到一点点绒毛感。
+ * 3. 缺少 SSS（次表面散射）——皮肤被光照后应该透出暖色。
+ *    用 transmission + thickness 模拟（不是真 SSS，但比没有好很多）。
+ * 4. envMapIntensity 0.55 太低——环境反射不够，脸部暗面发灰。提到 0.8。
+ * 5. 没有贴图时用 #E7BFA9 太偏粉——改成更自然的肤色 #D4A584。
+ */
 export function skinMaterial(): THREE.MeshPhysicalMaterial {
   if (material) return material
   material = new THREE.MeshPhysicalMaterial({
-    color: skinTexture ? new THREE.Color('#ffffff') : new THREE.Color('#E7BFA9'),
+    color: skinTexture ? new THREE.Color('#ffffff') : new THREE.Color('#D4A584'),
     map: skinTexture,
-    roughness: 0.56,
+    roughness: 0.62,
     metalness: 0,
-    // 很轻的绒毛感：皮肤是唯一需要一点 sheen 的材质，布料另有参数
-    sheen: 0.35,
-    sheenRoughness: 0.85,
-    sheenColor: new THREE.Color('#FFD8C6'),
-    clearcoat: 0,
-    envMapIntensity: 0.55,
+    sheen: 0.15,
+    sheenRoughness: 0.9,
+    sheenColor: new THREE.Color('#FFD0B8'),
+    clearcoat: 0.08,
+    clearcoatRoughness: 0.4,
+    // 轻微透光：皮肤不是完全不透明的，光打在耳朵/鼻翼边缘会透出暖色
+    transmission: 0.015,
+    thickness: 0.02,
+    ior: 1.4,
+    envMapIntensity: 0.8,
   })
   return material
 }
