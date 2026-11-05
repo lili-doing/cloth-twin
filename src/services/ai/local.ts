@@ -1,5 +1,6 @@
 import type { CareQuote, Garment, MaterialKind, MaterialReading, OutfitSuggestion, ResaleQuote } from '../../types'
 import { layerOf } from '../../types'
+import { CATEGORY_BASE, MATERIAL_FACTOR } from '../../data/care'
 import { hexToHsl, hueDistance, isNeutral } from '../../lib/utils'
 import type { AiProvider, CareInput, MaterialInput, OutfitInput } from './types'
 
@@ -39,29 +40,6 @@ const CARE_LABEL: Record<MaterialKind, { labels: string[]; temp: number; notes: 
     temp: 30,
     notes: ['混纺以最娇贵的成分为准', '建议使用洗衣袋减少摩擦'],
   },
-}
-
-const CATEGORY_BASE: Record<string, number> = {
-  tee: 12,
-  shirt: 18,
-  hoodie: 22,
-  sweater: 24,
-  dress: 28,
-  coat: 32,
-  vest: 14,
-  pants: 20,
-  skirt: 18,
-  shorts: 12,
-}
-
-const MATERIAL_FACTOR: Record<MaterialKind, number> = {
-  cotton: 1,
-  polyester: 0.9,
-  wool: 1.35,
-  denim: 1.1,
-  silk: 1.8,
-  leather: 2.2,
-  blend: 1.05,
 }
 
 const URGENCY_FACTOR = { standard: 1, express: 1.35, urgent: 1.7 }

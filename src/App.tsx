@@ -9,6 +9,7 @@ import GarmentDetail from './pages/GarmentDetail'
 import TryOn from './pages/TryOn'
 import Outfits from './pages/Outfits'
 import Shop from './pages/Shop'
+import SellNew from './pages/SellNew'
 import Care from './pages/Care'
 import Orders from './pages/Orders'
 import Resale from './pages/Resale'
@@ -33,6 +34,7 @@ export default function App() {
         <Route path="try-on" element={<TryOn />} />
         <Route path="outfits" element={<Outfits />} />
         <Route path="shop" element={<Shop />} />
+        <Route path="shop/sell-new" element={<SellNew />} />
         <Route path="care" element={<Care />} />
         <Route path="orders" element={<Orders />} />
         <Route path="resale" element={<Resale />} />

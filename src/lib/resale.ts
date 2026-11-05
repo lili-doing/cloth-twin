@@ -1,5 +1,5 @@
 import type { Garment } from '../types'
-import { conditionFromScore, DORMANT_SEED, type ConditionLevel } from '../data/secondhand'
+import { conditionFromScore, DORMANT_SEED, type ConditionLevel, type Trade } from '../data/secondhand'
 
 /**
  * 二手回收平台的分析逻辑。
@@ -272,4 +272,39 @@ export function dormantListings(garments: Garment[]): DormantListing[] {
     })
 
   return [...real, ...demo].sort((a, b) => b.days - a.days)
+}
+
+/**
+ * 用户真实挂售的衣物 → 交易记录。
+ *
+ * 上一版交易页只读演示数据，卖完一件跳过来什么都没有，闭环是断的。
+ * 这里把「已挂牌但还没成交」的衣物补成交易的第一站（listed），
+ * 之后买家下单、寄件、查验都由流程推进。
+ */
+export function myTrades(garments: Garment[]): Trade[] {
+  return garments
+    .filter((g) => g.listedForResale && g.listedAt)
+    .map((g) => {
+      const price = g.resalePrice ?? Math.round(g.price * 0.5)
+      const net = Math.round(price * 0.95) - 12
+      return {
+        id: `mine_${g.id}`,
+        // 用衣物 id 派生单号：刷新页面也不会变，方便对账
+        code: `CT-S-${g.id.slice(-5).toUpperCase()}`,
+        garmentId: g.id,
+        name: g.name,
+        brand: g.brand,
+        size: g.sizeLabel,
+        condition: conditionFromScore(g.healthScore, g.wearCount),
+        spec: g.spec,
+        price,
+        net,
+        stage: 'listed' as const,
+        createdAt: g.listedAt!,
+        note:
+          g.listingKind === 'new'
+            ? '全新转让已上架，等待买家下单'
+            : '已挂牌，等待买家下单',
+      }
+    })
 }

@@ -188,6 +188,8 @@ export default function SellWizard() {
     const code = `CT-S-${Math.floor(88000 + Math.random() * 900)}`
     updateGarment(garment.id, {
       listedForResale: true,
+      // 走这个向导的衣物都来自衣橱，属于二手
+      listingKind: 'used',
       // 记下挂牌时间与挂牌价：长期未售出的天数、橱窗显示的价格都要用
       listedAt: new Date().toISOString(),
       resalePrice: price,

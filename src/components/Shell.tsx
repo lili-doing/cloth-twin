@@ -15,10 +15,9 @@ const TABS = [
 /** 运营类页面用更宽的画框，表格才放得下 */
 const WIDE = ['/admin', '/agent']
 
-/** 这几个页面自己没有头部，由外壳统一提供 */
+/** 这几个页面自己没有头部，由外壳统一提供。洗护估价自带分步头部，不在这里 */
 const HEADERS: Record<string, { title: string; desc: string }> = {
   '/outfits': { title: '智能搭配', desc: '色相、图案与成色共同决定的组合' },
-  '/care': { title: '洗护估价', desc: '面料识别 → 养护方案 → 透明报价' },
   '/resale': { title: '二手回收', desc: '档案直通 · 透明估价 · 全链路可追溯' },
   '/agent': { title: '代理端', desc: '接单、核验与档案同步' },
   '/admin': { title: '后台管理', desc: '运营数据、代理与订单治理' },
@@ -137,12 +136,18 @@ export function PageHeader({
   back = true,
   right,
   transparent,
+  onBack,
+  backTo,
 }: {
   title: string
   desc?: string
   back?: boolean
   right?: ReactNode
   transparent?: boolean
+  /** 自定义返回行为（比如分步流程里退到上一步，而不是离开页面） */
+  onBack?: () => void
+  /** 返回到指定页面。不传就走浏览器历史 */
+  backTo?: string
 }) {
   const navigate = useNavigate()
   return (
@@ -154,8 +159,13 @@ export function PageHeader({
     >
       {back && (
         <button
-          onClick={() => navigate(-1)}
+          onClick={() => {
+            if (onBack) onBack()
+            else if (backTo) navigate(backTo)
+            else navigate(-1)
+          }}
           className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-surface text-ink shadow-card"
+          aria-label="返回"
         >
           <ChevronLeft size={18} />
         </button>

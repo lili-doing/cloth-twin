@@ -35,7 +35,11 @@ export default function Orders() {
 
   return (
     <div className="pb-6">
-      <PageHeader title="我的订单" desc={`${orders.length} 单 · 取件、洗护、送回全链路可追溯`} back={false} />
+      <PageHeader
+        title="我的订单"
+        desc={`${orders.length} 单 · 取件、洗护、送回全链路可追溯`}
+        backTo="/me"
+      />
 
       <div className="space-y-3 px-4">
         {orders.map((o) => (
@@ -157,6 +161,12 @@ export default function Orders() {
                   <span className="text-faint">代理</span>
                   <span>{agent ? `${agent.name} · ${agent.campus}` : '待分配'}</span>
                 </div>
+                {order.method && (
+                  <div className="flex justify-between">
+                    <span className="text-faint">清洗方式</span>
+                    <span>{order.method}</span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-faint">取件时段</span>
                   <span>{order.pickupWindow}</span>

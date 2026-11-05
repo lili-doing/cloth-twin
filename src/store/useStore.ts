@@ -31,6 +31,7 @@ interface NewOrderInput {
   note: string
   price: number
   pickupWindow: string
+  method?: string
 }
 
 interface AppState {
@@ -127,6 +128,7 @@ export const useStore = create<AppState>()(
           note: input.note,
           createdAt: new Date().toISOString(),
           pickupWindow: input.pickupWindow,
+          method: input.method,
           stops: [
             {
               at: new Date().toISOString(),

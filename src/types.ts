@@ -132,6 +132,11 @@ export interface Garment {
   washCount: number
   wearCount: number
   listedForResale: boolean
+  /**
+   * 挂售类型：全新转让走「买·一手」，穿用过的走「买·二手」。
+   * 没有这个字段的老档案按二手处理——它们都是从衣橱里挂出去的。
+   */
+  listingKind?: 'new' | 'used'
   /** 挂售时间。用于判断"长期未售出"——只看布尔值不知道挂了多久 */
   listedAt?: string
   /** 挂牌价。橱窗要显示、长期未售出的降价建议也要基于它 */
@@ -209,6 +214,8 @@ export interface Order {
   note: string
   createdAt: string
   pickupWindow: string
+  /** 具体工艺（干洗 / 手洗 / 局部去渍…）。下单时定下来的，订单详情要能查到 */
+  method?: string
   stops: OrderStop[]
 }
 

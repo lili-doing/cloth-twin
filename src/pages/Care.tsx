@@ -1,20 +1,55 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Check, Loader2, Sparkles, Truck, WashingMachine } from 'lucide-react'
+import {
+  ArrowLeft,
+  ArrowRight,
+  BadgeCheck,
+  Camera,
+  Droplets,
+  Info,
+  Loader2,
+  Scissors,
+  Sparkles,
+  WashingMachine,
+  Wind,
+  X,
+  Zap,
+} from 'lucide-react'
 import { useStore } from '../store/useStore'
+import { CategoryBoards } from '../components/CategoryBoards'
+import { Choice, RecognizeRow } from '../components/RecognizeRow'
 import { GarmentFlat } from '../components/GarmentFlat'
-import { Badge, Button, Card, Field, Progress, SectionTitle, inputCls } from '../components/ui'
-import { ai } from '../services/ai'
-import { MATERIAL_LABEL, type CareQuote, type MaterialKind, type MaterialReading } from '../types'
+import { PageHeader } from '../components/Shell'
+import { Badge, Button, Card, SectionTitle, Sheet, inputCls } from '../components/ui'
+import { BOARD_LABEL, boardOf, type BoardKey } from '../data/boards'
+import {
+  CARE_FLAWS,
+  CARE_SERVICES,
+  CARE_SERVICE_META,
+  FLAW_LABEL,
+  ONLINE_AGENTS,
+  PICKUP_FEE,
+  WASH_METHODS,
+  WASH_METHOD_META,
+  acceptanceAt,
+  cannotWater,
+  careEstimate,
+  methodAvailable,
+  recommendedMethod,
+  severityFromFlaws,
+  type CareService,
+  type WashMethod,
+} from '../data/care'
+import { CONDITION_LABEL, conditionFromScore, type ConditionLevel } from '../data/secondhand'
+import { CATEGORY_LABEL, MATERIAL_LABEL, type Garment, type MaterialKind } from '../types'
 import { cn, money } from '../lib/utils'
 
-type Urgency = 'standard' | 'express' | 'urgent'
+const STEPS = ['选衣物', '识别核对', '估价下单'] as const
+const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL']
+const CONDITIONS: ConditionLevel[] = ['new', 'p99', 'p95', 'p90', 'p80']
+const MATERIALS: MaterialKind[] = ['cotton', 'polyester', 'wool', 'denim', 'silk', 'leather', 'blend']
 
-const URGENCY: { value: Urgency; label: string; hint: string }[] = [
-  { value: 'standard', label: '标准', hint: '48 小时内送回' },
-  { value: 'express', label: '加急', hint: '24 小时内送回' },
-  { value: 'urgent', label: '特急', hint: '当日取送' },
-]
+type Editing = 'size' | 'condition' | 'material' | 'flaw' | null
 
 export default function Care() {
   const navigate = useNavigate()
@@ -22,241 +57,769 @@ export default function Care() {
   const garments = useStore((s) => s.garments)
   const createOrder = useStore((s) => s.createOrder)
 
-  const [selectedId, setSelectedId] = useState<string | null>(params.get('g') ?? garments[0]?.id ?? null)
-  const [reading, setReading] = useState<MaterialReading | null>(null)
-  const [quote, setQuote] = useState<CareQuote | null>(null)
-  const [urgency, setUrgency] = useState<Urgency>('standard')
-  const [override, setOverride] = useState<MaterialKind | ''>('')
-  const [loading, setLoading] = useState(false)
+  const initialId = params.get('g')
+
+  const [step, setStep] = useState(1)
+  const [garmentId, setGarmentId] = useState<string | null>(initialId)
+  const [board, setBoard] = useState<BoardKey | null>(() => {
+    const g = garments.find((x) => x.id === initialId)
+    return g ? boardOf(g.category) : null
+  })
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const [service, setService] = useState<CareService>('wash')
+
+  /* ---- AI 识别出来的四项，全部可改 ---- */
+  const [size, setSize] = useState('M')
+  const [condition, setCondition] = useState<ConditionLevel>('p95')
+  const [material, setMaterial] = useState<MaterialKind>('cotton')
+  const [flaws, setFlaws] = useState<string[]>(['无'])
+  const [method, setMethod] = useState<WashMethod>('machine')
+  const [editing, setEditing] = useState<Editing>(null)
+
+  /* ---- 估价 ---- */
+  const [estimating, setEstimating] = useState(false)
+  const [price, setPrice] = useState(0)
   const [address, setAddress] = useState('桃李苑 6 号楼 412')
-  const [placed, setPlaced] = useState<string | null>(null)
 
-  const garment = useMemo(() => garments.find((g) => g.id === selectedId) ?? null, [garments, selectedId])
-
-  useEffect(() => {
-    if (!garment) return
-    let alive = true
-    setLoading(true)
-    setReading(null)
-    ai.detectMaterial({
-      category: garment.category,
-      color: garment.spec.color,
-      pattern: garment.spec.pattern,
-      declared: override || undefined,
-    })
-      .then((r) => {
-        if (alive) setReading(r)
-      })
-      .finally(() => {
-        if (alive) setLoading(false)
-      })
-    return () => {
-      alive = false
-    }
-  }, [garment, override])
+  const topRef = useRef<HTMLDivElement>(null)
+  /** 从衣物详情页带 ?g= 进来时直接弹服务选择，不用再点一遍那件衣服 */
+  const openedFromLink = useRef(false)
 
   useEffect(() => {
-    if (!garment) return
-    let alive = true
-    ai.quoteCare({ garment, urgency }).then((q) => {
-      if (alive) setQuote(q)
-    })
-    return () => {
-      alive = false
-    }
-  }, [garment, urgency])
+    if (openedFromLink.current || !initialId) return
+    const g = garments.find((x) => x.id === initialId)
+    if (!g) return
+    openedFromLink.current = true
+    setBoard(boardOf(g.category))
+    openService(g)
+    // openService 只读当前渲染闭包里的 state，不需要进依赖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [garments, initialId])
 
-  function placeOrder() {
-    if (!garment || !quote) return
-    const order = createOrder({
-      service: 'wash',
-      garmentIds: [garment.id],
-      address,
-      note: `${MATERIAL_LABEL[(override || reading?.material) as MaterialKind] ?? ''}洗护 · ${URGENCY.find((u) => u.value === urgency)?.label}`,
-      price: quote.total,
-      pickupWindow: urgency === 'urgent' ? '今天 18:00–20:00' : '明天 18:00–20:00',
+  const pool = useMemo(() => garments.filter((g) => !g.isBase), [garments])
+  const counts = useMemo(() => {
+    const c: Record<BoardKey, number> = { top: 0, bottom: 0, onepiece: 0, outer: 0 }
+    pool.forEach((g) => {
+      c[boardOf(g.category)] += 1
     })
-    setPlaced(order.code)
-    setTimeout(() => navigate('/orders'), 900)
+    return c
+  }, [pool])
+
+  const inBoard = useMemo(
+    () => (board ? pool.filter((g) => boardOf(g.category) === board) : []),
+    [pool, board],
+  )
+
+  const garment = pool.find((g) => g.id === garmentId) ?? null
+
+  /* 档案里的原始值，用来判断"用户改过哪一项" */
+  const original = useMemo(() => {
+    if (!garment) return null
+    const cond = conditionFromScore(garment.healthScore, garment.wearCount)
+    const fl = garment.issues.length
+      ? [...new Set(garment.issues.map((i) => FLAW_LABEL[i.kind]))]
+      : ['无']
+    return { size: garment.sizeLabel, condition: cond, material: garment.spec.material, flaws: fl }
+  }, [garment])
+
+  const flawKey = flaws.join('|')
+
+  /* 换了面料，当前工艺可能就不合规了（比如从棉改成真丝）——自动切到推荐工艺 */
+  useEffect(() => {
+    if (!methodAvailable(material, method).ok) setMethod(recommendedMethod(material))
+  }, [material, method])
+
+  /* 进入估价页、或改动了任何一项识别结果，都重新估一次 */
+  useEffect(() => {
+    if (step !== 3) return
+    setEstimating(true)
+    const t = setTimeout(() => setEstimating(false), 620)
+    return () => clearTimeout(t)
+  }, [step, service, method, material, condition, size, flawKey])
+
+  const est = garment
+    ? careEstimate({
+        category: garment.category,
+        material,
+        service,
+        method,
+        condition,
+        size,
+        severity: severityFromFlaws(flaws),
+      })
+    : null
+
+  /* 区间变了就把游标放回中位；用户拖过之后只要区间不变就不覆盖 */
+  const lo = est?.lo ?? 0
+  const hi = est?.hi ?? 0
+  useEffect(() => {
+    if (lo > 0) setPrice(Math.round((lo + hi) / 2))
+  }, [lo, hi])
+
+  const acc = est ? acceptanceAt(price > 0 ? price : Math.round((lo + hi) / 2), est.lo, est.hi) : null
+  /** 首帧 price 还没被 effect 填上，用区间中位兜底，避免闪一下 ¥0 */
+  const activePrice = price > 0 ? price : Math.round((lo + hi) / 2)
+
+  function go(next: number) {
+    setStep(next)
+    setEditing(null)
+    topRef.current?.scrollIntoView({ block: 'start' })
   }
 
+  function openService(g: Garment) {
+    setGarmentId(g.id)
+    setSize(g.sizeLabel)
+    setCondition(conditionFromScore(g.healthScore, g.wearCount))
+    setMaterial(g.spec.material)
+    setFlaws(g.issues.length ? [...new Set(g.issues.map((i) => FLAW_LABEL[i.kind]))] : ['无'])
+    setMethod(recommendedMethod(g.spec.material))
+    setService('wash')
+    setEditing(null)
+    setSheetOpen(true)
+  }
+
+  function confirmService() {
+    setSheetOpen(false)
+    go(2)
+  }
+
+  function placeOrder() {
+    if (!garment || !est) return
+    createOrder({
+      service,
+      garmentIds: [garment.id],
+      address,
+      note: `${CARE_SERVICE_META[service].label} · ${WASH_METHOD_META[method].label} · ${size} 码 · ${CONDITION_LABEL[condition]}`,
+      price: activePrice,
+      pickupWindow: '明天 18:00–20:00',
+      method: WASH_METHOD_META[method].label,
+    })
+    navigate('/orders')
+  }
+
+  /* 服务弹窗里的起价：用推荐工艺 + 档案成色算，跟用户看到的一致 */
+  const servicePreview = (s: CareService) => {
+    if (!garment) return 0
+    return careEstimate({
+      category: garment.category,
+      material: garment.spec.material,
+      service: s,
+      method: recommendedMethod(garment.spec.material),
+      condition: conditionFromScore(garment.healthScore, garment.wearCount),
+      size: garment.sizeLabel,
+      severity: garment.issues.length,
+    }).lo
+  }
+
+  const blocked = WASH_METHODS.map((m) => ({ ...m, ...methodAvailable(material, m.key) })).filter(
+    (m) => !m.ok,
+  )
+
   return (
-    <div className="space-y-5 px-4 pb-6">
-      <div>
-        <SectionTitle title="选择衣物" desc="档案里的面料、瑕疵与洗护记录会直接进入估价模型" />
-        <div className="grid grid-cols-4 gap-2">
-          {garments.map((g) => (
-            <button
-              key={g.id}
-              onClick={() => {
-                setSelectedId(g.id)
-                setOverride('')
-                setPlaced(null)
-              }}
-              className={cn(
-                'rounded-xl border p-1.5 transition-all',
-                selectedId === g.id ? 'border-ink bg-surface shadow-card' : 'border-line bg-surface hover:border-ink/25',
-              )}
-            >
-              <div className="flex h-[76px] items-center justify-center rounded-lg bg-studio/60">
-                <GarmentFlat spec={g.spec} size={48} />
+    <div className="pb-28" ref={topRef}>
+      <PageHeader
+        title="洗护估价"
+        desc={`第 ${step} / ${STEPS.length} 步 · ${STEPS[step - 1]}`}
+        onBack={() => (step === 1 ? navigate('/me') : go(step - 1))}
+        right={
+          <button
+            onClick={() => navigate('/me')}
+            className="grid h-9 w-9 place-items-center rounded-full bg-surface text-ink shadow-card"
+            aria-label="退出"
+          >
+            <X size={16} />
+          </button>
+        }
+      />
+
+      {/* 步骤条 */}
+      <div className="px-4">
+        <div className="flex gap-1">
+          {STEPS.map((s, i) => (
+            <div key={s} className="flex-1">
+              <div
+                className={cn(
+                  'h-1 rounded-full transition-colors',
+                  i + 1 < step ? 'bg-ink' : i + 1 === step ? 'bg-accent' : 'bg-ink/10',
+                )}
+              />
+              <div
+                className={cn(
+                  'mt-1.5 text-center text-[9px]',
+                  i + 1 === step ? 'font-medium text-ink' : 'text-faint',
+                )}
+              >
+                {s}
               </div>
-              <div className="mt-1.5 truncate text-[10.5px]">{g.name}</div>
-            </button>
+            </div>
           ))}
         </div>
       </div>
 
-      {garment && (
-        <div className="grid gap-5">
-          <div className="space-y-5">
-            <Card>
-              <SectionTitle
-                title="面料识别"
-                desc="基于图像特征与品类先验，可人工修正"
-                action={<Badge tone="accent"><Sparkles size={11} /> {ai.label}</Badge>}
-              />
-              {loading || !reading ? (
-                <div className="flex items-center gap-2 py-8 text-[12px] text-muted">
-                  <Loader2 size={14} className="animate-spin" /> 正在识别…
+      <div className="mt-5 px-4">
+        {/* ==================== 1 选衣物 ==================== */}
+        {step === 1 && (
+          <>
+            <SectionTitle title="先选一个类别" desc="衣橱按四个板块归类，选完再挑具体哪件" />
+            <CategoryBoards
+              value={board}
+              onChange={(k) => {
+                setBoard(k)
+                if (garment && boardOf(garment.category) !== k) setGarmentId(null)
+              }}
+              counts={counts}
+            />
+
+            {board ? (
+              <div className="mt-5">
+                <SectionTitle
+                  title={`${BOARD_LABEL[board]} · ${inBoard.length} 件`}
+                  desc="点一件，选要做的服务"
+                />
+                <div className="grid grid-cols-3 gap-2">
+                  {inBoard.map((g) => (
+                    <button
+                      key={g.id}
+                      onClick={() => openService(g)}
+                      className={cn(
+                        'rounded-2xl p-2 text-left shadow-card transition-all active:scale-[0.98]',
+                        garmentId === g.id ? 'bg-ink text-white' : 'bg-surface',
+                      )}
+                    >
+                      <div className="relative flex h-[84px] items-center justify-center rounded-xl bg-studio/60">
+                        <GarmentFlat spec={g.spec} size={50} />
+                        <span className="absolute left-1 top-1 rounded-full bg-white/85 px-1.5 py-0.5 text-[8px] text-ink">
+                          {CONDITION_LABEL[conditionFromScore(g.healthScore, g.wearCount)]}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 truncate text-[10px] font-medium">{g.name}</div>
+                      <div
+                        className={cn(
+                          'truncate text-[9px]',
+                          garmentId === g.id ? 'text-white/55' : 'text-faint',
+                        )}
+                      >
+                        {MATERIAL_LABEL[g.spec.material]} · {g.sizeLabel} 码
+                      </div>
+                    </button>
+                  ))}
                 </div>
-              ) : (
-                <>
-                  <div className="flex items-end justify-between">
-                    <div>
-                      <div className="text-[20px] font-medium tracking-tight">
-                        {MATERIAL_LABEL[reading.material]}
-                      </div>
-                      <div className="mt-1 text-[11.5px] text-faint">置信度 {reading.confidence.toFixed(2)}</div>
-                    </div>
-                    <div className="w-28">
-                      <Progress value={reading.confidence * 100} tone={reading.confidence > 0.75 ? 'accent' : 'warn'} />
-                    </div>
-                  </div>
+              </div>
+            ) : (
+              <div className="mt-5 rounded-2xl border border-dashed border-line bg-surface/60 px-4 py-10 text-center">
+                <div className="mx-auto grid h-10 w-10 place-items-center rounded-full bg-ink/[0.05] text-faint">
+                  <WashingMachine size={18} />
+                </div>
+                <p className="mt-2.5 text-[11.5px] text-muted">选一个板块</p>
+                <p className="mt-1 text-[10px] text-faint">下面就会出现这个类别的衣物</p>
+              </div>
+            )}
 
-                  <div className="mt-4 grid grid-cols-3 gap-2">
-                    {reading.careLabels.map((l) => (
-                      <div key={l} className="rounded-lg bg-paper px-2.5 py-2 text-center text-[11px] text-muted">
-                        {l}
-                      </div>
-                    ))}
-                  </div>
+            <div className="mt-5 flex items-start gap-2 rounded-2xl bg-studio/70 px-4 py-3">
+              <Info size={13} className="mt-0.5 shrink-0 text-muted" />
+              <p className="text-[10px] leading-relaxed text-muted">
+                洗护订单按件计价。选中衣物后会先做面料识别，再给区间报价——
+                中间任何一步觉得不对，都可以退回去改。
+              </p>
+            </div>
+          </>
+        )}
 
-                  <ul className="mt-4 space-y-1.5">
-                    {reading.notes.map((n, i) => (
-                      <li key={i} className="flex gap-2 text-[11.5px] leading-relaxed text-muted">
-                        <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-ink/25" />
-                        {n}
+        {/* ==================== 2 识别核对 ==================== */}
+        {step === 2 && garment && original && (
+          <>
+            <div className="flex items-center gap-3 rounded-2xl bg-surface p-3 shadow-card">
+              <div className="flex h-14 w-12 shrink-0 items-center justify-center rounded-xl bg-studio/60">
+                <GarmentFlat spec={garment.spec} size={34} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[12.5px] font-medium">{garment.name}</div>
+                <div className="mt-0.5 text-[10.5px] text-faint">
+                  {CATEGORY_LABEL[garment.category]} · {garment.brand}
+                </div>
+              </div>
+              <Badge tone="accent">{CARE_SERVICE_META[service].label}</Badge>
+            </div>
+
+            <div className="mt-3 flex items-start gap-2.5 rounded-2xl bg-accent-soft px-4 py-3">
+              <Sparkles size={14} className="mt-0.5 shrink-0 text-accent" />
+              <p className="text-[11px] leading-relaxed text-accent/85">
+                AI 已从档案与照片里读出这四项。
+                <span className="font-medium">有错就点右边的「改」</span>，改完价格会跟着变。
+              </p>
+            </div>
+
+            <Card className="mt-3">
+              <div className="mb-1 flex items-center justify-between">
+                <span className="text-[12px] font-medium">识别结果</span>
+                <span className="text-[9.5px] text-faint">点击任意一项可修改</span>
+              </div>
+
+              <div className="divide-y divide-line/60">
+                <RecognizeRow
+                  label="尺码"
+                  value={`${size} 码`}
+                  confidence={0.93}
+                  open={editing === 'size'}
+                  onToggle={() => setEditing(editing === 'size' ? null : 'size')}
+                  dirty={size !== original.size}
+                  note="尺码只影响工艺选择与用料，不影响成色判断。"
+                >
+                  {SIZES.map((s) => (
+                    <Choice key={s} on={size === s} onClick={() => setSize(s)}>
+                      {s}
+                    </Choice>
+                  ))}
+                </RecognizeRow>
+
+                <RecognizeRow
+                  label="成色"
+                  value={CONDITION_LABEL[condition]}
+                  confidence={0.81}
+                  open={editing === 'condition'}
+                  onToggle={() => setEditing(editing === 'condition' ? null : 'condition')}
+                  dirty={condition !== original.condition}
+                  note="成色越旧，去渍与修复工时越多，报价会略高。"
+                >
+                  {CONDITIONS.map((c) => (
+                    <Choice key={c} on={condition === c} onClick={() => setCondition(c)}>
+                      {CONDITION_LABEL[c]}
+                    </Choice>
+                  ))}
+                </RecognizeRow>
+
+                <RecognizeRow
+                  label="材质"
+                  value={MATERIAL_LABEL[material]}
+                  confidence={0.86}
+                  open={editing === 'material'}
+                  onToggle={() => setEditing(editing === 'material' ? null : 'material')}
+                  dirty={material !== original.material}
+                  note="材质决定能不能下水。改完下面的可选工艺会自动跟着变。"
+                >
+                  {MATERIALS.map((m) => (
+                    <Choice key={m} on={material === m} onClick={() => setMaterial(m)}>
+                      {MATERIAL_LABEL[m]}
+                    </Choice>
+                  ))}
+                </RecognizeRow>
+
+                <RecognizeRow
+                  label="瑕疵"
+                  value={flaws.length ? flaws.join('、') : '无'}
+                  confidence={0.74}
+                  open={editing === 'flaw'}
+                  onToggle={() => setEditing(editing === 'flaw' ? null : 'flaw')}
+                  dirty={flawKey !== original.flaws.join('|')}
+                  note="漏报瑕疵会导致洗护方案出错，严重的会损伤衣物。"
+                >
+                  {CARE_FLAWS.map((f) => (
+                    <Choice
+                      key={f}
+                      on={flaws.includes(f)}
+                      tone={f === '无' ? 'mint' : 'ink'}
+                      onClick={() =>
+                        setFlaws((prev) => {
+                          if (f === '无') return prev.includes('无') ? [] : ['无']
+                          const next = prev.filter((x) => x !== '无')
+                          return prev.includes(f) ? next.filter((x) => x !== f) : [...next, f]
+                        })
+                      }
+                    >
+                      {f}
+                    </Choice>
+                  ))}
+                </RecognizeRow>
+              </div>
+            </Card>
+
+            {/* ---- 清洗方式 ---- */}
+            <Card className="mt-3">
+              <div className="flex items-baseline justify-between">
+                <span className="text-[12px] font-medium">清洗方式</span>
+                <span className="text-[9.5px] text-faint">不同工艺价格不同</span>
+              </div>
+              <p className="mt-1 text-[10.5px] leading-relaxed text-muted">
+                可以自己选。标「不适用」的是这件面料不能用的工艺。
+              </p>
+
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                {WASH_METHODS.map((m) => {
+                  const av = methodAvailable(material, m.key)
+                  const on = method === m.key
+                  const p = garment
+                    ? careEstimate({
+                        category: garment.category,
+                        material,
+                        service,
+                        method: m.key,
+                        condition,
+                        size,
+                        severity: severityFromFlaws(flaws),
+                      }).lo
+                    : 0
+                  return (
+                    <button
+                      key={m.key}
+                      disabled={!av.ok}
+                      onClick={() => setMethod(m.key)}
+                      className={cn(
+                        'rounded-2xl border p-3 text-left transition-all',
+                        !av.ok && 'cursor-not-allowed border-line bg-paper opacity-55',
+                        av.ok && on && 'border-ink bg-ink text-white',
+                        av.ok && !on && 'border-line bg-surface active:scale-[0.98]',
+                      )}
+                    >
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span
+                          className={cn(
+                            'text-[12px] font-medium',
+                            !av.ok && 'text-faint line-through',
+                          )}
+                        >
+                          {m.label}
+                        </span>
+                        <span
+                          className={cn(
+                            'tabular shrink-0 text-[10.5px]',
+                            on && av.ok ? 'text-white/70' : 'text-faint',
+                          )}
+                        >
+                          {av.ok ? `${money(p)} 起` : '不适用'}
+                        </span>
+                      </div>
+                      <div
+                        className={cn(
+                          'mt-0.5 text-[9.5px] leading-snug',
+                          on && av.ok ? 'text-white/55' : 'text-faint',
+                        )}
+                      >
+                        {m.desc}
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {blocked.length > 0 && (
+                <div className="mt-3 rounded-xl bg-warn/[0.08] px-3 py-2.5">
+                  <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-warn">
+                    <Droplets size={11} />
+                    {cannotWater(material)
+                      ? `这件是${MATERIAL_LABEL[material]}，不能水洗`
+                      : `这件是${MATERIAL_LABEL[material]}，有工艺限制`}
+                  </div>
+                  <ul className="mt-1.5 space-y-1">
+                    {blocked.map((b) => (
+                      <li key={b.key} className="text-[9.5px] leading-relaxed text-warn/85">
+                        · {b.label}：{b.reason}
                       </li>
                     ))}
                   </ul>
-
-                  <div className="mt-4 flex items-center gap-2">
-                    <span className="text-[11.5px] text-faint">人工修正面料</span>
-                    <select
-                      value={override}
-                      onChange={(e) => setOverride(e.target.value as MaterialKind | '')}
-                      className={`${inputCls} h-8 w-32 py-0 text-[12px]`}
-                    >
-                      <option value="">自动识别</option>
-                      {(Object.keys(MATERIAL_LABEL) as MaterialKind[]).map((m) => (
-                        <option key={m} value={m}>
-                          {MATERIAL_LABEL[m]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </>
-              )}
-            </Card>
-
-            <Card>
-              <SectionTitle title="时效" desc="不同时效对应不同排期成本" />
-              <div className="grid grid-cols-3 gap-2">
-                {URGENCY.map((u) => (
-                  <button
-                    key={u.value}
-                    onClick={() => setUrgency(u.value)}
-                    className={cn(
-                      'rounded-xl border px-3 py-3 text-left transition-colors',
-                      urgency === u.value ? 'border-ink bg-ink text-white' : 'border-line hover:border-ink/30',
-                    )}
-                  >
-                    <div className="text-[12.5px] font-medium">{u.label}</div>
-                    <div className={cn('mt-0.5 text-[10.5px]', urgency === u.value ? 'text-white/60' : 'text-faint')}>
-                      {u.hint}
-                    </div>
-                  </button>
-                ))}
-              </div>
-
-              <div className="mt-4">
-                <Field label="上门地址">
-                  <input value={address} onChange={(e) => setAddress(e.target.value)} className={inputCls} />
-                </Field>
-              </div>
-            </Card>
-          </div>
-
-          <div className="space-y-5">
-            <Card>
-              <SectionTitle title="预估费用" desc="每一分钱都能对上账" />
-              {quote ? (
-                <>
-                  <div className="flex items-end justify-between">
-                    <span className="text-[12px] text-muted">合计</span>
-                    <span className="tabular text-[28px] font-medium leading-none">{money(quote.total)}</span>
-                  </div>
-                  <div className="mt-4 space-y-2">
-                    {quote.breakdown.map((b) => (
-                      <div key={b.label} className="flex items-center justify-between text-[11.5px]">
-                        <span className="text-muted">{b.label}</span>
-                        <span className={cn('tabular', b.value > 0 ? 'text-ink' : 'text-faint')}>
-                          {b.value > 0 ? `+${money(b.value)}` : money(0)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="mt-3 rounded-lg bg-paper px-3 py-2 text-[10.5px] leading-relaxed text-faint">
-                    系数说明：基础价 {money(quote.base)} × 面料 {quote.materialFactor} × 污损{' '}
-                    {quote.damageFactor.toFixed(2)} × 时效 {quote.urgency}
-                  </div>
-                </>
-              ) : (
-                <div className="py-8 text-center text-[12px] text-faint">计算中…</div>
-              )}
-
-              <Button
-                className="mt-5 w-full"
-                icon={placed ? <Check size={15} /> : <Truck size={15} />}
-                disabled={!!placed || !quote}
-                onClick={placeOrder}
-              >
-                {placed ? `已下单 ${placed}` : '确认下单'}
-              </Button>
-            </Card>
-
-            <Card className="bg-paper">
-              <div className="flex items-center gap-2 text-[12px] font-medium">
-                <WashingMachine size={14} /> 这件衣物的洗护历史
-              </div>
-              <div className="mt-3 space-y-2">
-                {garment.careLog.slice(0, 4).map((c) => (
-                  <div key={c.id} className="flex items-start gap-2 text-[11px]">
-                    <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-ink/25" />
-                    <span className="flex-1 text-muted">{c.note}</span>
-                  </div>
-                ))}
-              </div>
-              {garment.issues.length > 0 && (
-                <div className="mt-3 border-t border-line pt-3 text-[11px] text-warn">
-                  有 {garment.issues.length} 处瑕疵，已计入污损加价
                 </div>
               )}
             </Card>
+
+            <div className="mt-3 flex items-center gap-2 rounded-2xl bg-surface px-4 py-3 shadow-card">
+              <BadgeCheck size={14} className="shrink-0 text-mint" />
+              <p className="text-[10px] leading-relaxed text-muted">
+                确认无误就往下走；有不对的，上面点「改」直接改，不用重新拍照。
+              </p>
+            </div>
+          </>
+        )}
+
+        {/* ==================== 3 估价 ==================== */}
+        {step === 3 && garment && est && acc && (
+          <>
+            {/* 随时返回修改：这是估价页唯一的"后悔药"，要显眼 */}
+            <button
+              onClick={() => go(2)}
+              className="flex w-full items-center gap-2.5 rounded-2xl bg-surface px-3.5 py-2.5 text-left shadow-card active:scale-[0.99]"
+            >
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-ink/[0.055] text-ink">
+                <ArrowLeft size={14} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[11.5px] font-medium">改衣物信息</span>
+                <span className="block truncate text-[9.5px] text-faint">
+                  {garment.name} · {MATERIAL_LABEL[material]} · {CONDITION_LABEL[condition]}
+                </span>
+              </span>
+              <span className="shrink-0 text-[9.5px] text-faint">改完自动重估</span>
+            </button>
+
+            <Card className="mt-3">
+              <div className="flex items-start justify-between">
+                <div>
+                  <div className="text-[11px] text-faint">
+                    AI 估价区间 · {CARE_SERVICE_META[service].label} ·{' '}
+                    {WASH_METHOD_META[method].label}
+                  </div>
+                  <div className="mt-1 flex items-baseline gap-1.5">
+                    {estimating ? (
+                      <span className="flex items-center gap-1.5 text-[13px] text-muted">
+                        <Loader2 size={14} className="animate-spin" /> 重新估价中
+                      </span>
+                    ) : (
+                      <>
+                        <span className="tabular text-[27px] font-medium leading-none tracking-tight">
+                          {money(est.lo)}
+                        </span>
+                        <span className="text-[13px] text-faint">–</span>
+                        <span className="tabular text-[27px] font-medium leading-none tracking-tight">
+                          {money(est.hi)}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <Badge tone="accent">
+                  <Sparkles size={11} /> AI
+                </Badge>
+              </div>
+
+              <div className="mt-3 grid grid-cols-4 gap-1.5">
+                {[
+                  { t: '基础', v: money(est.base) },
+                  { t: '面料', v: `×${est.materialFactor}` },
+                  { t: '工艺', v: `×${est.methodFactor}` },
+                  { t: '成色', v: `×${est.conditionFactor}` },
+                ].map((x) => (
+                  <div key={x.t} className="rounded-xl bg-paper px-2 py-1.5 text-center">
+                    <div className="tabular truncate text-[11px] font-medium">{x.v}</div>
+                    <div className="text-[8.5px] text-faint">{x.t}</div>
+                  </div>
+                ))}
+              </div>
+
+              <p className="mt-2.5 text-[9.5px] leading-relaxed text-faint">
+                区间来自同城同类订单的成交价，已含上门取送 {money(PICKUP_FEE)}。只给区间，不给单一口价。
+              </p>
+            </Card>
+
+            {/* ---- 区间内自选价格 ---- */}
+            <Card className="mt-3">
+              <div className="flex items-baseline justify-between">
+                <span className="text-[12px] font-medium">你来定价</span>
+                <span className="tabular text-[22px] font-semibold">{money(activePrice)}</span>
+              </div>
+              <input
+                type="range"
+                min={est.lo}
+                max={est.hi}
+                step={1}
+                value={activePrice}
+                onChange={(e) => setPrice(Number(e.target.value))}
+                className="mt-3 w-full accent-[#6C5CE7]"
+              />
+              <div className="mt-1 flex justify-between text-[9.5px] text-faint">
+                <span>{money(est.lo)} · 区间下沿</span>
+                <span>{money(est.hi)} · 区间上沿</span>
+              </div>
+              <p className="mt-2 text-[10px] leading-relaxed text-muted">
+                只能在区间内选。定得高接单快，定得低可能要等——和打车一个道理。
+              </p>
+            </Card>
+
+            {/* ---- 接单速度 ---- */}
+            <Card className="mt-3">
+              <div className="flex items-center gap-2">
+                <Zap size={14} className="text-accent" />
+                <span className="text-[12px] font-medium">接单速度</span>
+                <span className="ml-auto text-[9.5px] text-faint">
+                  附近 {ONLINE_AGENTS} 位洗护师在线
+                </span>
+              </div>
+
+              <div className="mt-3">
+                <div className="relative h-2 overflow-hidden rounded-full bg-ink/[0.07]">
+                  <div className="absolute inset-y-0 left-0 w-[35%] bg-warn/25" />
+                  <div className="absolute inset-y-0 left-[35%] w-[35%] bg-accent/25" />
+                  <div className="absolute inset-y-0 left-[70%] right-0 bg-mint/30" />
+                </div>
+                <div className="relative -mt-3 h-4">
+                  <div
+                    className="absolute top-0 h-4 w-[3px] rounded-full bg-ink transition-[left] duration-200"
+                    style={{ left: `calc(${acc.t * 100}% - 1.5px)` }}
+                  />
+                </div>
+                <div className="mt-1 flex justify-between text-[8.5px] text-faint">
+                  <span>慢 · 低价</span>
+                  <span>正常行情</span>
+                  <span>快 · 加价</span>
+                </div>
+              </div>
+
+              <div
+                className={cn(
+                  'mt-3 rounded-xl px-3 py-2.5',
+                  acc.tone === 'warn' && 'bg-warn/[0.08]',
+                  acc.tone === 'accent' && 'bg-accent-soft',
+                  acc.tone === 'mint' && 'bg-mint-soft',
+                )}
+              >
+                <div
+                  className={cn(
+                    'text-[11.5px] font-medium',
+                    acc.tone === 'warn' && 'text-warn',
+                    acc.tone === 'accent' && 'text-accent',
+                    acc.tone === 'mint' && 'text-mint',
+                  )}
+                >
+                  {acc.label}
+                </div>
+                <div className="mt-0.5 text-[10px] leading-relaxed text-muted">{acc.hint}</div>
+              </div>
+            </Card>
+
+            {/* ---- 明细 ---- */}
+            <Card className="mt-3">
+              <div className="text-[12px] font-medium">费用明细</div>
+              <div className="mt-2.5 space-y-2">
+                <Row
+                  label={`${CARE_SERVICE_META[service].label} · ${WASH_METHOD_META[method].label}`}
+                  value={money(Math.max(0, activePrice - PICKUP_FEE))}
+                />
+                <Row label="上门取送 + 分拣消毒" value={money(PICKUP_FEE)} />
+                <div className="h-px bg-line" />
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] font-medium">合计</span>
+                  <span className="tabular text-[18px] font-semibold">{money(activePrice)}</span>
+                </div>
+              </div>
+
+              <div className="mt-3">
+                <div className="mb-1.5 text-[11px] text-muted">上门地址</div>
+                <input value={address} onChange={(e) => setAddress(e.target.value)} className={inputCls} />
+              </div>
+
+              <div className="mt-3 rounded-xl bg-paper px-3 py-2 text-[9.5px] leading-relaxed text-faint">
+                洗护师接单后会先做一次实物核验。若实际面料与识别结果不符，会重新报价，
+                你确认后才开始洗。
+              </div>
+            </Card>
+          </>
+        )}
+      </div>
+
+      {/* ---- 底部操作栏 ---- */}
+      {step > 1 && (
+        <div className="fixed inset-x-0 bottom-0 z-30 mx-auto max-w-[440px] border-t border-line/70 bg-surface/95 px-4 pb-[max(env(safe-area-inset-bottom),12px)] pt-3 backdrop-blur-xl">
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="lg" onClick={() => go(step - 1)} className="shrink-0 px-4">
+              <ArrowLeft size={15} />
+            </Button>
+            {step === 2 ? (
+              <Button size="lg" className="flex-1" onClick={() => go(3)}>
+                确认无误，去估价
+                <ArrowRight size={16} />
+              </Button>
+            ) : (
+              <Button size="lg" className="flex-1" disabled={!est || estimating} onClick={placeOrder}>
+                确认下单 · {money(activePrice)}
+              </Button>
+            )}
           </div>
+          {step === 2 && (
+            <p className="mt-1.5 text-center text-[9.5px] text-faint">
+              以上信息不对的话，点「改」直接改，不用重新拍照
+            </p>
+          )}
         </div>
       )}
+
+      {/* ---- 服务类型弹窗 ---- */}
+      <Sheet
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        title="选服务"
+        desc={
+          garment
+            ? `${CATEGORY_LABEL[garment.category]} · ${garment.brand} · ${garment.sizeLabel} 码`
+            : undefined
+        }
+      >
+        {garment && (
+          <div className="space-y-3">
+            <div className="flex items-center gap-3 rounded-2xl bg-paper p-3">
+              <div className="flex h-14 w-12 shrink-0 items-center justify-center rounded-xl bg-white">
+                <GarmentFlat spec={garment.spec} size={34} />
+              </div>
+              <div className="min-w-0">
+                <div className="truncate text-[12.5px] font-medium">{garment.name}</div>
+                <div className="mt-0.5 text-[10.5px] text-faint">
+                  {MATERIAL_LABEL[garment.spec.material]} · {garment.sizeLabel} 码 · 健康分{' '}
+                  {garment.healthScore}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {CARE_SERVICES.map((s) => {
+                const Icon = s.key === 'wash' ? WashingMachine : s.key === 'care' ? Wind : Scissors
+                const on = service === s.key
+                return (
+                  <button
+                    key={s.key}
+                    onClick={() => setService(s.key)}
+                    className={cn(
+                      'flex w-full items-center gap-3 rounded-2xl border p-3.5 text-left transition-all',
+                      on ? 'border-ink bg-ink text-white' : 'border-line bg-surface active:scale-[0.99]',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'grid h-9 w-9 shrink-0 place-items-center rounded-xl',
+                        on ? 'bg-white/15 text-white' : 'bg-accent-soft text-accent',
+                      )}
+                    >
+                      <Icon size={16} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-medium">{s.label}</span>
+                      <span
+                        className={cn(
+                          'mt-0.5 block text-[10px] leading-snug',
+                          on ? 'text-white/60' : 'text-faint',
+                        )}
+                      >
+                        {s.desc}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right">
+                      <span className="tabular block text-[13px] font-semibold">
+                        {money(servicePreview(s.key))}
+                      </span>
+                      <span className={cn('block text-[9px]', on ? 'text-white/50' : 'text-faint')}>
+                        起
+                      </span>
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+
+            <Button size="lg" className="w-full" onClick={confirmService}>
+              <Camera size={15} /> 确认 · 开始识别
+            </Button>
+            <p className="text-center text-[9.5px] leading-relaxed text-faint">
+              选完先做面料识别，识别结果你可以逐项修改
+            </p>
+          </div>
+        )}
+      </Sheet>
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------------ */
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between text-[11.5px]">
+      <span className="text-muted">{label}</span>
+      <span className="tabular">{value}</span>
     </div>
   )
 }

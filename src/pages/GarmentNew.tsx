@@ -24,31 +24,14 @@ import {
   type PatternKind,
 } from '../types'
 import { resolveDetails } from '../three/garment'
+import { BASE_SPEC, CATEGORY_DEFAULTS, SWATCHES, colorName } from '../data/specDefaults'
 import { cn } from '../lib/utils'
-
-const CATEGORY_DEFAULTS: Record<Category, Partial<GarmentSpec>> = {
-  tee: { length: 68, chest: 106, shoulder: 46, sleeve: 22, ease: 8, collar: 'crew' },
-  shirt: { length: 74, chest: 108, shoulder: 47, sleeve: 58, ease: 9, collar: 'band' },
-  hoodie: { length: 72, chest: 118, shoulder: 50, sleeve: 62, ease: 16, collar: 'hood' },
-  sweater: { length: 66, chest: 110, shoulder: 48, sleeve: 58, ease: 12, collar: 'crew' },
-  dress: { length: 95, chest: 100, shoulder: 42, sleeve: 12, hem: 150, pleats: 10, ease: 7, collar: 'crew' },
-  coat: { length: 88, chest: 120, shoulder: 50, sleeve: 60, ease: 18, collar: 'band' },
-  vest: { length: 62, chest: 104, shoulder: 44, sleeve: 0, ease: 8, collar: 'v' },
-  pants: { length: 98, waist: 80, hip: 100, ease: 6 },
-  skirt: { length: 58, waist: 70, hem: 168, pleats: 14, ease: 4 },
-  shorts: { length: 40, waist: 80, hip: 100, ease: 8 },
-}
 
 const DETAIL_ITEMS: { key: keyof GarmentDetails; label: string }[] = [
   { key: 'buttons', label: '纽扣' },
   { key: 'pockets', label: '贴袋' },
   { key: 'ribbedHem', label: '下摆罗纹' },
   { key: 'ribbedCuffs', label: '袖口罗纹' },
-]
-
-const SWATCHES = [
-  '#F2EFE9', '#D9CBB4', '#8C8578', '#3B5A7A', '#2F5D46',
-  '#4A6B8A', '#23211F', '#EDE6D8', '#7A3B2E', '#B8A88A',
 ]
 
 const COLLARS: { value: CollarKind; label: string }[] = [
@@ -61,24 +44,6 @@ const COLLARS: { value: CollarKind; label: string }[] = [
 const PATTERNS: PatternKind[] = ['solid', 'stripe', 'check', 'denim', 'knit', 'dot']
 const MATERIALS: MaterialKind[] = ['cotton', 'polyester', 'wool', 'denim', 'silk', 'blend']
 
-const baseSpec: GarmentSpec = {
-  category: 'tee',
-  length: 68,
-  chest: 106,
-  shoulder: 46,
-  sleeve: 22,
-  hem: 106,
-  waist: 80,
-  hip: 100,
-  ease: 8,
-  collar: 'crew',
-  color: '#F2EFE9',
-  pattern: 'solid',
-  patternScale: 1,
-  material: 'cotton',
-  pleats: 0,
-}
-
 export default function GarmentNew() {
   const navigate = useNavigate()
   const body = useStore((s) => s.body)
@@ -87,7 +52,7 @@ export default function GarmentNew() {
   const [step, setStep] = useState(1)
   const [photo, setPhoto] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [spec, setSpec] = useState<GarmentSpec>(baseSpec)
+  const [spec, setSpec] = useState<GarmentSpec>(BASE_SPEC)
   const [photoKind, setPhotoKind] = useState<PhotoKind>('flat')
   const [knownLength, setKnownLength] = useState('')
   const [result, setResult] = useState<GarmentReconstruction | null>(null)
@@ -595,7 +560,7 @@ export default function GarmentNew() {
               <div className="grid grid-cols-2 gap-y-2 text-[11.5px]">
                 {[
                   ['品类', CATEGORY_LABEL[spec.category]],
-                  ['颜色', spec.color],
+                  ['颜色', colorName(spec.color)],
                   ['图案', PATTERN_LABEL[spec.pattern]],
                   ['面料', MATERIAL_LABEL[spec.material]],
                   ['松量', `${spec.ease} cm`],

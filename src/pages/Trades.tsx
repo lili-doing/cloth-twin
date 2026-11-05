@@ -16,6 +16,7 @@ import {
 import { GarmentFlat } from '../components/GarmentFlat'
 import { PageHeader } from '../components/Shell'
 import { Badge, Button, Card, Empty, Sheet, Tabs } from '../components/ui'
+import { useStore } from '../store/useStore'
 import {
   CONDITION_LABEL,
   TRADE_FLOW,
@@ -24,6 +25,7 @@ import {
   type Trade,
   type TradeStage,
 } from '../data/secondhand'
+import { myTrades } from '../lib/resale'
 import { cn, dateTime, money } from '../lib/utils'
 
 type Filter = 'active' | 'done' | 'all'
@@ -49,19 +51,27 @@ const ACTION: Partial<Record<TradeStage, { label: string; hint: string }>> = {
 
 export default function Trades() {
   const navigate = useNavigate()
+  const garments = useStore((s) => s.garments)
   const [filter, setFilter] = useState<Filter>('active')
   const [openId, setOpenId] = useState<string | null>(null)
 
+  /** 真实挂牌的衣物排在最前面，演示数据补在后面 */
+  const all = useMemo(() => {
+    const mine = myTrades(garments)
+    const mineIds = new Set(mine.map((t) => t.garmentId))
+    return [...mine, ...TRADES.filter((t) => !t.garmentId || !mineIds.has(t.garmentId))]
+  }, [garments])
+
   const list = useMemo(() => {
-    const sorted = [...TRADES].sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
+    const sorted = [...all].sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
     if (filter === 'active') return sorted.filter((t) => !['done', 'cancelled'].includes(t.stage))
     if (filter === 'done') return sorted.filter((t) => t.stage === 'done')
     return sorted
-  }, [filter])
+  }, [filter, all])
 
-  const activeCount = TRADES.filter((t) => !['done', 'cancelled'].includes(t.stage)).length
-  const settled = TRADES.filter((t) => t.stage === 'done').reduce((s, t) => s + t.net, 0)
-  const trade = TRADES.find((t) => t.id === openId) ?? null
+  const activeCount = all.filter((t) => !['done', 'cancelled'].includes(t.stage)).length
+  const settled = all.filter((t) => t.stage === 'done').reduce((s, t) => s + t.net, 0)
+  const trade = all.find((t) => t.id === openId) ?? null
 
   return (
     <div className="pb-6">
@@ -158,7 +168,8 @@ function TradeCard({ trade, onOpen }: { trade: Trade; onOpen: () => void }) {
           </div>
           <div className="min-w-0 flex-1">
             <div className="truncate text-[12.5px] font-medium">
-              {trade.name} · {trade.brand}
+              {/* 自己建的全新档案常常没填品牌，写"未标注"只是噪音 */}
+              {trade.brand && trade.brand !== '未标注' ? `${trade.name} · ${trade.brand}` : trade.name}
             </div>
             <div className="mt-0.5 text-[10.5px] text-faint">
               {trade.size} 码 · {CONDITION_LABEL[trade.condition]}
@@ -247,7 +258,8 @@ function TradeDetail({ trade }: { trade: Trade }) {
         <div className="min-w-0">
           <div className="truncate text-[12.5px] font-medium">{trade.name}</div>
           <div className="text-[10.5px] text-faint">
-            {trade.brand} · {trade.size} 码 · {CONDITION_LABEL[trade.condition]}
+            {trade.brand && trade.brand !== '未标注' ? `${trade.brand} · ` : ''}
+            {trade.size} 码 · {CONDITION_LABEL[trade.condition]}
           </div>
           <div className="mt-1 flex gap-1">
             <Badge tone={TONE[trade.stage]}>{TRADE_STAGE_LABEL[trade.stage]}</Badge>
