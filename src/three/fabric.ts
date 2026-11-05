@@ -3,6 +3,107 @@ import type { GarmentSpec, MaterialKind, PatternKind } from '../types'
 
 const cache = new Map<string, THREE.MeshPhysicalMaterial>()
 
+/**
+ * 照片贴图缓存：URL → Promise<HTMLCanvasElement>
+ * 避免同一张照片在重建时重复 fetch + drawImage。
+ */
+const photoCanvasCache = new Map<string, Promise<HTMLCanvasElement>>()
+
+function loadImageToCanvas(url: string): Promise<HTMLCanvasElement> {
+  const cached = photoCanvasCache.get(url)
+  if (cached) return cached
+  const p = new Promise<HTMLCanvasElement>((resolve, reject) => {
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => {
+      const c = document.createElement('canvas')
+      c.width = img.naturalWidth
+      c.height = img.naturalHeight
+      c.getContext('2d')!.drawImage(img, 0, 0)
+      resolve(c)
+    }
+    img.onerror = () => reject(new Error('failed to load ' + url))
+    img.src = url
+  })
+  photoCanvasCache.set(url, p)
+  return p
+}
+
+/**
+ * 把平铺照合成成一张 girth-based 大纹理。
+ * 规则：mesh UV 的 u 绕身体一圈 [0, 1]，我们把：
+ *   u ∈ [0.0, 0.25]  背面左半（镜像正面 或 backTexture）
+ *   u ∈ [0.25, 0.5]  正面右半（原图）
+ *   u ∈ [0.5, 0.75]  正面左半（原图镜像）
+ *   u ∈ [0.75, 1.0]  背面右半（镜像正面 或 backTexture）
+ * 这样正面恰好贴在身体正面区域，背面在背后。
+ */
+export async function buildPhotoGirthTexture(
+  spec: GarmentSpec,
+): Promise<THREE.CanvasTexture | null> {
+  if (!spec.photoTextureUrl) return null
+
+  let frontCanvas: HTMLCanvasElement
+  try {
+    frontCanvas = await loadImageToCanvas(spec.photoTextureUrl)
+  } catch {
+    return null
+  }
+
+  let backCanvas: HTMLCanvasElement | null = null
+  if (spec.backTextureUrl) {
+    try {
+      backCanvas = await loadImageToCanvas(spec.backTextureUrl)
+    } catch { /* ignore, fall back to mirrored front */ }
+  }
+
+  // 大纹理尺寸：高 1024，宽 2048（2:1 对应 u∈[0,1] 绕一圈，v∈[0,1] 沿长度）
+  const W = 2048
+  const H = 1024
+  const out = document.createElement('canvas')
+  out.width = W
+  out.height = H
+  const ctx = out.getContext('2d')!
+
+  // 背景：纯色兜底（万一照片覆盖不全）
+  ctx.fillStyle = spec.color || '#cccccc'
+  ctx.fillRect(0, 0, W, H)
+
+  // 把正面照片拉伸到中间 50% 宽度（u∈[0.25, 0.75]）
+  const frontW = W / 2
+  const frontX = W / 4
+  ctx.drawImage(frontCanvas, frontX, 0, frontW, H)
+
+  // 背面：有 backTexture 就直接放左右两边，没有就用正面水平镜像
+  const leftBackX = 0
+  const leftBackW = W / 4
+  const rightBackX = (W * 3) / 4
+  const rightBackW = W / 4
+  if (backCanvas) {
+    ctx.drawImage(backCanvas, leftBackX, 0, leftBackW, H)
+    ctx.drawImage(backCanvas, rightBackX, 0, rightBackW, H)
+  } else {
+    // 水平镜像
+    ctx.save()
+    ctx.translate(leftBackX + leftBackW, 0)
+    ctx.scale(-1, 1)
+    ctx.drawImage(frontCanvas, 0, 0, leftBackW, H)
+    ctx.restore()
+    ctx.save()
+    ctx.translate(rightBackX + rightBackW, 0)
+    ctx.scale(-1, 1)
+    ctx.drawImage(frontCanvas, 0, 0, rightBackW, H)
+    ctx.restore()
+  }
+
+  const tex = new THREE.CanvasTexture(out)
+  tex.wrapS = THREE.ClampToEdgeWrapping
+  tex.wrapT = THREE.ClampToEdgeWrapping
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 8
+  return tex
+}
+
 interface Physical {
   roughness: number
   sheen: number
@@ -277,9 +378,11 @@ function makeBump(reps: { u: number; v: number }): THREE.CanvasTexture {
 export function createFabricMaterial(
   spec: GarmentSpec,
   dims: FabricDims = { girthCm: spec.chest, lengthCm: spec.length },
+  /** 路径 B：平铺照贴图覆盖，会替换程序化 canvas */
+  photoTex?: THREE.Texture | null,
 ): THREE.MeshPhysicalMaterial {
   const reps = patternRepeats(spec, dims)
-  const key = [
+  const keyParts = [
     spec.color,
     spec.pattern,
     spec.patternScale,
@@ -287,24 +390,29 @@ export function createFabricMaterial(
     spec.category,
     Math.round(dims.girthCm),
     Math.round(dims.lengthCm),
-  ].join('|')
+  ]
+  if (photoTex) {
+    // 照片贴图材质按 URL 缓存，避免重复加载（photoTex 对象不是字符串，用 URL 拼 key）
+    keyParts.push('PHOTO:' + (spec.photoTextureUrl ?? spec.color))
+  }
+  const key = keyParts.join('|')
   const hit = cache.get(key)
   if (hit) return hit
 
   const phys = PHYSICAL[spec.material]
-  const map = makeTexture(spec, reps)
-  const bump = makeBump(reps)
+  // 路径 B：照片贴图覆盖程序化 canvas。bump 仍然用程序化的，
+  // 因为平铺照没有真实凹凸法线信息，程序化 bump 能保留一点织物质感。
+  const map = photoTex ?? makeTexture(spec, reps)
+  const bump = photoTex ? makeBumpForPhoto(spec) : makeBump(reps)
 
   const material = new THREE.MeshPhysicalMaterial({
     map,
     bumpMap: bump,
-    bumpScale: spec.material === 'leather' ? 0.02 : 0.011,
-    roughness: phys.roughness,
+    bumpScale: photoTex ? 0.004 : spec.material === 'leather' ? 0.02 : 0.011,
+    roughness: photoTex ? 0.85 : phys.roughness,
     metalness: 0,
     sheen: phys.sheen,
     sheenRoughness: phys.sheenRoughness,
-    // 丝光混白原先是 0.55，会把藏青、驼色这类中深色整体拉灰；
-    // 降到 0.3 只保留绒面反光，颜色不再被冲淡
     sheenColor: new THREE.Color(spec.color).lerp(new THREE.Color('#ffffff'), 0.3),
     clearcoat: phys.clearcoat ?? 0,
     clearcoatRoughness: 0.6,
@@ -312,6 +420,33 @@ export function createFabricMaterial(
   })
   cache.set(key, material)
   return material
+}
+
+/**
+ * 照片贴图材质的 bump：很轻，避免程序化 bump 和照片上的图案冲突。
+ * 只给一点点随机起伏，让布料看起来不是塑料。
+ */
+function makeBumpForPhoto(spec: GarmentSpec): THREE.CanvasTexture {
+  const size = 256
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  const imgData = ctx.createImageData(size, size)
+  for (let i = 0; i < imgData.data.length; i += 4) {
+    const v = 128 + (Math.random() - 0.5) * 16
+    imgData.data[i] = v
+    imgData.data[i + 1] = v
+    imgData.data[i + 2] = v
+    imgData.data[i + 3] = 255
+  }
+  ctx.putImageData(imgData, 0, 0)
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.colorSpace = THREE.NoColorSpace
+  tex.repeat.set(6, 6)
+  return tex
 }
 
 export function mannequinMaterial(): THREE.MeshStandardMaterial {

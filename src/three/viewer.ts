@@ -6,7 +6,7 @@ import { buildMannequin } from './mannequin'
 import { buildRealBody, getCachedBodyTemplate, loadBodyTemplate, type BodyTemplate } from './body'
 import { templateAnchors } from './avatar'
 import { buildGarment, FABRIC_CLEARANCE, girthScale, isTop, LAYER_GAP } from './garment'
-import { createFabricMaterial, mannequinMaterial } from './fabric'
+import { buildPhotoGirthTexture, createFabricMaterial, mannequinMaterial } from './fabric'
 import { buildCap, disposeCap, measureHeadFit, wearCap, type HeadFit } from './accessories'
 import { baseWearSpecs } from './basewear'
 import { BASE_FLUTTER, ClothSim, type PhysicsMode } from './cloth'
@@ -73,6 +73,8 @@ export class TwinViewer {
   private body: THREE.SkinnedMesh | null = null
   private bodyToken = 0
   private garments: THREE.SkinnedMesh[] = []
+  /** 路径 B：已加载好的照片贴图缓存（photoTextureUrl → girthTexture） */
+  private photoTexCache = new Map<string, THREE.Texture>()
   private cap: THREE.Group | null = null
   /** 帽子的原始参数，用于换身材后重建 */
   private capOpts: { color?: string; distressed?: boolean } | null = null
@@ -262,20 +264,9 @@ export class TwinViewer {
     if (!this.rig) return
 
     const list = this.effectiveSpecs()
-    // 由内向外分层：基础下装 → 用户下装 → 基础上装 → 用户上装。
-    // 下装永远在里、上装永远在外：上衣是罩在裤腰上的，反过来会把下摆压进裤子。
     const bottomLike = (s: GarmentSpec) =>
       s.category === 'pants' || s.category === 'shorts' || s.category === 'skirt'
     const tierOf = (s: GarmentSpec) => (s.isBase ? 0 : 2) + (bottomLike(s) ? 0 : 1)
-    // 逐层累加层间外扩：外层布面必须比内层再大出 LAYER_GAP。
-    // 不能给每层一个固定常量——各件围度倍率不同（白 T 1.05 / 西裤 1.03），
-    // 在人体胸部最宽处差 6mm，到了正胸前只剩 1mm，两个面几乎共面，
-    // 光栅化时谁在前看运气，白 T 下摆就渲染成一片白色斑驳。
-    //
-    // 参照半径必须取叠穿重叠区里人体【最薄】的截面（腰/胸正前后向），
-    // 不能取髋部最宽半径：按 0.14 折算时，裤子自己的常松量（ease 6cm → 9.5mm）
-    // 比白 T 分摊到的外扩（3.6mm）还大，白 T 下摆在正前方反而落进裤面里，
-    // 髋部露出白色碎块。按最薄截面折算，外层在薄处够开、在厚处只会更开。
     const lm = this.rig.lm
     const refR = Math.min(this.rig.radiusAt(lm.waistY).rz, this.rig.radiusAt(lm.chestY).rz)
     const ordered = [...list].sort(
@@ -292,9 +283,20 @@ export class TwinViewer {
       outsetOf.set(spec, outset)
       prevSurface = baseR + FABRIC_CLEARANCE + outset
     }
+
+    // 路径 B：给有照片纹理的衣物挂上缓存好的 girthTexture
+    // photoTexCache 的 key 是 photoTextureUrl（字符串），不是 spec 对象，避免每次重建 key 失效
+    const texByUrl = this.photoTexCache
+
     for (const spec of list) {
       const outset = outsetOf.get(spec) ?? 0
-      const meshes = buildGarment(this.rig, spec, createFabricMaterial(spec, fabricDims(spec)), outset)
+      const photoTex = spec.photoTextureUrl ? texByUrl.get(spec.photoTextureUrl) ?? null : null
+      const meshes = buildGarment(
+        this.rig,
+        spec,
+        createFabricMaterial(spec, fabricDims(spec), photoTex),
+        outset,
+      )
       for (const mesh of meshes) {
         mesh.bind(this.rig.skeleton, new THREE.Matrix4())
         this.garments.push(mesh)
@@ -303,6 +305,30 @@ export class TwinViewer {
       }
     }
     this.rebuildCloth()
+
+    // 路径 B：后台异步加载照片贴图，加载完立即重建（不用等下一次 setGarments）
+    void this.ensurePhotoTextures(list).then((ready) => {
+      if (ready) this.rebuildGarments()
+    })
+  }
+
+  /**
+   * 路径 B：预加载所有需要的照片 girthTexture。
+   * 全部加载成功 → 返回 true（触发重建用照片贴图覆盖）；
+   * 有任何一张失败 → 返回 false（保留程序化版本）。
+   */
+  private async ensurePhotoTextures(list: GarmentSpec[]): Promise<boolean> {
+    let changed = false
+    const needed = new Set(list.map((s) => s.photoTextureUrl).filter(Boolean) as string[])
+    for (const url of needed) {
+      if (this.photoTexCache.has(url)) continue
+      const tex = await buildPhotoGirthTexture({ photoTextureUrl: url } as GarmentSpec)
+      if (tex) {
+        this.photoTexCache.set(url, tex)
+        changed = true
+      }
+    }
+    return changed
   }
 
   /**

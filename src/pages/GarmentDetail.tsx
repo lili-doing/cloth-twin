@@ -12,6 +12,8 @@ import {
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { TwinCanvas } from '../components/TwinCanvas'
+import { GarmentGlbViewer } from '../components/GarmentGlbViewer'
+import { PhotoMeshViewer } from '../components/PhotoMeshViewer'
 import { Timeline } from '../components/Timeline'
 import { Badge, Button, Card, Empty, Field, HealthRing, SectionTitle, inputCls } from '../components/ui'
 import { CATEGORY_LABEL, MATERIAL_LABEL, PATTERN_LABEL, layerOf, type IssueKind } from '../types'
@@ -51,6 +53,11 @@ export default function GarmentDetail() {
   const spec = garment.spec
   const isBottom = layerOf(spec.category) === 'bottom'
   const fit = isBottom ? spec.waist - body.waist : spec.chest - body.chest
+  // 展示模型优先级：displayModel 显式指定 > 有 modelUrl 用 AI > 有 photoMeshPhotos 用伪 3D > 参数化
+  const prefer = garment.displayModel
+  const useAi = prefer === 'aiGlb' || (!prefer && garment.modelUrl)
+  const usePhotoMesh = prefer === 'photoMesh' || (!prefer && !garment.modelUrl && garment.photoMeshPhotos)
+  const useParametric = prefer === 'parametric' || (!prefer && !garment.modelUrl && !garment.photoMeshPhotos)
 
   function submitIssue() {
     if (!issue.region.trim()) return
@@ -70,7 +77,28 @@ export default function GarmentDetail() {
     <div className="flex flex-col pb-6">
       <div className="stage relative h-[320px] overflow-hidden">
         <div className="stage-watermark">TWIN</div>
-        <TwinCanvas body={body} garments={[spec]} pose="a" zoom={1.2} className="canvas-host relative z-10" />
+        {useAi && garment.modelUrl ? (
+          <GarmentGlbViewer url={garment.modelUrl} className="canvas-host relative z-10 h-full w-full" />
+        ) : usePhotoMesh && garment.photoMeshPhotos ? (
+          <PhotoMeshViewer
+            photoUrl={garment.photoMeshPhotos.front}
+            backPhotoUrl={garment.photoMeshPhotos.back}
+            className="canvas-host relative z-10 h-full w-full"
+          />
+        ) : (
+          <TwinCanvas
+            body={body}
+            garments={[{
+              ...spec,
+              /** 路径 B：如果 garment 有平铺照，尝试用它替换程序化贴图 */
+              photoTextureUrl: garment.photoMeshPhotos?.front ?? garment.photos?.[0],
+              backTextureUrl: garment.photoMeshPhotos?.back ?? null,
+            }]}
+            pose="a"
+            zoom={1.2}
+            className="canvas-host relative z-10"
+          />
+        )}
         <div className="absolute left-4 top-4 z-20 flex flex-col items-start gap-2">
           <button
             onClick={() => navigate(-1)}

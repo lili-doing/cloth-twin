@@ -7,7 +7,7 @@
 
 import { loadImage } from '../../lib/image'
 import { fitBody, fitBodyFromImage } from './body'
-import { reconstructGarment } from './analyze'
+import { mergeReconstructions, reconstructGarment } from './analyze'
 import type {
   BodyFitInput,
   BodyFitResult,
@@ -17,7 +17,7 @@ import type {
 } from './types'
 
 export * from './types'
-export { segment, silhouette, measure, classify, reconstructGarment } from './analyze'
+export { segment, silhouette, measure, classify, reconstructGarment, mergeReconstructions } from './analyze'
 export { fitBody, fitBodyFromImage, circumferenceFromWidth } from './body'
 
 /** 解码并按长边缩放到工作分辨率。分析只需要轮廓与色块，不需要原始像素。 */
@@ -36,24 +36,52 @@ export async function imageToRgba(dataUrl: string, workWidth = 180): Promise<Rgb
 }
 
 /**
- * 衣物照片 → GarmentSpec。
- * 上身照会先用同一张图拟合人物体型：轮廓是「身体 + 衣服」，
- * 没有身体围度就没法把松量分离出来。
+ * 衣物照片 → GarmentSpec，支持正背两张。
+ *
+ * 传了 backUrl 就两视各分析一次再合并（见 mergeReconstructions）；
+ * 只传正面则与单图流程完全一致。
+ * 上身照会先用正面图拟合人物体型：轮廓是「身体 + 衣服」，
+ * 没有身体围度就没法把松量分离出来——背面照看不到全身轮廓，不参与拟合。
  */
+export async function reconstructGarmentFromPhotos(
+  frontUrl: string,
+  backUrl: string | null | undefined,
+  opts: ReconstructOptions,
+): Promise<GarmentReconstruction> {
+  const workWidth = opts.workWidth ?? 180
+  const frontImg = await imageToRgba(frontUrl, workWidth)
+  const frontOpts =
+    opts.photoKind === 'worn' && opts.personHeightCm && !opts.person
+      ? {
+          ...opts,
+          person: fitBodyFromImage(frontImg, {
+            heightCm: opts.personHeightCm,
+            preset: 'regular' as const,
+            workWidth: opts.workWidth,
+          }),
+        }
+      : opts
+
+  const front = reconstructGarment(frontImg, frontOpts)
+  if (!backUrl) return front
+
+  const backImg = await imageToRgba(backUrl, workWidth)
+  const back = reconstructGarment(backImg, frontOpts)
+  if (!back.ok) {
+    return {
+      ...front,
+      warnings: [...front.warnings, '背面照未能识别到衣物轮廓，本次只用正面结果'],
+    }
+  }
+  return mergeReconstructions(front, back)
+}
+
+/** 单张照片的兼容入口 */
 export async function reconstructGarmentFromPhoto(
   dataUrl: string,
   opts: ReconstructOptions,
 ): Promise<GarmentReconstruction> {
-  const img = await imageToRgba(dataUrl, opts.workWidth ?? 180)
-  if (opts.photoKind === 'worn' && opts.personHeightCm) {
-    const person = fitBodyFromImage(img, {
-      heightCm: opts.personHeightCm,
-      preset: 'regular',
-      workWidth: opts.workWidth,
-    })
-    return reconstructGarment(img, { ...opts, person })
-  }
-  return reconstructGarment(img, opts)
+  return reconstructGarmentFromPhotos(dataUrl, null, opts)
 }
 
 export async function fitBodyFromPhoto(

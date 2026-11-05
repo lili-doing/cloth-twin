@@ -68,6 +68,13 @@ export interface GarmentSpec {
    * 所以 viewer 建网格时会用当前体型重算围度，避免松量不合身。
    */
   isBase?: boolean
+  /**
+   * 路径 B：平铺照纹理覆盖。建档时勾了"纯代码伪 3D"的衣物，
+   * 把原图 URL 存这里，viewer 会用它替换程序化 fabric canvas，
+   * 让试穿时正面/背面外观 100% 还原照片，同时保留参数化版型的 BodyParams 适配能力。
+   */
+  photoTextureUrl?: string
+  backTextureUrl?: string | null
 }
 
 /**
@@ -146,6 +153,21 @@ export interface Garment {
   archived: boolean
   /** 基础贴身服饰，不可删除，只能穿上/脱下 */
   isBase?: boolean
+  /**
+   * AI 生成的写实 3D 模型（glb 下载 URL）。
+   * 腾讯云返回的是临时签名 URL（通常几小时有效），过期可让用户重新生成。
+   */
+  modelUrl?: string
+  /**
+   * 展示模型类型：决定 GarmentDetail 舞台区用哪个查看器。
+   * 'parametric' — 原 TwinCanvas（骨架 + 参数化 spec）
+   * 'photoMesh'  — 纯代码伪 3D（轮廓挤出 + 照片贴图）
+   * 'aiGlb'      — AI 生成的写实 GLB
+   * 默认优先级：aiGlb > photoMesh > parametric
+   */
+  displayModel?: 'parametric' | 'photoMesh' | 'aiGlb'
+  /** 纯代码伪 3D 模型所需的照片 URL（正面 + 背面可选） */
+  photoMeshPhotos?: { front: string; back?: string | null }
 }
 
 /**

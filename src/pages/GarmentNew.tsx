@@ -1,13 +1,14 @@
 import { useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, Camera, Check, ImagePlus, Loader2, Sparkles, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Camera, Check, ImagePlus, Loader2, Shirt, Sparkles, X } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { TwinCanvas } from '../components/TwinCanvas'
 import { ReconstructReport, specFromReconstruction } from '../components/ReconstructReport'
 import { Badge, Button, Card, Field, SectionTitle, Slider, inputCls } from '../components/ui'
 import { fileToCompressedDataUrl } from '../lib/image'
-import { reconstructGarmentFromPhoto } from '../services/reconstruct'
+import { reconstructGarmentFromPhotos } from '../services/reconstruct'
 import type { GarmentReconstruction, PhotoKind } from '../services/reconstruct'
+import { glbUrlOf, submitHunyuanTo3D, waitHunyuanJob, type HunyuanStatus } from '../services/hunyuan3d'
 import { uid } from '../lib/utils'
 import {
   CATEGORY_LABEL,
@@ -51,6 +52,7 @@ export default function GarmentNew() {
 
   const [step, setStep] = useState(1)
   const [photo, setPhoto] = useState<string | null>(null)
+  const [backPhoto, setBackPhoto] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [spec, setSpec] = useState<GarmentSpec>(BASE_SPEC)
   const [photoKind, setPhotoKind] = useState<PhotoKind>('flat')
@@ -58,6 +60,15 @@ export default function GarmentNew() {
   const [result, setResult] = useState<GarmentReconstruction | null>(null)
   const [applied, setApplied] = useState(false)
   const [reconError, setReconError] = useState<string | null>(null)
+  const [aiJobId, setAiJobId] = useState<string | null>(null)
+  const [aiStatus, setAiStatus] = useState<HunyuanStatus | null>(null)
+  const [aiPollCount, setAiPollCount] = useState(0)
+  const [aiGlbUrl, setAiGlbUrl] = useState<string | null>(null)
+  const [aiError, setAiError] = useState<string | null>(null)
+  const [aiBusy, setAiBusy] = useState(false)
+  const [aiPanelOpen, setAiPanelOpen] = useState(false)
+  const [photoMeshEnabled, setPhotoMeshEnabled] = useState(true)
+  const [photoMeshThickness] = useState(3)
   const [meta, setMeta] = useState({
     name: '',
     brand: '',
@@ -66,6 +77,7 @@ export default function GarmentNew() {
     tagCode: `CT-${Math.random().toString(16).slice(2, 6).toUpperCase()}-${String(Math.floor(Math.random() * 90) + 10)}`,
   })
   const fileRef = useRef<HTMLInputElement>(null)
+  const backRef = useRef<HTMLInputElement>(null)
 
   const layer = layerOf(spec.category)
   const isTop = layer === 'top' || layer === 'outer'
@@ -86,13 +98,19 @@ export default function GarmentNew() {
     if (!meta.name) setMeta((m) => ({ ...m, name: `新建${CATEGORY_LABEL[c]}` }))
   }
 
-  /** 重新分析当前照片；改尺码/衣长/照片类型后都会走这里 */
-  async function analyze(dataUrl: string, kind: PhotoKind, lengthCm: string, sizeLabel: string) {
+  /** 重新分析当前照片；改尺码/衣长/照片类型后都会走这里。背面有图就两视合并 */
+  async function analyze(
+    frontUrl: string,
+    backUrl: string | null,
+    kind: PhotoKind,
+    lengthCm: string,
+    sizeLabel: string,
+  ) {
     setBusy(true)
     setReconError(null)
     setApplied(false)
     try {
-      const next = await reconstructGarmentFromPhoto(dataUrl, {
+      const next = await reconstructGarmentFromPhotos(frontUrl, backUrl, {
         photoKind: kind,
         body,
         sizeLabel,
@@ -110,14 +128,53 @@ export default function GarmentNew() {
     }
   }
 
-  async function onFile(file: File) {
+  async function onFile(file: File, view: 'front' | 'back') {
     setBusy(true)
     try {
       const dataUrl = await fileToCompressedDataUrl(file, 900)
-      setPhoto(dataUrl)
-      await analyze(dataUrl, photoKind, knownLength, meta.sizeLabel)
+      if (view === 'front') {
+        setPhoto(dataUrl)
+        await analyze(dataUrl, backPhoto, photoKind, knownLength, meta.sizeLabel)
+      } else {
+        setBackPhoto(dataUrl)
+        if (photo) await analyze(photo, dataUrl, photoKind, knownLength, meta.sizeLabel)
+      }
     } finally {
       setBusy(false)
+    }
+  }
+
+  function removeBack() {
+    setBackPhoto(null)
+    if (photo) analyze(photo, null, photoKind, knownLength, meta.sizeLabel)
+  }
+
+  async function runAiGenerate() {
+    if (!photo) return
+    setAiError(null)
+    setAiGlbUrl(null)
+    setAiStatus(null)
+    setAiPollCount(0)
+    setAiBusy(true)
+    try {
+      const { JobId } = await submitHunyuanTo3D(photo, backPhoto)
+      setAiJobId(JobId)
+      setAiStatus('WAIT')
+      const result = await waitHunyuanJob(JobId, (s, n) => {
+        setAiStatus(s)
+        setAiPollCount(n)
+      })
+      if (result.Status === 'FAIL') {
+        setAiError(result.ErrorMessage ?? 'AI 生成失败，请重试或换一张照片')
+      } else {
+        const glb = glbUrlOf(result)
+        if (glb) setAiGlbUrl(glb)
+        else setAiError('生成成功但未返回 GLB 模型地址')
+      }
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'AI 生成异常')
+    } finally {
+      setAiBusy(false)
     }
   }
 
@@ -131,6 +188,12 @@ export default function GarmentNew() {
   const canNext = step === 1 ? true : step === 2 ? true : meta.name.trim().length > 0
 
   function save() {
+    // 路径 B：把平铺照 URL 写进 spec，试穿管线会用它替换程序化贴图
+    const enrichedSpec: typeof spec = {
+      ...spec,
+      photoTextureUrl: photo ?? undefined,
+      backTextureUrl: backPhoto ?? null,
+    }
     const garment: Garment = {
       id: uid('g'),
       name: meta.name.trim() || `新建${CATEGORY_LABEL[spec.category]}`,
@@ -138,11 +201,11 @@ export default function GarmentNew() {
       brand: meta.brand.trim() || '未标注',
       sizeLabel: meta.sizeLabel,
       tagCode: meta.tagCode,
-      spec,
+      spec: enrichedSpec,
       price: meta.price,
       purchasedAt: new Date().toISOString(),
       createdAt: new Date().toISOString(),
-      photos: photo ? [photo] : [],
+      photos: photo ? (backPhoto ? [photo, backPhoto] : [photo]) : [],
       healthScore: 100,
       issues: [],
       careLog: [
@@ -158,6 +221,16 @@ export default function GarmentNew() {
       wearCount: 0,
       listedForResale: false,
       archived: true,
+      modelUrl: aiGlbUrl ?? undefined,
+      // 展示模型优先级：AI GLB > 纯代码伪 3D > 参数化
+      displayModel: aiGlbUrl
+        ? 'aiGlb'
+        : photoMeshEnabled
+          ? 'photoMesh'
+          : 'parametric',
+      photoMeshPhotos: photoMeshEnabled
+        ? { front: photo!, back: backPhoto ?? null }
+        : undefined,
     }
     addGarment(garment)
     navigate(`/wardrobe/${garment.id}`)
@@ -203,8 +276,8 @@ export default function GarmentNew() {
         {step === 1 && (
           <div className="space-y-5">
             <SectionTitle
-              title="拍一张衣服的照片"
-              desc="平铺正面图最准；上身照也能用，但会被身体遮挡一部分版型"
+              title="拍衣服的正面照"
+              desc="平铺正面图最准；补一张背面照会让衣长、褶数与颜色判断更可靠"
             />
             <input
               ref={fileRef}
@@ -213,7 +286,7 @@ export default function GarmentNew() {
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0]
-                if (f) onFile(f)
+                if (f) onFile(f, 'front')
               }}
             />
 
@@ -228,7 +301,7 @@ export default function GarmentNew() {
                   key={k.id}
                   onClick={() => {
                     setPhotoKind(k.id)
-                    if (photo) analyze(photo, k.id, knownLength, meta.sizeLabel)
+                    if (photo) analyze(photo, backPhoto, k.id, knownLength, meta.sizeLabel)
                   }}
                   className={cn(
                     'rounded-xl border px-3 py-2.5 text-left transition-colors',
@@ -249,6 +322,7 @@ export default function GarmentNew() {
                 <button
                   onClick={() => {
                     setPhoto(null)
+                    setBackPhoto(null)
                     setResult(null)
                   }}
                   className="absolute right-3 top-3 grid h-7 w-7 place-items-center rounded-full bg-ink/70 text-white backdrop-blur"
@@ -290,6 +364,156 @@ export default function GarmentNew() {
               </button>
             )}
 
+            {photo && photoKind === 'flat' && (
+              <div>
+                <input
+                  ref={backRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    if (f) onFile(f, 'back')
+                  }}
+                />
+                {backPhoto ? (
+                  <div className="relative overflow-hidden rounded-xl border border-line bg-surface">
+                    <img src={backPhoto} alt="背面" className="max-h-[220px] w-full object-contain" />
+                    <button
+                      onClick={removeBack}
+                      className="absolute right-3 top-3 grid h-7 w-7 place-items-center rounded-full bg-ink/70 text-white backdrop-blur"
+                    >
+                      <X size={13} />
+                    </button>
+                    <div
+                      className={`border-t border-line px-4 py-2.5 text-[11px] ${
+                        result?.merged === false ? 'text-warn' : 'text-accent'
+                      }`}
+                    >
+                      {result?.merged === false
+                        ? '背面照与正面差异过大，未合并（本结果只用正面）'
+                        : '背面照已加入：正背两视合并，围度取加权、褶数取较多者'}
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => backRef.current?.click()}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-line bg-surface/50 py-3.5 text-[12px] text-muted transition-colors hover:border-ink/30 hover:text-ink"
+                  >
+                    <ImagePlus size={15} />
+                    上传背面平铺照（可选）
+                  </button>
+                )}
+                <div className="mt-1.5 text-[10.5px] leading-relaxed text-faint">
+                  补上背面的衣长、后领口与后中缝。两张平铺照都拿不到厚度，前后径仍是假设值。
+                </div>
+              </div>
+            )}
+
+            {/* ---- 纯代码伪 3D（默认启用，零成本） ---- */}
+            {photo && (
+              <div className="rounded-xl border border-line/70 bg-surface/50 p-4">
+                <div className="mb-3 flex items-center gap-2">
+                  <Shirt size={14} className="text-ink" />
+                  <span className="text-[12px] font-medium text-ink">纯代码伪 3D（零成本，即时）</span>
+                  <span className="text-[10.5px] text-faint">抠图 → 轮廓挤出 → 原照片贴图</span>
+                </div>
+                <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-ink">
+                  <input
+                    type="checkbox"
+                    checked={photoMeshEnabled}
+                    onChange={(e) => setPhotoMeshEnabled(e.target.checked)}
+                    className="h-4 w-4 rounded border-line"
+                  />
+                  保存时同时生成纯代码 3D 展示模型（正面/背面外观 100% 还原照片，厚度为估算值）
+                </label>
+                {photoMeshEnabled && photo && (
+                  <div className="mt-3 flex items-center justify-between rounded-lg bg-surface/80 px-4 py-2.5 text-[11.5px] text-ink">
+                    <span>✓ 已启用，保存后衣物详情页会优先显示此模型</span>
+                    <span className="text-faint">厚度 {photoMeshThickness} cm</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ---- AI 生成写实 3D（可选，开关折叠） ---- */}
+            {photo && (
+              <div className="rounded-xl border border-line/70 bg-surface/50 p-4">
+                <div className="mb-3 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Sparkles size={14} className="text-accent" />
+                    <span className="text-[12px] font-medium text-ink">用 AI 生成写实 3D 模型</span>
+                    <span className="text-[10.5px] text-faint">（可选，腾讯混元3D，约 3-8 分钟，消耗 API 额度）</span>
+                  </div>
+                  <button
+                    onClick={() => setAiPanelOpen((v) => !v)}
+                    className="rounded px-2 py-0.5 text-[11px] text-accent hover:bg-accent/10"
+                  >
+                    {aiPanelOpen ? '收起' : '展开'}
+                  </button>
+                </div>
+                {aiPanelOpen && (
+                  <>
+                    {!aiGlbUrl && !aiError && (
+                      <button
+                        onClick={runAiGenerate}
+                        disabled={aiBusy}
+                        className="flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                      >
+                        {aiBusy ? (
+                          <>
+                            <Loader2 size={14} className="animate-spin" />
+                            {aiStatus === 'WAIT' && `排队中…（${aiPollCount}次轮询）`}
+                            {aiStatus === 'RUN' && `生成中…（${aiPollCount}次轮询）`}
+                            {aiStatus === null && '提交任务中…'}
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles size={14} />
+                            开始生成
+                          </>
+                        )}
+                      </button>
+                    )}
+                    {aiBusy && aiStatus && (
+                      <div className="mt-3 text-[11px] text-faint">
+                        任务 {aiJobId} · {aiStatus === 'WAIT' ? '排队等待中' : aiStatus === 'RUN' ? '正在生成网格与纹理' : aiStatus}
+                      </div>
+                    )}
+                    {aiGlbUrl && (
+                      <div className="flex items-center justify-between rounded-lg bg-accent-soft px-4 py-2.5 text-[11.5px] text-accent">
+                        <span>✓ 已生成写实 3D 模型，保存后随衣物一起进衣橱</span>
+                        <button
+                          onClick={() => {
+                            setAiGlbUrl(null)
+                            setAiJobId(null)
+                            setAiStatus(null)
+                          }}
+                          className="rounded px-2 py-0.5 text-[10.5px] text-accent hover:bg-accent/10"
+                        >
+                          重新生成
+                        </button>
+                      </div>
+                    )}
+                    {aiError && (
+                      <div className="rounded-lg bg-danger/10 px-4 py-2.5 text-[11.5px] text-danger">
+                        {aiError}
+                        <button
+                          onClick={() => {
+                            setAiError(null)
+                            runAiGenerate()
+                          }}
+                          className="ml-3 underline underline-offset-2"
+                        >
+                          重试
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-3">
               <Field label="尺码" hint="作为绝对尺寸的锚点">
                 <select
@@ -297,7 +521,7 @@ export default function GarmentNew() {
                   onChange={(e) => {
                     const v = e.target.value
                     setMeta((m) => ({ ...m, sizeLabel: v }))
-                    if (photo) analyze(photo, photoKind, knownLength, v)
+                    if (photo) analyze(photo, backPhoto, photoKind, knownLength, v)
                   }}
                   className={inputCls}
                 >
@@ -314,7 +538,7 @@ export default function GarmentNew() {
                   placeholder="例如 68"
                   onChange={(e) => setKnownLength(e.target.value)}
                   onBlur={() => {
-                    if (photo) analyze(photo, photoKind, knownLength, meta.sizeLabel)
+                    if (photo) analyze(photo, backPhoto, photoKind, knownLength, meta.sizeLabel)
                   }}
                   className={inputCls}
                 />
@@ -324,6 +548,12 @@ export default function GarmentNew() {
             {reconError && (
               <div className="rounded-xl bg-danger/10 px-4 py-3 text-[11.5px] leading-relaxed text-danger">
                 {reconError}
+              </div>
+            )}
+
+            {result?.merged && (
+              <div className="rounded-xl bg-accent-soft px-4 py-2.5 text-[11px] leading-relaxed text-accent">
+                已合并正背双图：围度按两视置信度加权，褶数取较多者，颜色与图案先做一致性校验。
               </div>
             )}
 
@@ -602,7 +832,18 @@ export default function GarmentNew() {
 
       <div className="stage order-1 relative h-[300px] overflow-hidden">
         <div className="stage-watermark">NEW</div>
-        <TwinCanvas body={body} garments={[spec]} pose="a" zoom={1.2} className="canvas-host relative z-10" />
+        <TwinCanvas
+          body={body}
+          garments={[{
+            ...spec,
+            /** 路径 B：建档预览时如果已有照片，实时替换程序化贴图 */
+            photoTextureUrl: photo ?? undefined,
+            backTextureUrl: backPhoto ?? null,
+          }]}
+          pose="a"
+          zoom={1.2}
+          className="canvas-host relative z-10"
+        />
         <div className="pointer-events-none absolute left-4 top-5 z-20 flex items-center gap-2">
           <button
             onClick={() => navigate(-1)}

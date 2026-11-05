@@ -72,6 +72,34 @@ export function estimateBackground(img: RgbaImage): { color: [number, number, nu
   return { color, noise: median(dists) }
 }
 
+/** Sobel 边缘幅度图（灰） */
+function computeSobelEdgeMagnitude(img: RgbaImage): Float32Array {
+  const { data, width, height } = img
+  // 先灰度
+  const gray = new Float32Array(width * height)
+  for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+    gray[p] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]
+  }
+  const edge = new Float32Array(width * height)
+  const sobelX = [-1, 0, 1, -2, 0, 2, -1, 0, 1]
+  const sobelY = [-1, -2, -1, 0, 0, 0, 1, 2, 1]
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      let gx = 0, gy = 0
+      for (let ky = -1; ky <= 1; ky++) {
+        for (let kx = -1; kx <= 1; kx++) {
+          const idx = (y + ky) * width + (x + kx)
+          const k = ky * 3 + kx + 4
+          gx += gray[idx] * sobelX[k]
+          gy += gray[idx] * sobelY[k]
+        }
+      }
+      edge[y * width + x] = Math.hypot(gx, gy)
+    }
+  }
+  return edge
+}
+
 /** 连通域（4 邻域）及其包围盒 */
 interface Component {
   size: number
@@ -137,7 +165,10 @@ function boxGap(a: Rect, b: Rect): { dx: number; dy: number } {
   }
 }
 
-/** 前景分割。透明 PNG 直接走 alpha 通道；否则用边带中位色做距离阈值。 */
+/** 前景分割。透明 PNG 直接走 alpha 通道；否则用边带中位色做距离阈值。
+ *  阈值会自适应：如果低对比度场景抠出来前景太少，会自动降低阈值重试，
+ *  并用 Sobel 边缘图辅助（强边缘附近的像素强制保留为前景候选）。
+ */
 export function segment(img: RgbaImage): SegmentInfo {
   const { data, width, height } = img
   const n = width * height
@@ -150,28 +181,98 @@ export function segment(img: RgbaImage): SegmentInfo {
   const mask = new Uint8Array(n)
   let background: [number, number, number] = [255, 255, 255]
   let contrast = 255
+  let finalThreshold = 0
 
   if (alphaMode) {
     for (let p = 0; p < n; p++) mask[p] = data[p * 4 + 3] > 128 ? 1 : 0
   } else {
     const bg = estimateBackground(img)
     background = bg.color
-    // 阈值随背景噪声自适应。下限不能太高：白衬衫放在浅灰背景上，色距只有 20 多，
-    // 阈值一旦卡在 34 就会把整件衣服当成背景。
-    const threshold = clamp(14 + bg.noise * 3, 14, 96)
+
+    // 预计算 Sobel 边缘图（用于辅助：边缘附近的像素保留为前景候选）
+    const edgeStrength = computeSobelEdgeMagnitude(img)
+    // 取边缘强度的 85 百分位作为"强边缘"阈值
+    const sortedEdge = new Float32Array(edgeStrength).sort()
+    const edgeStrongThreshold = sortedEdge[Math.floor(n * 0.85)]
+
+    // 渐进式阈值：先纯阈值跑 coverage，不够再加 Sobel 辅助
+    const baseThreshold = clamp(14 + bg.noise * 3, 14, 96)
+    const thresholdsToTry = [baseThreshold, 10, 6, 4]
+
+    let found = false
+    for (const thr of thresholdsToTry) {
+      // 阶段 1：纯阈值分割
+      const trial = new Uint8Array(n)
+      for (let p = 0; p < n; p++) {
+        const i = p * 4
+        const d = Math.hypot(
+          data[i] - bg.color[0],
+          data[i + 1] - bg.color[1],
+          data[i + 2] - bg.color[2],
+        )
+        trial[p] = d > thr ? 1 : 0
+      }
+      const cov1 = trial.reduce((a, b) => a + b, 0) / n
+
+      if (cov1 >= 0.08 && cov1 <= 0.85) {
+        // 纯阈值就够了
+        mask.set(trial)
+        finalThreshold = thr
+        found = true
+        break
+      }
+
+      if (cov1 < 0.08) {
+        // threshold 太高，衣服大部分被当成背景 → 加 Sobel 辅助试试
+        // 辅助：把强边缘附近的背景像素也拉成前景
+        for (let p = 0; p < n; p++) {
+          if (trial[p]) continue
+          const x = p % width
+          const y = (p - x) / width
+          let nearEdge = false
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const nx = x + dx, ny = y + dy
+              if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue
+              if (edgeStrength[ny * width + nx] > edgeStrongThreshold) { nearEdge = true; break }
+            }
+            if (nearEdge) break
+          }
+          if (nearEdge) trial[p] = 1
+        }
+        const cov2 = trial.reduce((a, b) => a + b, 0) / n
+        if (cov2 >= 0.08 && cov2 <= 0.85) {
+          mask.set(trial)
+          finalThreshold = thr
+          found = true
+          break
+        }
+        // Sobel 辅助后还不行，继续降 threshold
+        continue
+      }
+
+      // cov1 > 0.85：纯阈值太低，背景被当成前景，放弃这个 threshold
+      continue
+    }
+
+    if (!found) {
+      // 所有方案都不行，用最后一次纯阈值的结果（保底）
+      const thr = thresholdsToTry[thresholdsToTry.length - 1]
+      for (let p = 0; p < n; p++) {
+        const i = p * 4
+        const d = Math.hypot(data[i] - bg.color[0], data[i + 1] - bg.color[1], data[i + 2] - bg.color[2])
+        mask[p] = d > thr ? 1 : 0
+      }
+      finalThreshold = thr
+    }
+
+    contrast = finalThreshold
+    if (finalThreshold !== baseThreshold) {
+      warnings.push(`背景与衣物颜色接近，已自动降低抠图阈值到 ${finalThreshold}（默认 ${Math.round(baseThreshold)}）`)
+    }
     if (bg.noise > 18) {
       warnings.push('背景不均匀，抠图阈值已放宽；建议换纯色背景重拍')
     }
-    for (let p = 0; p < n; p++) {
-      const i = p * 4
-      const d = Math.hypot(
-        data[i] - bg.color[0],
-        data[i + 1] - bg.color[1],
-        data[i + 2] - bg.color[2],
-      )
-      mask[p] = d > threshold ? 1 : 0
-    }
-    contrast = threshold
   }
 
   // 取最大连通域，并把它附近的小块并回来。
@@ -1306,4 +1407,203 @@ export function reconstructGarment(
       : reconstructFlat(img, seg, sil, m, opts, warnings)
 
   return { ...out, elapsedMs: Math.round(performance.now() - t0) }
+}
+
+// ---------------------------------------------------------------- 正背双图合并
+
+function hexRgb(hex: string): [number, number, number] | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
+  if (!m) return null
+  const n = parseInt(m[1], 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+
+/** 两个色值的 RGB 欧氏距离；任一侧解析失败返回 null */
+function hexDistance(a: string, b: string): number | null {
+  const x = hexRgb(a)
+  const y = hexRgb(b)
+  if (!x || !y) return null
+  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2])
+}
+
+const MERGE_NOTE = '正背双图'
+
+/**
+ * 同一项两视加权平均。
+ * 单侧置信度为 0 时直接采用另一侧——否则 0 权重会把有效值拉向 0。
+ */
+function blendField(
+  a: FieldEstimate<number>,
+  b: FieldEstimate<number>,
+): FieldEstimate<number> {
+  if (a.confidence <= 0 && b.confidence <= 0) return { ...a, basis: `${a.basis}（${MERGE_NOTE}）` }
+  if (a.confidence <= 0) return { ...b, basis: `${b.basis}（${MERGE_NOTE}）` }
+  if (b.confidence <= 0) return { ...a, basis: `${a.basis}（${MERGE_NOTE}）` }
+  const w = a.confidence + b.confidence
+  const value = Math.round((a.value * a.confidence + b.value * b.confidence) / w)
+  return {
+    value,
+    // 两个独立视角互相印证，置信度按独立事件合成
+    confidence: round1(clamp(1 - (1 - a.confidence) * (1 - b.confidence), 0, 0.95)),
+    basis: `${MERGE_NOTE}：正面 ${a.value} 与背面 ${b.value} 按置信度加权`,
+  }
+}
+
+/** 取置信度更高的那一侧 */
+function pickHigher<T>(a: FieldEstimate<T>, b: FieldEstimate<T>): FieldEstimate<T> {
+  return a.confidence >= b.confidence ? a : b
+}
+
+/**
+ * 正背两张平铺图 → 一份结果。
+ *
+ * 平铺照是 2D 投影，两张图都拿不到厚度，所以这里只提高「版型参数」的可靠性：
+ *  - 围度 / 长度：两视按置信度加权平均（后片不等长时会被拉回中间值）
+ *  - 褶数：取较大者（多一个视角只会数得更全）
+ *  - 颜色 / 图案：先做一致性校验，不一致保留置信度高的一侧并给出警告
+ * 背面独有的后领口、后中缝不在 GarmentSpec 里，暂不参与建模。
+ */
+export function mergeReconstructions(
+  front: GarmentReconstruction,
+  back: GarmentReconstruction,
+): GarmentReconstruction {
+  // 合理性校验：同一件衣服的正背面，衣长与宽高比应当接近。
+  // 偏离过大说明背面不是同一件、没平铺展开、或拍进了衣架/模特，
+  // 此时宁可用正面单图，也不要把荒谬数值加权进结果。
+  const lenRatio =
+    front.fields.length.value > 0 && back.fields.length.value > 0
+      ? back.fields.length.value / front.fields.length.value
+      : 1
+  const aspectRatio =
+    front.silhouette.aspect > 0 && back.silhouette.aspect > 0
+      ? back.silhouette.aspect / front.silhouette.aspect
+      : 1
+  const implausible =
+    lenRatio < 0.65 || lenRatio > 1.5 || aspectRatio < 0.6 || aspectRatio > 1.65
+  if (implausible) {
+    return {
+      ...front,
+      warnings: [
+        ...front.warnings,
+        '背面照与正面版型差异过大（可能不是同一件衣服、没平铺展开，或拍进了衣架/模特），本次只用正面结果',
+      ],
+      views: { front, back },
+      merged: false,
+    }
+  }
+
+  const fields = {
+    length: blendField(front.fields.length, back.fields.length),
+    chest: blendField(front.fields.chest, back.fields.chest),
+    shoulder: blendField(front.fields.shoulder, back.fields.shoulder),
+    sleeve: blendField(front.fields.sleeve, back.fields.sleeve),
+    waist: blendField(front.fields.waist, back.fields.waist),
+    hip: blendField(front.fields.hip, back.fields.hip),
+    hem: blendField(front.fields.hem, back.fields.hem),
+    ease: blendField(front.fields.ease, back.fields.ease),
+  }
+
+  const warnings: string[] = []
+  const seen = new Set<string>()
+  for (const w of [...front.warnings, ...back.warnings]) {
+    if (seen.has(w)) continue
+    seen.add(w)
+    warnings.push(w)
+  }
+
+  // 颜色：两视明显不一致时，说明打光/背景偏色或图案被误当底色
+  const dist = hexDistance(front.color.value, back.color.value)
+  let color = front.color
+  if (dist !== null && dist >= 40) {
+    color = pickHigher(front.color, back.color)
+    warnings.push(
+      `正反面主色差异较大（${front.color.value} / ${back.color.value}），已取置信度更高的 ${
+        color.value === front.color.value ? '正面' : '背面'
+      }`,
+    )
+  } else if (dist !== null) {
+    color = {
+      ...front.color,
+      confidence: round1(clamp(1 - (1 - front.color.confidence) * (1 - back.color.confidence), 0, 0.95)),
+      basis: `${MERGE_NOTE}主色一致`,
+    }
+  }
+
+  // 图案：两视不一致时保留更可信的一侧，并提示说明
+  const patternSame = front.pattern.value === back.pattern.value
+  const pattern = patternSame
+    ? {
+        ...front.pattern,
+        confidence: round1(clamp(1 - (1 - front.pattern.confidence) * (1 - back.pattern.confidence), 0, 0.95)),
+        basis: `${MERGE_NOTE}图案一致`,
+      }
+    : pickHigher(front.pattern, back.pattern)
+  if (!patternSame) {
+    warnings.push(
+      `正反面图案判断不一致（${front.pattern.value} / ${back.pattern.value}），已取更可信的一侧，请在参数页核对`,
+    )
+  }
+
+  const patternScale = blendField(front.patternScale, back.patternScale)
+  const material = pickHigher(front.material, back.material)
+  const category = pickHigher(front.category, back.category)
+  // 褶数取较大者：多一个视角只会数得更全
+  const pleatsValue = Math.max(front.pleats.value, back.pleats.value)
+  const pleats = {
+    value: pleatsValue,
+    confidence: round1(clamp(1 - (1 - front.pleats.confidence) * (1 - back.pleats.confidence), 0, 0.95)),
+    basis: `${MERGE_NOTE}：取两视中较多的 ${pleatsValue} 道`,
+  }
+
+  const wScale = front.scale.confidence + back.scale.confidence
+  const scale = {
+    cmPerPx:
+      wScale > 0
+        ? round1(
+            (front.scale.cmPerPx * front.scale.confidence + back.scale.cmPerPx * back.scale.confidence) /
+              wScale *
+              1000,
+          ) / 1000
+        : front.scale.cmPerPx,
+    source: `${MERGE_NOTE}（${front.scale.source}）`,
+    confidence: round1(clamp(1 - (1 - front.scale.confidence) * (1 - back.scale.confidence), 0, 0.95)),
+  }
+
+  const spec: GarmentSpec = {
+    ...front.spec,
+    category: category.value,
+    color: color.value,
+    pattern: pattern.value,
+    patternScale: patternScale.value,
+    material: material.value,
+    length: fields.length.value,
+    chest: fields.chest.value,
+    shoulder: fields.shoulder.value,
+    sleeve: fields.sleeve.value,
+    waist: fields.waist.value,
+    hip: fields.hip.value,
+    hem: fields.hem.value,
+    ease: fields.ease.value,
+    pleats: pleatsValue,
+  }
+
+  return {
+    ok: front.ok && back.ok,
+    photoKind: front.photoKind,
+    spec,
+    category,
+    fields,
+    color,
+    pattern,
+    patternScale,
+    pleats,
+    material,
+    scale,
+    // 轮廓只用于说明「照片质量」，取正面（正面视图的袖展信息最完整）
+    silhouette: front.silhouette,
+    warnings,
+    elapsedMs: front.elapsedMs + back.elapsedMs,
+    views: { front, back },
+    merged: true,
+  }
 }

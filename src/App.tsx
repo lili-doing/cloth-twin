@@ -19,10 +19,36 @@ import Listing from './pages/Listing'
 import Agent from './pages/Agent'
 import Admin from './pages/Admin'
 import CapView from './pages/CapView'
+import { PhotoMeshViewer } from './components/PhotoMeshViewer'
+
+// 开发期：测试纯代码伪 3D 的独立路由
+const TEST_PHOTOS = [
+  '/wardrobe/test-knit-gray.png',    // 用户上传的浅灰针织上衣（低对比度挑战）
+  '/wardrobe/g_shirt_stripe_w.jpg', // 条纹衬衫
+  '/wardrobe/g_dress_floral.jpg',   // 碎花连衣裙
+]
 
 export default function App() {
   return (
     <Routes>
+      <Route
+        path="test-photomesh"
+        element={
+          <div className="flex min-h-screen w-screen flex-col items-center justify-center gap-6 bg-slate-200 p-6">
+            <div className="text-sm text-slate-600">纯代码伪 3D L2 · 结构感知分区厚度</div>
+            <div className="flex gap-6">
+              {TEST_PHOTOS.map((p, i) => (
+                <div key={i} className="flex flex-col items-center gap-2">
+                  <div className="h-[340px] w-[340px] overflow-hidden rounded-xl border border-slate-300 bg-white shadow-lg">
+                    <PhotoMeshViewer photoUrl={p} className="h-full w-full" />
+                  </div>
+                  <img src={p} alt="原图" className="h-20 rounded border border-slate-300" />
+                </div>
+              ))}
+            </div>
+          </div>
+        }
+      />
       <Route path="cap-view" element={<CapView />} />
       <Route element={<Shell />}>
         <Route index element={<Dashboard />} />

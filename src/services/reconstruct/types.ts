@@ -105,6 +105,12 @@ export interface ReconstructOptions {
   workWidth?: number
 }
 
+/** 正背双图：保留各视图的原始分析结果，便于界面展示差异 */
+export interface GarmentViewResults {
+  front: GarmentReconstruction
+  back: GarmentReconstruction
+}
+
 export interface GarmentReconstruction {
   ok: boolean
   photoKind: PhotoKind
@@ -123,6 +129,10 @@ export interface GarmentReconstruction {
   silhouette: { width: number; height: number; aspect: number; gapDepth: number }
   warnings: string[]
   elapsedMs: number
+  /** 正背双图合并时为各视图原始结果；单图分析为 undefined */
+  views?: GarmentViewResults
+  /** 是否真的做了两视合并；背面被判为不可信时为 false */
+  merged?: boolean
 }
 
 export interface BodyFitInput {
