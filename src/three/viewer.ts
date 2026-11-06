@@ -271,16 +271,10 @@ export class TwinViewer {
     const rig = this.rig
     if (!rig) return
     const token = ++this.bodyToken
-    // 首次切到 morph 时，currentTemplate() 会先用原人物模板占位（morph 资产还没拉过）。
-    // 这时不能因为有模板就直接 return，否则 loadMorphTemplate() 永远不会被调用，
-    // 「新人物 β」按钮点了看不出任何变化。
-    const needMorphAssets = this.bodyVariant === 'morph' && !morphLoadAttempted()
-    if (this.activeTemplate && !needMorphAssets) {
+    if (this.activeTemplate) {
       this.useRealBody(this.activeTemplate)
       return
     }
-    // 有模板先占位，保证首屏/切换瞬间不空白；缺的资产补齐后再按同一 params 重建
-    if (this.activeTemplate) this.useRealBody(this.activeTemplate)
     void this.loadCurrentAssets().then((ok) => {
       if (!ok || token !== this.bodyToken || this.rig !== rig) return
       // 模板刚拿到时，骨架用的还是平均人比例。这里按资产比例重建一遍，
