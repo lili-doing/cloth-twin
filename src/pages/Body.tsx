@@ -9,7 +9,7 @@ import { BODY_PRESETS } from '../data/seed'
 import { fileToCompressedDataUrl } from '../lib/image'
 import { fitBodyFromMeasurements, fitBodyFromPhoto } from '../services/reconstruct'
 import type { BodyFitResult } from '../services/reconstruct'
-import type { BodyVariant, PoseName } from '../three/viewer'
+import type { PoseName } from '../three/viewer'
 import { cn } from '../lib/utils'
 
 const POSES: { id: PoseName; label: string }[] = [
@@ -43,8 +43,6 @@ export default function BodyPage() {
 
   const [pose, setPose] = useState<PoseName>('a')
   const [spin, setSpin] = useState(false)
-  /** 默认原人物；切到 morph 才启用备份的新人物 + 形状形变 */
-  const [variant, setVariant] = useState<BodyVariant>('original')
   const [photo, setPhoto] = useState<string | null>(null)
   const [estimate, setEstimate] = useState<BodyFitResult | null>(null)
   const [busy, setBusy] = useState(false)
@@ -123,7 +121,6 @@ export default function BodyPage() {
           pose={pose}
           autoRotate={spin}
           zoom={1.2}
-          bodyVariant={variant}
           className="canvas-host relative z-10"
         />
 
@@ -138,27 +135,6 @@ export default function BodyPage() {
               )}
             >
               {p.label}
-            </button>
-          ))}
-        </div>
-
-        {/* 人物变体对比：原人物保持零改动，新人物走按身材形变的实验链路 */}
-        <div className="absolute left-4 top-4 z-20 flex rounded-full bg-white/75 p-0.5 backdrop-blur-md">
-          {(
-            [
-              ['original', '原人物'],
-              ['morph', '新人物 β'],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              onClick={() => setVariant(id)}
-              className={cn(
-                'rounded-full px-2.5 py-1.5 text-[10.5px] transition-colors',
-                variant === id ? 'bg-ink text-white' : 'text-muted',
-              )}
-            >
-              {label}
             </button>
           ))}
         </div>

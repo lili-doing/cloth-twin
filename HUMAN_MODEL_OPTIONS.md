@@ -67,7 +67,7 @@
 
 ### 5.1 长期精确路线（推荐，且**现已可在本机直接执行**）：MakeHuman CC0 资产 + Morph Targets
 - **理由**：资产 **CC0**（公有领域，商用无顾虑）、3000+ morph 参数、而且**自带按围度命名的 target**，与「按用户三围形变 + 参数精确对齐」目标最契合。
-- **关键发现（2026-11-05 联网核实）**：`makehuman/data/targets/measure/` 下有 40 个（20 对）`*-incr/-decr` 成对的围度/长度 morph target，三围齐全：
+- **关键发现（2026-11-05 联网核实）**：`makehuman/data/targets/measure/` 下有 38 个 `*-incr/-decr` 成对的围度 morph target，三围齐全：
   - `measure-bust-circ-incr/decr.target`（胸围）
   - `measure-waist-circ-incr/decr.target`（腰围）
   - `measure-hips-circ-incr/decr.target`（臀围）
@@ -135,47 +135,3 @@
 **关键发现**：`avatar-f.glb` 的 `body`/`hair_inner`/`eyes_inner` 三个 mesh 的顶点数与 `catwalk.glb` **逐一完全一致**（26591 / 8184 / 386），材质名也相同 —— 它就是 catwalk 剥掉 `dress` 连衣裙、`Heels_V1` 高跟鞋、`Plane`/`Cylinder` 道具与走秀动画后的裸身版。`avatar.ts` 头部注释也写明「现成的写实人物（catwalk.glb，26.5k 顶点）已经在本地，运行时做一次提取」。
 
 **所以**：项目里其实早就用上了一个「做好的真实人物形象」，且 19 骨重映射、截面实测链路全部跑通。用户感觉"卡通"的根因不是缺写实资产，而是 ① 无 morph 导致身材不可变 ② 发色/皮肤材质渲染观感 ③ 头发造型。换 Daz/CC/MetaHuman 成品**即使现在能下载也解决不了 ①**（固定体型单体网格 + 授权受限），真正该做的是换用带围度 morph 的 CC0 资产（第 5.1 节）。
-
----
-
-## 9. Phase 2 落地（2026-11-05）：备份新人物 + 开关隔离
-
-用户要求「不要在现在人物身上改」，所以形变**没有接入现有人物**，而是复制出一份新人物承载全部实验改动。
-
-### 9.1 隔离方式
-
-| 变体 | 资产 | 模板链路 | 形变 |
-|---|---|---|---|
-| `original`（**默认**） | `avatar-f.glb` | `body.ts::loadBodyTemplate()` | 无，与改动前逐字节一致 |
-| `morph`（β） | `avatar-morph.glb`（`avatar-f.glb` 的副本，4.7 MB） | `bodymorph.ts::loadMorphTemplate()` | MakeHuman CC0 形状形变场 |
-
-`TwinViewer.setBodyVariant('original' | 'morph')` 切换；「我的数字形象」页左上角有对比按钮。两份资产文件内容相同，可直接对比、随时回退。新人物加载失败会自动回退到原人物模板，页面不会空白。
-
-### 9.2 为什么是「形变场迁移」而不是直接换 morph 资产
-
-MakeHuman `base.obj` 是 19158 顶点，当前 `avatar-f.glb` 是 26591 顶点的另一套拓扑，顶点索引不通用；整套换成 MakeHuman 基础网格又会丢掉现有照片级皮肤贴图、真实眼球、长发，写实度倒退。所以把 `.target` 重采样成与拓扑无关的 `(归一化身高 y, 角度 θ) → 径向位移 dr` 场，运行时按每个顶点自身的 `(y,θ)` 查表施加。
-
-**核实过的关键细节**：MakeHuman 的 `+z` 就是正面（bust `incr` 的最大 `dz=0.198` 落在 `z=+1.20`、`y=0.768`），与 ClothTwin `θ=0 → +z` 一致，不需要翻转坐标；否则乳房会跑到后背。
-
-### 9.3 防穿模的处理
-
-衣服半径来自 `BodyRig.radiusAtTheta()` → `meta.sliceProfile`，并不读人体顶点。所以形变**同时**写入人体 `positions` 与 `sliceProfile` / `shoulderProfile` 的 `r[]`。形变场逐层做了零均值，只改变形状分布、不改变整体围度（整体围度仍由 `skeleton.ts` 的 `girthAt()` 负责），两者不会重复放大。`torsoProfile` 与 `jointHeads` 故意不动，避免 girth 基线和骨位反馈漂移。详见 `MODELING_SPEC.md` §2.8。
-
-### 9.4 文件与验证
-
-| 文件 | 作用 |
-|---|---|
-| `scripts/fetch-makehuman-assets.mjs` | 可复现下载 43 个 CC0 资产到 `tmp/mh/`（含 40 个 `.target` = 20 对） |
-| `scripts/build-body-morphs.mjs` | `.target` → `public/models/body-morphs.json`（31 KB，48×32×3 通道） |
-| `scripts/verify-body-morphs.mjs` | 离线几何一致性验证 |
-| `src/three/bodymorph.ts` | 新人物加载器 + 运行时形变（`applyBodyMorph`） |
-| `src/three/viewer.ts` / `components/TwinCanvas.tsx` / `pages/Body.tsx` | 变体开关与 UI 入口 |
-
-`npm run typecheck`、`npm run build` 均通过。`verify-body-morphs.mjs` 结果：三通道环向零均值（最大层均值 < 2.5e-7）、人体顶点与 `sliceProfile` 变化量偏差 `8.42e-8`、整体围度变化 `0.0000 cm`、头腿区形变量 `0.00 cm`、无 NaN。
-
-### 9.5 已知限制
-
-- 形变幅度保守：微胖预设（168 cm / 108-94-114）最大形状位移约 **0.93 cm**，是叠加在 girth 围度变化之上的形状微调。强度系数在 `bodymorph.ts::channelStrength()`，可按观感调整；零均值性质保证放大后仍不改变整体围度。
-- 本机无法启动浏览器（Playwright / Edge headless 被沙箱终止），**尚未做目视渲染确认**；以上结论来自类型检查、构建与离线几何验证。装束穿模的目视复核需要在能起浏览器的机器上完成。
-- `dy` 竖直位移场已生成但暂不施加（见 `MODELING_SPEC.md` §2.8），后续若要加需同步修改轮廓表的行 y。
-- Phase 3（发型/面部选项）、Phase 4（拍照 AI 量体）、Phase 5（照片生成人脸头发）仍未开始。
