@@ -22,7 +22,8 @@ import { CategoryBoards } from '../components/CategoryBoards'
 import { GarmentFlat } from '../components/GarmentFlat'
 import { PageHeader } from '../components/Shell'
 import { Badge, Button, Card, SectionTitle, Sheet } from '../components/ui'
-import { CATEGORY_LABEL, MATERIAL_LABEL, type Garment, type GarmentSpec } from '../types'
+import { baseWearGarments } from '../three/basewear'
+import { CATEGORY_LABEL, MATERIAL_LABEL, layerOf, type Garment, type GarmentSpec } from '../types'
 import { CATALOG } from '../data/catalog'
 import { BOARD_LABEL, boardOf, type BoardKey } from '../data/boards'
 import {
@@ -35,19 +36,23 @@ import {
 import { dormantListings, myTrades, roughQuote, wardrobeInsight, type DormantListing } from '../lib/resale'
 import { cn, money, uid } from '../lib/utils'
 
-/** 买 / 卖 是一级，同级别互斥；一手 / 二手 是二级 */
-type Mode = 'buy' | 'sell'
-type Source = 'new' | 'used'
+/**
+ * 商城只有三件事，所以只有三个标签，一层就够了。
+ *
+ * 原来这里是 买/卖 两个一级标签 × 一手/二手 两个二级标签 = 四套界面，
+ * 用户得先点一次"买"才知道下面还有"二手"。现在拍平成一排：
+ * 一手（买新）· 二手（买旧）· 卖闲置（出手）。
+ *
+ * "卖"原来还分一手/二手，但那是同一件事的两个入口——
+ * 衣橱里的和没穿过吊牌的。放在同一屏里反而能一眼看清自己有多少可卖。
+ */
+type Tab = 'new' | 'used' | 'sell'
 
-const SOURCE_LABEL: Record<Mode, Record<Source, string>> = {
-  buy: { new: '一手', used: '二手' },
-  sell: { new: '一手', used: '二手' },
-}
-
-/** 右侧那句小字负责解释"一手/二手"到底指什么，避免只靠标签猜 */
-const SOURCE_HINT: Record<Mode, Record<Source, string>> = {
-  buy: { new: '品牌直供 · 全新', used: '平台验真 · 穿过' },
-  sell: { new: '未拆封 · 转让', used: '已穿用 · 回收' },
+const TAB_LABEL: Record<Tab, string> = { new: '一手', used: '二手', sell: '卖闲置' }
+const TAB_HINT: Record<Tab, string> = {
+  new: '品牌直供 · 全新',
+  used: '平台验真 · 档案可查',
+  sell: '档案直通 · 免填表',
 }
 
 /** 一手商品流里的一项：品牌目录与"我的全新转让"共用一张卡 */
@@ -75,8 +80,7 @@ export default function Shop() {
   const garments = useStore((s) => s.garments)
   const addGarment = useStore((s) => s.addGarment)
 
-  const [mode, setMode] = useState<Mode>('buy')
-  const [source, setSource] = useState<Source>('new')
+  const [tab, setTab] = useState<Tab>('new')
   const [board, setBoard] = useState<BoardKey | null>(null)
   const [dormantOpen, setDormantOpen] = useState<DormantListing | null>(null)
 
@@ -92,7 +96,7 @@ export default function Shop() {
     [garments],
   )
 
-  /* ---- 买 · 一手：品牌目录 + 自己挂的全新转让 ---- */
+  /* ---- 一手：品牌目录 + 自己挂的全新转让 ---- */
   const newFeed = useMemo<NewItem[]>(() => {
     const mine = garments
       .filter((g) => g.listedForResale && g.listingKind === 'new')
@@ -121,7 +125,7 @@ export default function Shop() {
     ]
   }, [garments])
 
-  /* ---- 买 · 二手：市集 + 自己挂的二手 ---- */
+  /* ---- 二手：市集 + 自己挂的二手 ---- */
   const usedFeed = useMemo<SecondhandItem[]>(() => {
     const mine: SecondhandItem[] = garments
       .filter((g) => g.listedForResale && g.listingKind !== 'new')
@@ -161,7 +165,6 @@ export default function Shop() {
 
   const shownNew = board ? newFeed.filter((i) => boardOf(i.spec.category) === board) : []
   const otherNew = board ? newFeed.filter((i) => boardOf(i.spec.category) !== board) : []
-
   const shownUsed = board ? usedFeed.filter((i) => boardOf(i.spec.category) === board) : usedFeed
 
   const activeTrades = [...myTrades(garments), ...TRADES].filter(
@@ -172,12 +175,39 @@ export default function Shop() {
   const owned = (name: string) =>
     garments.find((g) => g.name.includes(name.slice(0, 4)) || name.includes(g.name.slice(0, 4)))
 
-  /** 商城试穿 = 加入档案 + 直接上身，形成"看见即试、试完即建档"的闭环 */
+  /**
+   * 商城试穿 = 加入档案 + 直接上身。
+   *
+   * 只穿这一件会把身上其它衣服全脱掉（原来就是这样，试完只剩一件，很怪），
+   * 所以按穿着层级替换：同层换掉，跨层保留，基础层跟着走。
+   */
+  function wearOnly(id: string) {
+    const state = useStore.getState()
+    const pool = [...baseWearGarments(state.body), ...state.garments]
+    const target = pool.find((g) => g.id === id)
+    if (!target) {
+      state.setTryOn([id])
+      return
+    }
+    const layer = layerOf(target.category)
+    const evict = (l: string) =>
+      layer === 'onepiece'
+        ? l === 'top' || l === 'bottom' || l === 'onepiece'
+        : layer === 'outer'
+          ? l === 'outer'
+          : l === 'onepiece' || l === layer
+    const keep = state.tryOnIds.filter((x) => {
+      const g = pool.find((p) => p.id === x)
+      return g ? !evict(layerOf(g.category)) : false
+    })
+    state.setTryOn([...keep, id])
+  }
+
   function tryOn(spec: GarmentSpec, name: string, brand: string, price: number) {
     const mine = garments.find((g) => g.name === name)
     if (mine) {
-      useStore.getState().setTryOn([mine.id])
-      navigate('/try-on')
+      wearOnly(mine.id)
+      navigate('/')
       return
     }
     const now = new Date().toISOString()
@@ -202,27 +232,21 @@ export default function Shop() {
       archived: true,
     }
     addGarment(g)
-    useStore.getState().setTryOn([g.id])
-    navigate('/try-on')
+    wearOnly(g.id)
+    navigate('/')
   }
 
-  function switchMode(next: Mode) {
-    setMode(next)
-    // 换一级时二级回到"一手"，避免"卖·二手"停在界面上让人误以为已进入流程
-    setSource('new')
-    setBoard(null)
-  }
-
-  function switchSource(next: Source) {
-    setSource(next)
+  function switchTab(next: Tab) {
+    setTab(next)
+    // 换标签时清掉板块筛选，否则"二手·外套 0 件"会让人以为没货
     setBoard(null)
   }
 
   return (
     <div className="pb-6">
       <PageHeader
-        title="衣物商城"
-        desc={mode === 'buy' ? '一手品牌 · 二手循环，都在这里' : '把不穿的衣服交出去，让档案继续流动'}
+        title="商城"
+        desc={TAB_HINT[tab]}
         back={false}
         right={
           <button
@@ -241,60 +265,52 @@ export default function Shop() {
       />
 
       <div className="px-4">
-        {/* ---- 一级：买 / 卖（同级别，各占一半） ---- */}
-        <div className="flex gap-1.5 rounded-[20px] bg-ink/[0.055] p-1.5">
-          {(['buy', 'sell'] as const).map((m) => {
-            const on = mode === m
-            const Icon = m === 'buy' ? ShoppingBag : Tag
+        {/* ---- 一层三个标签，拍平了 ---- */}
+        <div className="flex gap-1 rounded-[20px] bg-ink/[0.055] p-1.5">
+          {(['new', 'used', 'sell'] as const).map((t) => {
+            const on = tab === t
+            const n = t === 'new' ? newFeed.length : t === 'used' ? usedFeed.length : listed.length
+            const Icon = t === 'new' ? ShoppingBag : t === 'used' ? Recycle : Tag
             return (
               <button
-                key={m}
-                onClick={() => switchMode(m)}
+                key={t}
+                onClick={() => switchTab(t)}
                 className={cn(
-                  'flex flex-1 items-center justify-center gap-2 rounded-[15px] py-2.5 transition-all',
+                  'flex flex-1 items-center justify-center gap-1.5 rounded-[15px] py-2.5 transition-all',
                   on ? 'bg-surface text-ink shadow-card' : 'text-muted',
                 )}
               >
-                <Icon size={16} strokeWidth={on ? 2 : 1.7} />
-                <span className={cn('text-[14px] tracking-tight', on && 'font-semibold')}>
-                  {m === 'buy' ? '买' : '卖'}
+                <Icon size={14} strokeWidth={on ? 2.1 : 1.7} />
+                <span className={cn('text-[13px] tracking-tight', on && 'font-semibold')}>
+                  {TAB_LABEL[t]}
                 </span>
-                <span className={cn('text-[9.5px] tracking-[0.1em]', on ? 'text-faint' : 'text-faint/70')}>
-                  {m === 'buy' ? 'BUY' : 'SELL'}
-                </span>
+                {n > 0 && (
+                  <span
+                    className={cn(
+                      'tabular text-[9.5px]',
+                      on ? 'text-accent' : 'text-faint/80',
+                    )}
+                  >
+                    {n}
+                  </span>
+                )}
               </button>
             )
           })}
         </div>
-
-        {/* ---- 二级：一手 / 二手（跟随一级） ---- */}
-        <div className="mt-2.5 flex items-center gap-2">
-          <div className="flex flex-1 gap-1.5">
-            {(['new', 'used'] as const).map((sc) => {
-              const on = source === sc
-              return (
-                <button
-                  key={sc}
-                  onClick={() => switchSource(sc)}
-                  className={cn(
-                    'rounded-full px-3.5 py-1.5 text-[12px] transition-all',
-                    on ? 'bg-ink text-white' : 'bg-ink/[0.045] text-muted',
-                  )}
-                >
-                  {SOURCE_LABEL[mode][sc]}
-                </button>
-              )
-            })}
-          </div>
-          <span className="text-[10px] text-faint">{SOURCE_HINT[mode][source]}</span>
-        </div>
       </div>
 
-      {/* ================= 买 · 一手 ================= */}
-      {mode === 'buy' && source === 'new' && (
+      {/* ================= 一手 ================= */}
+      {tab === 'new' && (
         <div className="px-4">
-          {/* 品牌计划：一条就够了，不占半屏 */}
-          <button className="mt-3.5 flex w-full items-center gap-2.5 rounded-2xl bg-surface px-3 py-2.5 text-left shadow-card active:scale-[0.99]">
+          <CategoryBoards
+            value={board}
+            onChange={(k) => setBoard(board === k ? null : k)}
+            counts={newCounts}
+            className="mt-3"
+          />
+
+          <button className="mt-2.5 flex w-full items-center gap-2.5 rounded-2xl bg-surface px-3 py-2.5 text-left shadow-card active:scale-[0.99]">
             <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent">
               <ScanLine size={14} />
             </span>
@@ -309,13 +325,6 @@ export default function Shop() {
               <ChevronRight size={9} />
             </span>
           </button>
-
-          <CategoryBoards
-            value={board}
-            onChange={(k) => setBoard(board === k ? null : k)}
-            counts={newCounts}
-            className="mt-3"
-          />
 
           {board ? (
             <>
@@ -400,17 +409,17 @@ export default function Shop() {
         </div>
       )}
 
-      {/* ================= 买 · 二手 ================= */}
-      {mode === 'buy' && source === 'used' && (
+      {/* ================= 二手 ================= */}
+      {tab === 'used' && (
         <div className="px-4">
           <CategoryBoards
             value={board}
             onChange={(k) => setBoard(board === k ? null : k)}
             counts={usedCounts}
-            className="mt-3.5"
+            className="mt-3"
           />
 
-          <div className="mt-3 flex items-center gap-2 rounded-2xl bg-mint-soft px-3 py-2">
+          <div className="mt-2.5 flex items-center gap-2 rounded-2xl bg-mint-soft px-3 py-2">
             <Leaf size={13} className="shrink-0 text-mint" />
             <p className="text-[10px] leading-relaxed text-mint/90">
               每件都带原始档案，穿过几次、洗过几次都可查。
@@ -500,7 +509,7 @@ export default function Shop() {
           </div>
 
           <button
-            onClick={() => switchMode('sell')}
+            onClick={() => switchTab('sell')}
             className="mt-4 flex w-full items-center gap-3 rounded-2xl bg-surface px-4 py-3.5 text-left shadow-card active:scale-[0.99]"
           >
             <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">
@@ -515,85 +524,11 @@ export default function Shop() {
         </div>
       )}
 
-      {/* ================= 卖 · 一手 ================= */}
-      {mode === 'sell' && source === 'new' && (
-        <div className="px-4">
-          <Card className="mt-4">
-            <div className="flex items-start gap-3">
-              <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">
-                <Tag size={18} />
-              </div>
-              <div>
-                <div className="text-[14px] font-semibold tracking-tight">全新转让</div>
-                <p className="mt-1 text-[11.5px] leading-relaxed text-muted">
-                  没穿过、吊牌还在的衣物。这类衣服不在衣橱里，所以不选衣物——
-                  直接从零建一份档案。
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-4 space-y-3">
-              {[
-                { t: '选板块，起个名字', d: '上衣 / 下装 / 连衣裙 / 外套，再填吊牌价' },
-                { t: '拍正面和吊牌', d: 'AI 核验品牌、品类与是否未拆封' },
-                { t: '核对后定价上架', d: 'AI 给区间，你定价，直接挂到对应板块' },
-              ].map((row, i) => (
-                <div key={row.t} className="flex items-start gap-2.5">
-                  <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-ink/[0.06] text-[9.5px] font-medium text-muted">
-                    {i + 1}
-                  </span>
-                  <div>
-                    <div className="text-[11.5px] font-medium">{row.t}</div>
-                    <div className="text-[10.5px] text-faint">{row.d}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <Button
-              className="mt-4 w-full"
-              size="lg"
-              icon={<Camera size={15} />}
-              onClick={() => navigate('/shop/sell-new')}
-            >
-              开始转让
-            </Button>
-            {newListed > 0 && (
-              <button
-                onClick={() => navigate('/trades')}
-                className="mt-2.5 flex w-full items-center justify-center gap-1 text-[10.5px] text-accent"
-              >
-                你已有 {newListed} 件全新转让在售 · 去看交易
-                <ChevronRight size={11} />
-              </button>
-            )}
-          </Card>
-
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            {[
-              { t: '服务费', v: '5%' },
-              { t: '预计成交', v: '7–14 天' },
-              { t: '资金托管', v: '全额' },
-            ].map((x) => (
-              <div key={x.t} className="rounded-2xl bg-surface p-3 text-center shadow-card">
-                <div className="text-[12.5px] font-semibold tracking-tight">{x.v}</div>
-                <div className="mt-0.5 text-[9.5px] text-faint">{x.t}</div>
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-3 rounded-2xl bg-studio/70 px-4 py-3 text-[10px] leading-relaxed text-muted">
-            转让价按吊牌价折出，平台不收取刊登费；买家付款后钱先进托管账户，
-            买家确认收货才打给你。
-          </div>
-        </div>
-      )}
-
-      {/* ================= 卖 · 二手 ================= */}
-      {mode === 'sell' && source === 'used' && (
+      {/* ================= 卖闲置 ================= */}
+      {tab === 'sell' && (
         <div className="px-4">
           {/* ---- 衣橱分析（只陈述，不催卖） ---- */}
-          <Card className="mt-4">
+          <Card className="mt-3">
             <div className="flex items-center gap-2">
               <Sparkles size={14} className="text-accent" />
               <span className="text-[13px] font-semibold tracking-tight">衣橱分析</span>
@@ -666,6 +601,38 @@ export default function Shop() {
                 ))}
               </div>
             )}
+          </div>
+
+          {/* ---- 没穿过的：另一条入口，不另开一屏 ---- */}
+          <div className="mt-5">
+            <SectionTitle title="没穿过的" desc="吊牌还在的衣服不在衣橱里，从零建一份档案" />
+            <button
+              onClick={() => navigate('/shop/sell-new')}
+              className="flex w-full items-center gap-3 rounded-2xl bg-surface px-4 py-3.5 text-left shadow-card active:scale-[0.99]"
+            >
+              <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">
+                <Camera size={17} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[12.5px] font-medium">全新转让 · 拍照上架</div>
+                <div className="mt-0.5 text-[10.5px] leading-relaxed text-faint">
+                  拍正面和吊牌 → AI 核验品牌品类 → 定价挂牌
+                </div>
+              </div>
+              <ChevronRight size={15} className="shrink-0 text-faint" />
+            </button>
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              {[
+                { t: '服务费', v: '5%' },
+                { t: '预计成交', v: '7–14 天' },
+                { t: '资金托管', v: '全额' },
+              ].map((x) => (
+                <div key={x.t} className="rounded-2xl bg-surface p-2.5 text-center shadow-card">
+                  <div className="text-[12px] font-semibold tracking-tight">{x.v}</div>
+                  <div className="mt-0.5 text-[9px] text-faint">{x.t}</div>
+                </div>
+              ))}
+            </div>
           </div>
 
           {/* ---- 我的在售 ---- */}
@@ -751,6 +718,16 @@ export default function Shop() {
             </div>
             <ChevronRight size={15} className="shrink-0 text-faint" />
           </button>
+
+          {newListed > 0 && (
+            <button
+              onClick={() => switchTab('new')}
+              className="mt-2.5 flex w-full items-center justify-center gap-1 text-[10.5px] text-accent"
+            >
+              你已有 {newListed} 件全新转让在售 · 去一手看
+              <ChevronRight size={11} />
+            </button>
+          )}
         </div>
       )}
 
@@ -772,7 +749,10 @@ export default function Shop() {
               {[
                 { t: '浏览', v: String(dormantOpen.views) },
                 { t: '收藏', v: String(dormantOpen.favorites) },
-                { t: '收藏率', v: `${((dormantOpen.favorites / Math.max(1, dormantOpen.views)) * 100).toFixed(1)}%` },
+                {
+                  t: '收藏率',
+                  v: `${((dormantOpen.favorites / Math.max(1, dormantOpen.views)) * 100).toFixed(1)}%`,
+                },
               ].map((x) => (
                 <div key={x.t} className="rounded-xl bg-paper px-2.5 py-2">
                   <div className="tabular text-[14px] font-semibold">{x.v}</div>

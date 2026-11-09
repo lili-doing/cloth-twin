@@ -1,265 +1,496 @@
-import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
-  Bell,
-  Camera,
-  ChevronDown,
+  Bookmark,
+  BookmarkCheck,
+  Check,
   ChevronRight,
-  Layers,
-  Recycle,
+  CloudSun,
+  Plus,
+  RefreshCw,
   RotateCw,
   ScanFace,
-  Shirt,
   Sparkles,
-  WashingMachine,
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { TwinCanvas } from '../components/TwinCanvas'
-import { BodySheet } from '../components/BodySheet'
-import { Badge, Card, IconButton, SectionTitle, Stat, StatBar } from '../components/ui'
-import { cn, money, shortDate } from '../lib/utils'
+import { GarmentFlat } from '../components/GarmentFlat'
+import { GarmentPicker } from '../components/GarmentPicker'
+import { SectionTitle } from '../components/ui'
+import { baseWearGarments } from '../three/basewear'
+import { layerOf, type BodyParams, type Garment, type GarmentLayer, type Outfit } from '../types'
+import { cn, hexToHsl, hueDistance, isNeutral, uid } from '../lib/utils'
 import type { PoseName } from '../three/viewer'
 
-const POSES: { id: PoseName; label: string }[] = [
-  { id: 'a', label: '自然' },
-  { id: 'walk', label: '行走' },
-  { id: 'reach', label: '抬手' },
-]
+const LAYERS: GarmentLayer[] = ['top', 'bottom', 'onepiece', 'outer']
+const LAYER_SHORT: Record<GarmentLayer, string> = {
+  top: '上',
+  bottom: '下',
+  onepiece: '连',
+  outer: '外',
+}
 
-const QUICK = [
-  { to: '/wardrobe/new', label: '拍照建档', icon: Camera, tone: 'bg-accent-soft text-accent' },
-  { to: '/wardrobe', label: '我的衣橱', icon: Shirt, tone: 'bg-mint-soft text-mint' },
-  { to: '/care', label: '洗护估价', icon: WashingMachine, tone: 'bg-warn/10 text-warn' },
-  { to: '/resale', label: '二手回收', icon: Recycle, tone: 'bg-[#EAF2FF] text-[#3B7DD8]' },
-]
+/**
+ * 首次进入时，如果身上只有基础贴身层（白短袖 + 黑短裤），
+ * 自动套上一套默认搭配——否则"今天穿这套"打开就是个只穿内搭的人，
+ * 第一印象很差。只在本次页面加载里做一次，用户自己脱掉后不会被反复穿上。
+ *
+ * 默认这套刻意选了短袖 + 直筒裤：长袖上衣和外套目前的网格会把宽松款
+ * 撑得比人体大一圈（`src/three/garment.ts` 的成衣围度问题），
+ * 短袖和裤装是现在唯一稳定好看的组合。等 3D 那边修好，这里可以改回 outfits[0]。
+ */
+const DEFAULT_LOOK = ['g_tee_white', 'g_denim_blue']
+let bootstrapped = false
+
+/** 两件之间的配色 + 图案协调度，只做"看起来是否打架"的判断 */
+function pairScore(a: Garment | null, b: Garment | null) {
+  if (!a || !b) return null
+  const ca = a.spec.color
+  const cb = b.spec.color
+  let color = 70
+  if (isNeutral(ca) || isNeutral(cb)) color = 84
+  else {
+    const d = hueDistance(hexToHsl(ca)[0], hexToHsl(cb)[0])
+    color = d < 22 ? 90 : d < 48 ? 79 : d > 150 ? 71 : 55
+  }
+  const pa = a.spec.pattern !== 'solid'
+  const pb = b.spec.pattern !== 'solid'
+  const pattern = pa && pb ? 46 : pa || pb ? 88 : 82
+  return Math.round(color * 0.55 + pattern * 0.45)
+}
+
+function fitOf(g: Garment, body: BodyParams) {
+  const isBottom = layerOf(g.category) === 'bottom'
+  const diff = isBottom ? g.spec.waist - body.waist : g.spec.chest - body.chest
+  if (diff < 1) return { label: '偏紧', tone: 'danger' as const }
+  if (diff < 7) return { label: '贴身', tone: 'warn' as const }
+  if (diff < 14) return { label: '合身', tone: 'mint' as const }
+  if (diff < 22) return { label: '微宽松', tone: 'mint' as const }
+  return { label: '宽松', tone: 'neutral' as const }
+}
 
 export default function Dashboard() {
-  const navigate = useNavigate()
   const garments = useStore((s) => s.garments)
-  const orders = useStore((s) => s.orders)
-  const outfits = useStore((s) => s.outfits)
   const body = useStore((s) => s.body)
+  const tryOnIds = useStore((s) => s.tryOnIds)
+  const setTryOn = useStore((s) => s.setTryOn)
+  const outfits = useStore((s) => s.outfits)
+  const addOutfit = useStore((s) => s.addOutfit)
+  const updateGarment = useStore((s) => s.updateGarment)
 
-  const [pose, setPose] = useState<PoseName>('a')
-  const [spin, setSpin] = useState(true)
-  const [sheet, setSheet] = useState(false)
+  const [pose] = useState<PoseName>('a')
+  const [spin, setSpin] = useState(false)
+  const [layer, setLayer] = useState<GarmentLayer>('top')
+  const [recIdx, setRecIdx] = useState(0)
+  const [scoreOpen, setScoreOpen] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [wornToday, setWornToday] = useState(false)
 
-  const avgHealth = garments.length
-    ? Math.round(garments.reduce((s, g) => s + g.healthScore, 0) / garments.length)
-    : 0
-  const carbon = garments.reduce((s, g) => s + g.wearCount * 0.21, 0)
-  const activeOrders = orders.filter((o) => !['done', 'cancelled'].includes(o.status))
-  const showcase = [...garments].sort(
-    (a, b) => +new Date(b.createdAt) - +new Date(a.createdAt),
-  )[0]
-  const topOutfit = outfits[0]
+  const wardrobe = useMemo(() => [...baseWearGarments(body), ...garments], [body, garments])
+  const worn = wardrobe.filter((g) => tryOnIds.includes(g.id))
+  const top = worn.find((g) => layerOf(g.category) === 'top') ?? null
+  const bottom = worn.find((g) => layerOf(g.category) === 'bottom') ?? null
+  const score = pairScore(top, bottom)
 
-  const events = garments
-    .flatMap((g) => g.careLog.map((c) => ({ ...c, garment: g })))
-    .sort((a, b) => +new Date(b.at) - +new Date(a.at))
-    .slice(0, 3)
+  const railList = useMemo(
+    () => wardrobe.filter((g) => layerOf(g.category) === layer),
+    [wardrobe, layer],
+  )
+
+  const rec: Outfit | undefined = outfits.length ? outfits[recIdx % outfits.length] : undefined
+  const recItems = useMemo(
+    () =>
+      (rec?.garmentIds ?? [])
+        .map((id) => garments.find((g) => g.id === id))
+        .filter((g): g is Garment => !!g),
+    [rec, garments],
+  )
+
+  const fitGarment = worn.find((g) => !g.isBase) ?? null
+  const fit = fitGarment ? fitOf(fitGarment, body) : null
+
+  /* 只在本次加载里补一次默认搭配，用户自己脱光后不会被强行穿上 */
+  useEffect(() => {
+    if (bootstrapped) return
+    bootstrapped = true
+    const hasReal = tryOnIds.some((id) => !id.startsWith('base-'))
+    if (hasReal) return
+    const look = DEFAULT_LOOK.filter((id) => garments.some((g) => g.id === id))
+    const fallback = outfits[0]?.garmentIds ?? []
+    const ids = look.length ? look : fallback
+    if (ids.length) setTryOn([...tryOnIds, ...ids])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const now = new Date()
+  const todayLabel = `${now.getMonth() + 1}月${now.getDate()}日 周${
+    '日一二三四五六'[now.getDay()]
+  } · 18° 多云`
+
+  /** 同层互斥；连衣裙顶掉上下装；外套可以叠穿 */
+  function pick(g: Garment) {
+    if (tryOnIds.includes(g.id)) {
+      setTryOn(tryOnIds.filter((id) => id !== g.id))
+      return
+    }
+    const l = layerOf(g.category)
+    const layerOfId = (id: string) => {
+      const item = wardrobe.find((x) => x.id === id)
+      return item ? layerOf(item.category) : null
+    }
+    let keep = tryOnIds
+    if (l === 'onepiece') {
+      keep = keep.filter((id) => {
+        const x = layerOfId(id)
+        return x !== 'top' && x !== 'bottom' && x !== 'onepiece'
+      })
+    } else if (l === 'top' || l === 'bottom') {
+      keep = keep.filter((id) => {
+        const x = layerOfId(id)
+        return x !== l && x !== 'onepiece'
+      })
+    } else {
+      keep = keep.filter((id) => layerOfId(id) !== 'outer')
+    }
+    setTryOn([...keep, g.id])
+    setSaved(false)
+  }
+
+  function applyOutfit(o: Outfit) {
+    setTryOn(o.garmentIds)
+    setSaved(true)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  function saveLook() {
+    const ids = tryOnIds.filter((id) => !id.startsWith('base-'))
+    if (ids.length === 0) return
+    const name =
+      worn
+        .filter((g) => !g.isBase)
+        .map((g) => g.name)
+        .slice(0, 2)
+        .join(' + ') || '我的搭配'
+    addOutfit({
+      id: uid('of'),
+      name,
+      garmentIds: ids,
+      occasion: '日常',
+      score: score ?? 0,
+      reasons: ['你自己搭的一套'],
+    })
+    setSaved(true)
+  }
+
+  function wearToday() {
+    tryOnIds
+      .filter((id) => !id.startsWith('base-'))
+      .forEach((id) => {
+        const g = garments.find((x) => x.id === id)
+        if (g) updateGarment(id, { wearCount: g.wearCount + 1 })
+      })
+    setWornToday(true)
+  }
 
   return (
     <div className="pb-6">
-      {/* ---- 顶部 ---- */}
-      <header className="flex items-start justify-between px-5 pb-1 pt-5">
+      {/* ---- 第一屏：今天穿这套 ---- */}
+      <header className="flex items-start justify-between px-5 pb-1 pt-4">
         <div>
-          <button className="flex items-center gap-1.5">
-            <span className="text-[21px] font-semibold tracking-tight">林一</span>
-            <ChevronDown size={17} className="mt-0.5 text-muted" />
-          </button>
-          <div className="mt-1 text-[11.5px] text-faint">ClothTwin · 衣物全周期数字孪生</div>
+          <div className="flex items-center gap-1">
+            <span className="grid h-[16px] w-[16px] shrink-0 place-items-center rounded-full bg-warn/12 text-warn">
+              <CloudSun size={10} strokeWidth={2.2} />
+            </span>
+            <span className="tabular text-[11px] text-faint">{todayLabel}</span>
+          </div>
+          <h1 className="mt-0.5 text-[19px] font-semibold tracking-tight">今天穿这套</h1>
         </div>
         <div className="flex gap-2">
-          <IconButton aria-label="通知">
-            <Bell size={17} strokeWidth={1.8} />
-          </IconButton>
-          <IconButton aria-label="身体参数" onClick={() => navigate('/body')}>
-            <ScanFace size={17} strokeWidth={1.8} />
-          </IconButton>
+          <button
+            onClick={saveLook}
+            aria-label="存下这套"
+            className={cn(
+              'grid h-9 w-9 place-items-center rounded-full shadow-card transition-colors',
+              saved ? 'bg-mint-soft text-mint' : 'bg-surface text-ink',
+            )}
+          >
+            {saved ? <BookmarkCheck size={16} /> : <Bookmark size={16} />}
+          </button>
+          <button
+            onClick={() => setSpin((v) => !v)}
+            aria-label="自动旋转"
+            className={cn(
+              'grid h-9 w-9 place-items-center rounded-full shadow-card transition-colors',
+              spin ? 'bg-ink text-white' : 'bg-surface text-ink',
+            )}
+          >
+            <RotateCw size={16} className={spin ? 'animate-[spin_6s_linear_infinite]' : ''} />
+          </button>
+          <Link
+            to="/body"
+            aria-label="身体参数"
+            className="grid h-9 w-9 place-items-center rounded-full bg-surface text-ink shadow-card"
+          >
+            <ScanFace size={16} />
+          </Link>
         </div>
       </header>
 
-      {/* ---- 三项指标 ---- */}
-      <div className="mt-4 px-4">
-        <StatBar>
-          <Stat label="在档衣物" value={garments.length} unit="件" />
-          <Stat label="平均健康" value={avgHealth} unit="/ 100" tone="mint" />
-          <Stat label="延长减碳" value={carbon.toFixed(1)} unit="kg" tone="accent" />
-        </StatBar>
-      </div>
-
-      {/* ---- 3D 数字人舞台 ---- */}
-      <div className="stage relative mt-2 h-[356px] overflow-hidden">
+      <div className="stage relative mt-1 h-[520px] overflow-hidden">
         <div className="stage-watermark">TWIN</div>
+
+        {/* 展台：把人物脚下那一截空补上，顺便给"站在这儿"一个落点。
+            位置是按当前 zoom=1.3 的取景实测对齐的；改 zoom 就要跟着调 bottom。 */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-[70px] z-[5] flex justify-center">
+          <div className="h-[18px] w-[158px] rounded-[50%] bg-white/90 shadow-[0_14px_28px_-10px_rgba(108,92,231,0.38)]" />
+        </div>
+
         <TwinCanvas
           body={body}
-          garments={showcase ? [showcase.spec] : []}
+          garments={worn.map((g) => g.spec)}
           pose={pose}
           autoRotate={spin}
-          zoom={1.15}
+          zoom={1.3}
           className="canvas-host relative z-10"
         />
 
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between p-4">
-          <div className="rounded-full bg-white/70 px-3 py-1.5 text-[11px] font-medium text-ink backdrop-blur-md">
-            {showcase ? `正在穿 · ${showcase.name}` : '尚未选择衣物'}
+        {/* ---- 左栏：我的衣橱 ---- */}
+        <div className="absolute bottom-[64px] left-3 top-[48px] z-20 flex w-[74px] flex-col">
+          <div className="mb-1.5 flex flex-col gap-1 rounded-2xl bg-white/72 p-1 backdrop-blur-md">
+            {LAYERS.map((l) => (
+              <button
+                key={l}
+                onClick={() => setLayer(l)}
+                className={cn(
+                  'h-[20px] rounded-xl text-[9.5px] transition-colors',
+                  layer === l ? 'bg-ink font-medium text-white' : 'text-muted',
+                )}
+              >
+                {LAYER_SHORT[l]}
+              </button>
+            ))}
           </div>
+
+          <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto [mask-image:linear-gradient(to_bottom,#000_88%,transparent)]">
+            {railList.map((g) => {
+              const on = tryOnIds.includes(g.id)
+              return (
+                <button
+                  key={g.id}
+                  onClick={() => pick(g)}
+                  className={cn(
+                    'relative w-full shrink-0 rounded-xl p-1 text-left transition-all',
+                    on ? 'bg-white ring-2 ring-accent' : 'bg-white/62',
+                  )}
+                >
+                  <div className="flex h-[54px] items-center justify-center overflow-hidden rounded-lg bg-studio/60">
+                    {g.photos.length > 0 ? (
+                      <img
+                        src={g.photos[0]}
+                        alt={g.name}
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <GarmentFlat spec={g.spec} size={40} />
+                    )}
+                  </div>
+                  <div className="mt-0.5 truncate px-0.5 text-[9px] leading-tight text-ink/80">
+                    {g.name}
+                  </div>
+                  {on && (
+                    <span className="absolute right-1 top-1 grid h-3.5 w-3.5 place-items-center rounded-full bg-accent text-white">
+                      <Check size={8} />
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+
           <button
-            onClick={() => setSpin((v) => !v)}
-            className={cn(
-              'pointer-events-auto grid h-9 w-9 place-items-center rounded-full backdrop-blur-md transition-colors',
-              spin ? 'bg-ink text-white' : 'bg-white/70 text-muted',
-            )}
-            aria-label="自动旋转"
+            onClick={() => setPickerOpen(true)}
+            className="mt-1.5 flex h-8 w-full shrink-0 items-center justify-center gap-0.5 rounded-xl border border-dashed border-line bg-white/60 text-[9px] text-faint"
           >
-            <RotateCw size={15} className={spin ? 'animate-[spin_6s_linear_infinite]' : ''} />
+            <Plus size={10} /> 更多
           </button>
         </div>
 
-        <div className="absolute inset-x-0 bottom-0 z-20 flex justify-center gap-1.5 pb-3">
-          {POSES.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => setPose(p.id)}
-              className={cn(
-                'rounded-full px-3 py-1.5 text-[11.5px] backdrop-blur-md transition-colors',
-                pose === p.id
-                  ? 'bg-ink font-medium text-white'
-                  : 'bg-white/70 text-muted',
+        {/* ---- 右栏：系统配好的一套 ---- */}
+        <div className="absolute right-3 top-[48px] z-20 w-[102px]">
+          <div className="rounded-2xl bg-white/84 p-2 shadow-card backdrop-blur-xl">
+            <div className="text-[9px] text-faint">为你配的一套</div>
+            <div className="mt-1 space-y-1">
+              {recItems.slice(0, 3).map((g) => (
+                <div
+                  key={g.id}
+                  className="flex h-[52px] items-center justify-center overflow-hidden rounded-lg bg-studio/60"
+                >
+                  {g.photos.length > 0 ? (
+                    <img
+                      src={g.photos[0]}
+                      alt={g.name}
+                      loading="lazy"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <GarmentFlat spec={g.spec} size={34} />
+                  )}
+                </div>
+              ))}
+              {recItems.length === 0 && (
+                <div className="grid h-[52px] place-items-center rounded-lg bg-studio/60 text-[9px] text-faint">
+                  暂无推荐
+                </div>
               )}
-            >
-              {p.label}
-            </button>
-          ))}
+            </div>
+            <div className="mt-1.5 flex items-center justify-between">
+              <span className="text-[12px] font-semibold text-accent">{rec?.score ?? '—'}</span>
+              <button
+                onClick={() => rec && setTryOn(rec.garmentIds)}
+                className="rounded-full bg-ink px-2.5 py-1 text-[9px] font-medium text-white active:scale-95"
+              >
+                穿
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* ---- 角标：点开看搭配分 / 合身 / 件数，再点收起 ---- */}
+        <div className="absolute bottom-3 right-3 z-30 flex flex-col items-end">
+          {scoreOpen && (
+            <div className="mb-2 w-[168px] rounded-2xl bg-white/94 p-3 shadow-float backdrop-blur-xl">
+              <div className="flex items-center justify-between text-[10.5px]">
+                <span className="text-muted">搭配分</span>
+                <span className="font-semibold text-accent">{score ?? '—'}</span>
+              </div>
+              <div className="mt-1.5 flex items-center justify-between text-[10.5px]">
+                <span className="text-muted">合身</span>
+                <span
+                  className={cn(
+                    'font-medium',
+                    fit?.tone === 'danger'
+                      ? 'text-danger'
+                      : fit?.tone === 'warn'
+                        ? 'text-warn'
+                        : fit?.tone === 'mint'
+                          ? 'text-mint'
+                          : 'text-muted',
+                  )}
+                >
+                  {fit?.label ?? '—'}
+                </span>
+              </div>
+              <div className="mt-1.5 flex items-center justify-between text-[10.5px]">
+                <span className="text-muted">上身</span>
+                <span className="font-medium text-ink">{worn.length} 件</span>
+              </div>
+            </div>
+          )}
+          <button
+            onClick={() => setScoreOpen((v) => !v)}
+            aria-label="搭配信息"
+            className="grid h-9 w-9 place-items-center rounded-full bg-white/90 shadow-card backdrop-blur-md active:scale-95"
+          >
+            <span className="text-[11px] font-semibold text-accent">{score ?? worn.length}</span>
+          </button>
         </div>
       </div>
 
-      {/* ---- 主操作 ---- */}
-      <div className="relative z-20 mt-3 flex gap-2.5 px-4">
+      {/* ---- 底部主操作 ---- */}
+      <div className="mt-3 flex gap-2.5 px-4">
         <button
-          onClick={() => setSheet(true)}
-          className="flex h-[52px] flex-1 items-center justify-center gap-2 rounded-full bg-ink text-[14px] font-medium text-white shadow-pill active:scale-[0.985]"
+          onClick={() => setRecIdx((i) => i + 1)}
+          className="flex h-[50px] flex-1 items-center justify-center gap-1.5 rounded-full bg-surface text-[13px] font-medium text-ink shadow-card active:scale-[0.985]"
         >
-          <ScanFace size={16} /> 调整形象
+          <RefreshCw size={14} /> 换一套
         </button>
         <button
-          onClick={() => {
-            useStore.getState().setTryOn(showcase ? [showcase.id] : [])
-            navigate('/try-on')
-          }}
-          className="flex h-[52px] flex-1 items-center justify-center gap-2 rounded-full bg-surface text-[14px] font-medium text-ink shadow-card active:scale-[0.985]"
+          onClick={wearToday}
+          className={cn(
+            'flex h-[50px] flex-[1.4] items-center justify-center gap-1.5 rounded-full text-[13px] font-medium transition-colors active:scale-[0.985]',
+            wornToday ? 'bg-mint-soft text-mint' : 'bg-ink text-white shadow-pill',
+          )}
         >
-          <Sparkles size={16} className="text-accent" /> 去试穿
+          {wornToday ? (
+            <>
+              <Check size={14} /> 今天已记下
+            </>
+          ) : (
+            <>
+              <Sparkles size={14} /> 就穿这套
+            </>
+          )}
         </button>
       </div>
 
-      {/* ---- 快捷入口 ---- */}
-      <div className="mt-4 grid grid-cols-4 gap-2 px-4">
-        {QUICK.map((q) => {
-          const Icon = q.icon
-          return (
-            <Link
-              key={q.to}
-              to={q.to}
-              className="flex flex-col items-center gap-2 rounded-3xl bg-surface py-3.5 shadow-card active:scale-[0.98]"
-            >
-              <span className={cn('grid h-9 w-9 place-items-center rounded-2xl', q.tone)}>
-                <Icon size={17} strokeWidth={1.8} />
-              </span>
-              <span className="text-[10.5px] text-muted">{q.label}</span>
-            </Link>
-          )
-        })}
-      </div>
-
-      {/* ---- 智能搭配 ---- */}
-      {topOutfit && (
-        <div className="mt-5 px-4">
-          <SectionTitle
-            title="今日搭配"
-            action={
-              <Link to="/outfits" className="flex items-center gap-0.5 text-[11.5px] text-muted">
-                全部 <ChevronRight size={13} />
-              </Link>
-            }
-          />
-          <Link to="/outfits" className="block">
-            <Card className="flex items-center gap-3.5">
-              <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-accent-soft text-accent">
-                <Layers size={20} strokeWidth={1.8} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-[13.5px] font-medium">{topOutfit.name}</span>
-                  <Badge tone="mint">{topOutfit.score} 分</Badge>
-                </div>
-                <div className="mt-1 truncate text-[11.5px] text-muted">
-                  {topOutfit.reasons[0] ?? topOutfit.occasion}
-                </div>
-              </div>
-              <ChevronRight size={16} className="shrink-0 text-faint" />
-            </Card>
-          </Link>
-        </div>
-      )}
-
-      {/* ---- 待处理订单 ---- */}
-      <div className="mt-5 px-4">
+      {/* ---- 第二屏：存下来的搭配 ---- */}
+      <section className="mt-7 px-4">
         <SectionTitle
-          title="进行中"
+          title="我的搭配"
+          desc="满意的点右上角存下来，明天直接穿"
           action={
-            <Link to="/orders" className="flex items-center gap-0.5 text-[11.5px] text-muted">
+            <Link to="/outfits" className="flex shrink-0 items-center gap-0.5 text-[11.5px] text-muted">
               全部 <ChevronRight size={13} />
             </Link>
           }
         />
-        <Card padded={false} className="divide-y divide-line/70 px-4">
-          {activeOrders.slice(0, 3).map((o) => (
-            <Link key={o.id} to="/orders" className="flex items-center gap-3 py-3.5">
-              <div className="grid h-9 w-9 shrink-0 place-items-center rounded-2xl bg-warn/10 text-warn">
-                <WashingMachine size={16} strokeWidth={1.8} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[12.5px] font-medium">{o.code}</div>
-                <div className="mt-0.5 text-[10.5px] text-faint">
-                  {o.garmentIds.length} 件 · {o.pickupWindow}
+        <div className="grid grid-cols-2 gap-3">
+          {outfits.map((o) => {
+            const items = o.garmentIds
+              .map((id) => garments.find((g) => g.id === id))
+              .filter((g): g is Garment => !!g)
+            return (
+              <button
+                key={o.id}
+                onClick={() => applyOutfit(o)}
+                className="rounded-2xl bg-surface p-2.5 text-left shadow-card active:scale-[0.985]"
+              >
+                <div className="flex gap-1">
+                  {items.slice(0, 3).map((g) => (
+                    <div
+                      key={g.id}
+                      className="flex h-[64px] flex-1 items-center justify-center overflow-hidden rounded-lg bg-studio/70"
+                    >
+                      {g.photos.length > 0 ? (
+                        <img
+                          src={g.photos[0]}
+                          alt={g.name}
+                          loading="lazy"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <GarmentFlat spec={g.spec} size={40} />
+                      )}
+                    </div>
+                  ))}
+                  {items.length === 0 && (
+                    <div className="grid h-[64px] w-full place-items-center rounded-lg bg-studio/70 text-[10px] text-faint">
+                      衣物已删除
+                    </div>
+                  )}
                 </div>
-              </div>
-              <span className="tabular text-[12.5px] text-muted">{money(o.price)}</span>
-            </Link>
-          ))}
-          {activeOrders.length === 0 && (
-            <div className="py-6 text-center text-[12px] text-faint">暂无进行中的订单</div>
-          )}
-        </Card>
-      </div>
-
-      {/* ---- 档案动态 ---- */}
-      <div className="mt-5 px-4">
-        <SectionTitle title="档案动态" desc="实物状态与孪生档案保持同步" />
-        <Card padded={false} className="px-4">
-          <div className="divide-y divide-line/70">
-            {events.map((e, i) => (
-              <div key={i} className="flex items-start gap-3 py-3.5">
-                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[12.5px] font-medium">{e.garment.name}</div>
-                  <div className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-muted">
-                    {e.note}
-                  </div>
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <span className="truncate text-[12px] font-medium">{o.name}</span>
+                  <span className="shrink-0 text-[11px] font-semibold text-accent">{o.score}</span>
                 </div>
-                <span className="shrink-0 text-[10.5px] text-faint">{shortDate(e.at)}</span>
-              </div>
-            ))}
-            {events.length === 0 && (
-              <div className="py-6 text-center text-[12px] text-faint">暂无档案动态</div>
-            )}
-          </div>
-        </Card>
-      </div>
+              </button>
+            )
+          })}
+        </div>
+      </section>
 
-      <BodySheet open={sheet} onClose={() => setSheet(false)} />
+      <GarmentPicker
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        initial={tryOnIds}
+        onConfirm={(ids) => {
+          setTryOn(ids)
+          setPickerOpen(false)
+          setSaved(false)
+        }}
+      />
     </div>
   )
 }

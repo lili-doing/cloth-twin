@@ -6,7 +6,7 @@ import BodyPage from './pages/Body'
 import Wardrobe from './pages/Wardrobe'
 import GarmentNew from './pages/GarmentNew'
 import GarmentDetail from './pages/GarmentDetail'
-import TryOn from './pages/TryOn'
+import Circle from './pages/Circle'
 import Outfits from './pages/Outfits'
 import Shop from './pages/Shop'
 import SellNew from './pages/SellNew'
@@ -57,7 +57,9 @@ export default function App() {
         <Route path="wardrobe" element={<Wardrobe />} />
         <Route path="wardrobe/new" element={<GarmentNew />} />
         <Route path="wardrobe/:id" element={<GarmentDetail />} />
-        <Route path="try-on" element={<TryOn />} />
+        {/* 试穿并进首页：旧链接直接回首页，不留在原地 404 */}
+        <Route path="try-on" element={<Navigate to="/" replace />} />
+        <Route path="circle" element={<Circle />} />
         <Route path="outfits" element={<Outfits />} />
         <Route path="shop" element={<Shop />} />
         <Route path="shop/sell-new" element={<SellNew />} />

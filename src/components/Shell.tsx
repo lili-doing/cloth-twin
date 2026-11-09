@@ -1,14 +1,21 @@
 import type { ReactNode } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { ChevronLeft, Home, Shirt, Sparkles, Store, User } from 'lucide-react'
+import { ChevronLeft, Home, Shirt, Store, User, Users } from 'lucide-react'
 import { cn } from '../lib/utils'
 import { useStore } from '../store/useStore'
 
+/**
+ * 五个一级入口，一格一件事。
+ *
+ * 试穿不再是独立 tab：它并进了首页——首页就是那个 3D 工作台，
+ * 左右两栏挑衣服，勾选浮层补全「还没买的也能试」。
+ * 所以这里没有中间凸起，五格平权。
+ */
 const TABS = [
   { to: '/', label: '首页', icon: Home, end: true },
   { to: '/wardrobe', label: '衣橱', icon: Shirt },
-  { to: '/try-on', label: '试穿', icon: Sparkles, center: true },
   { to: '/shop', label: '商城', icon: Store },
+  { to: '/circle', label: '圈子', icon: Users },
   { to: '/me', label: '我的', icon: User },
 ]
 
@@ -59,38 +66,6 @@ export function Shell() {
           <div className="flex items-end justify-between">
             {TABS.map((tab) => {
               const Icon = tab.icon
-              if (tab.center) {
-                return (
-                  <NavLink
-                    key={tab.to}
-                    to={tab.to}
-                    className="flex flex-1 flex-col items-center gap-1 pb-0.5"
-                  >
-                    {({ isActive }) => (
-                      <>
-                        <span
-                          className={cn(
-                            '-mt-6 grid h-[52px] w-[52px] place-items-center rounded-full text-white shadow-pill transition-transform active:scale-95',
-                            isActive
-                              ? 'bg-gradient-to-br from-accent to-[#8B7BFF]'
-                              : 'bg-gradient-to-br from-ink to-[#3B3548]',
-                          )}
-                        >
-                          <Icon size={21} strokeWidth={1.9} />
-                        </span>
-                        <span
-                          className={cn(
-                            'text-[10.5px]',
-                            isActive ? 'font-medium text-ink' : 'text-faint',
-                          )}
-                        >
-                          {tab.label}
-                        </span>
-                      </>
-                    )}
-                  </NavLink>
-                )
-              }
               return (
                 <NavLink
                   key={tab.to}
