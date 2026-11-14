@@ -23,6 +23,8 @@ import { CoverPicker } from '../components/CoverPicker'
 import { GarmentFlat } from '../components/GarmentFlat'
 import { TwinCanvas } from '../components/TwinCanvas'
 import { Badge, Button, Card, Empty, Sheet } from '../components/ui'
+import { resale } from '../lib/api'
+import { remote, remoteEnabled } from '../lib/remote'
 import { CATALOG } from '../data/catalog'
 import { CONDITION_LABEL, SECONDHAND, conditionFromScore } from '../data/secondhand'
 import {
@@ -151,6 +153,24 @@ export default function Listing() {
   const [view, setView] = useState<DisplayView | null>(null)
   const [editing, setEditing] = useState(false)
   const [liked, setLiked] = useState(false)
+  const [wantOpen, setWantOpen] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+
+  /** 闲鱼的「我想要」：发起购买意向 → 生成交易单 → 去我的交易跟进。
+   *  后端已提供 /api/resale/trades，Trades 页也有服务端台账；
+   *  本地演示（VITE_USE_API=false）时不发请求，但仍给出明确反馈。 */
+  async function submitWant() {
+    if (!item || submitting) return
+    setSubmitting(true)
+    if (remoteEnabled) {
+      await remote(() =>
+        resale.createTrade({ listingId: item.id, title: item.name, price: item.price }),
+      )
+    }
+    setSubmitting(false)
+    setWantOpen(false)
+    navigate('/trades', { state: { wanted: item.name, remote: remoteEnabled } })
+  }
 
   if (!item) {
     return (
@@ -434,15 +454,61 @@ export default function Listing() {
             >
               <Heart size={18} className={liked ? 'fill-danger text-danger' : 'text-muted'} />
             </button>
-            <button className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-ink/[0.055]">
+            <button
+              onClick={() => setWantOpen(true)}
+              className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-ink/[0.055] active:scale-95"
+              aria-label="联系卖家"
+            >
               <MessageCircle size={18} className="text-muted" />
             </button>
-            <Button size="lg" className="flex-1">
+            <Button size="lg" className="flex-1" onClick={() => setWantOpen(true)}>
               我想要
             </Button>
           </div>
         )}
       </div>
+
+      {/* ---- 「我想要」确认 ---- */}
+      <Sheet
+        open={wantOpen}
+        onClose={() => setWantOpen(false)}
+        title="确认想要这件"
+        desc="发给卖家，成交进度在「我的交易」里跟进"
+      >
+        <div className="space-y-3">
+          <div className="flex items-center gap-3 rounded-2xl bg-paper p-3">
+            <div className="grid h-14 w-12 shrink-0 place-items-center rounded-xl bg-surface">
+              <GarmentFlat spec={item.spec} size={34} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[12.5px] font-medium">{item.name}</div>
+              <div className="mt-0.5 truncate text-[10.5px] text-faint">
+                {item.brand} · {item.size} 码 · {item.seller ?? '个人卖家'}
+              </div>
+              <div className="tabular mt-1 text-[14px] font-semibold text-[#FF6A00]">
+                {money(item.price)}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2 rounded-2xl bg-mint-soft/70 px-3.5 py-3">
+            <ShieldCheck size={13} className="mt-0.5 shrink-0 text-mint" />
+            <p className="text-[10.5px] leading-relaxed text-mint/90">
+              和闲鱼一样：先确认意向，付款由平台托管；卖家发货、平台查验、
+              你确认收货后才打款。任一环节不通过，钱原路退回。
+            </p>
+          </div>
+
+          <Button size="lg" className="w-full" disabled={submitting} onClick={submitWant}>
+            {submitting ? '正在提交…' : '确认想要 · 去我的交易'}
+          </Button>
+          <p className="text-center text-[9.5px] leading-relaxed text-faint">
+            {remoteEnabled
+              ? '意向会写入后端交易台账，可在「我的交易」查看'
+              : '当前为本地演示，不会上传数据；开启后端后交易台账自动可用'}
+          </p>
+        </div>
+      </Sheet>
 
       {/* ---- 编辑展示 ---- */}
       {item.garment && (

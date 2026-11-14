@@ -144,11 +144,11 @@ export default function GarmentDetail() {
         </div>
 
         <div className="mt-5 grid grid-cols-3 gap-2">
-          <Button size="sm" icon={<WashingMachine size={13} />} onClick={() => navigate(`/care?g=${garment.id}`)}>
+          <Button size="sm" icon={<WashingMachine size={13} />} onClick={() => navigate(`/care/quote?g=${garment.id}`)}>
             洗护
           </Button>
-          <Button size="sm" variant="outline" icon={<Recycle size={13} />} onClick={() => navigate(`/resale?g=${garment.id}`)}>
-            估价
+          <Button size="sm" variant="outline" icon={<Recycle size={13} />} onClick={() => navigate(`/publish?g=${garment.id}`)}>
+            卖闲置
           </Button>
           <Button size="sm" variant="outline" icon={<Sparkles size={13} />} onClick={() => { useStore.getState().setTryOn([garment.id]); navigate('/try-on') }}>
             试穿

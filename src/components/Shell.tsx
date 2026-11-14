@@ -25,7 +25,7 @@ const WIDE = ['/admin', '/agent']
 /** 这几个页面自己没有头部，由外壳统一提供。洗护估价自带分步头部，不在这里 */
 const HEADERS: Record<string, { title: string; desc: string }> = {
   '/outfits': { title: '智能搭配', desc: '色相、图案与成色共同决定的组合' },
-  '/resale': { title: '二手回收', desc: '档案直通 · 透明估价 · 全链路可追溯' },
+  '/resale': { title: '平台回收', desc: '验真寄售 · 透明估价 · 资金托管' },
   '/agent': { title: '代理端', desc: '接单、核验与档案同步' },
   '/admin': { title: '后台管理', desc: '运营数据、代理与订单治理' },
 }

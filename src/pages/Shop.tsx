@@ -1,13 +1,11 @@
 import { useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowUpRight,
-  BadgeCheck,
   Camera,
   ChevronRight,
   Clock,
   Leaf,
-  Package,
   Receipt,
   Recycle,
   ScanLine,
@@ -20,6 +18,7 @@ import {
 import { useStore } from '../store/useStore'
 import { CategoryBoards } from '../components/CategoryBoards'
 import { GarmentFlat } from '../components/GarmentFlat'
+import MarketFeed from '../components/MarketFeed'
 import { PageHeader } from '../components/Shell'
 import { Badge, Button, Card, SectionTitle, Sheet } from '../components/ui'
 import { baseWearGarments } from '../three/basewear'
@@ -77,10 +76,15 @@ function countByBoard(items: { spec: GarmentSpec }[]) {
 
 export default function Shop() {
   const navigate = useNavigate()
+  const [params] = useSearchParams()
   const garments = useStore((s) => s.garments)
   const addGarment = useStore((s) => s.addGarment)
 
-  const [tab, setTab] = useState<Tab>('new')
+  /** 支持 /shop?tab=used 这样的深链：旧集市链接、发布成功页都从这里进二手流 */
+  const initialTab = params.get('tab')
+  const [tab, setTab] = useState<Tab>(
+    initialTab === 'used' || initialTab === 'sell' || initialTab === 'new' ? initialTab : 'new',
+  )
   const [board, setBoard] = useState<BoardKey | null>(null)
   const [dormantOpen, setDormantOpen] = useState<DormantListing | null>(null)
 
@@ -149,7 +153,6 @@ export default function Shop() {
   }, [garments])
 
   const newCounts = useMemo(() => countByBoard(newFeed), [newFeed])
-  const usedCounts = useMemo(() => countByBoard(usedFeed), [usedFeed])
 
   /** 衣橱里已有的品类，用来算"同款推荐"——买之前先看一眼自己有什么 */
   const wardrobeCats = useMemo(
@@ -165,7 +168,6 @@ export default function Shop() {
 
   const shownNew = board ? newFeed.filter((i) => boardOf(i.spec.category) === board) : []
   const otherNew = board ? newFeed.filter((i) => boardOf(i.spec.category) !== board) : []
-  const shownUsed = board ? usedFeed.filter((i) => boardOf(i.spec.category) === board) : usedFeed
 
   const activeTrades = [...myTrades(garments), ...TRADES].filter(
     (t) => !['done', 'cancelled'].includes(t.stage),
@@ -265,21 +267,6 @@ export default function Shop() {
       />
 
       <div className="px-4">
-        {/* xxxlm 交付的二手集市/发布页入口。商城三标签与重排布局保持原样 */}
-        <div className="mb-2.5 flex items-center gap-2">
-          <Link
-            to="/market"
-            className="flex items-center gap-1 rounded-full bg-surface px-3 py-1.5 text-[11px] text-muted shadow-card"
-          >
-            逛二手集市 <ChevronRight size={11} />
-          </Link>
-          <Link
-            to="/market/publish"
-            className="flex items-center gap-1 rounded-full bg-surface px-3 py-1.5 text-[11px] text-muted shadow-card"
-          >
-            发布闲置 <ChevronRight size={11} />
-          </Link>
-        </div>
         {/* ---- 一层三个标签，拍平了 ---- */}
         <div className="flex gap-1 rounded-[20px] bg-ink/[0.055] p-1.5">
           {(['new', 'used', 'sell'] as const).map((t) => {
@@ -424,118 +411,35 @@ export default function Shop() {
         </div>
       )}
 
-      {/* ================= 二手 ================= */}
+      {/* ================= 二手：闲鱼式商品流 ================= */}
+      {/* 逛二手只有这一套界面：搜索 / 分类 / 排序 / 瀑布流 / 悬浮发闲置，
+          不再另开 /market。试穿复用商城已有的建档 + 上身逻辑。 */}
       {tab === 'used' && (
-        <div className="px-4">
-          <CategoryBoards
-            value={board}
-            onChange={(k) => setBoard(board === k ? null : k)}
-            counts={usedCounts}
-            className="mt-3"
-          />
-
-          <div className="mt-2.5 flex items-center gap-2 rounded-2xl bg-mint-soft px-3 py-2">
+        <div className="mt-3">
+          <div className="mx-4 mb-3 flex items-center gap-2 rounded-2xl bg-mint-soft px-3 py-2">
             <Leaf size={13} className="shrink-0 text-mint" />
             <p className="text-[10px] leading-relaxed text-mint/90">
-              每件都带原始档案，穿过几次、洗过几次都可查。
+              每件都带原始档案，穿过几次、洗过几次都可查；点「试穿」能先上身看看。
             </p>
           </div>
-
-          <div className="mt-4">
-            <SectionTitle
-              title={board ? `${BOARD_LABEL[board]} · ${shownUsed.length} 件` : '二手市集'}
-              desc={`${usedFeed.length} 件在售 · 平台质检 · 档案可追溯`}
-              action={
-                board ? (
-                  <button onClick={() => setBoard(null)} className="text-[10.5px] text-accent">
-                    看全部
-                  </button>
-                ) : undefined
-              }
-            />
-            <div className="grid grid-cols-2 gap-3">
-              {shownUsed.map((item) => (
-                <Card key={item.id} padded={false} className="overflow-hidden">
-                  <Link to={`/listing/${item.id}`} className="block">
-                    <div className="relative flex h-[132px] items-center justify-center bg-studio/60">
-                      <GarmentFlat spec={item.spec} size={92} />
-                      <span
-                        className={cn(
-                          'absolute left-2 top-2 rounded-full px-2 py-0.5 text-[9px] font-medium',
-                          item.condition === 'new' ? 'bg-mint text-white' : 'bg-white/85 text-ink',
-                        )}
-                      >
-                        {CONDITION_LABEL[item.condition]}
-                      </span>
-                      {item.seller === '我' ? (
-                        <span className="absolute right-2 top-2 rounded-full bg-ink px-1.5 py-0.5 text-[9px] text-white">
-                          我的
-                        </span>
-                      ) : (
-                        item.verified && (
-                          <span className="absolute right-2 top-2 flex items-center gap-0.5 rounded-full bg-white/85 px-1.5 py-0.5 text-[9px] text-accent">
-                            <BadgeCheck size={9} /> 已验真
-                          </span>
-                        )
-                      )}
-                    </div>
-                    <div className="px-3 pt-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[9.5px] text-faint">{item.brand}</span>
-                        {item.fromArchive && (
-                          <span className="flex items-center gap-0.5 text-[9px] text-accent">
-                            <Package size={9} /> 档案直通
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-1 line-clamp-2 min-h-[32px] text-[12px] font-medium leading-snug">
-                        {item.name}
-                      </div>
-                      <div className="mt-1 text-[10px] text-faint">
-                        {item.size} 码 · 穿过 {item.wornCount} 次
-                      </div>
-                    </div>
-                  </Link>
-                  <div className="p-3">
-                    <div className="flex items-baseline gap-1.5">
-                      <span className="tabular text-[14px] font-semibold">{money(item.price)}</span>
-                      <span className="tabular text-[10px] text-faint line-through">
-                        {money(item.originalPrice)}
-                      </span>
-                    </div>
-                    <div className="mt-2.5 flex gap-1.5">
-                      <button
-                        onClick={() => tryOn(item.spec, item.name, item.brand, item.price)}
-                        className="flex h-8 flex-1 items-center justify-center gap-1 rounded-full bg-accent-soft text-[11px] font-medium text-accent active:scale-[0.98]"
-                      >
-                        <Sparkles size={12} /> 试穿
-                      </button>
-                      <button
-                        onClick={() => navigate(`/listing/${item.id}`)}
-                        className="h-8 flex-1 rounded-full bg-ink text-[11px] font-medium text-white active:scale-[0.98]"
-                      >
-                        看橱窗
-                      </button>
-                    </div>
-                  </div>
-                </Card>
-              ))}
-            </div>
+          <MarketFeed
+            onTryOn={(it) => tryOn(it.spec, it.name, it.brand, it.price)}
+          />
+          <div className="px-4">
+            <button
+              onClick={() => switchTab('sell')}
+              className="flex w-full items-center gap-3 rounded-2xl bg-surface px-4 py-3.5 text-left shadow-card active:scale-[0.99]"
+            >
+              <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">
+                <Recycle size={17} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[12.5px] font-medium">我也想卖 →</div>
+                <div className="mt-0.5 text-[10.5px] text-faint">看看衣橱里哪些适合出手，档案直通免填表</div>
+              </div>
+              <ChevronRight size={15} className="shrink-0 text-faint" />
+            </button>
           </div>
-
-          <button
-            onClick={() => switchTab('sell')}
-            className="mt-4 flex w-full items-center gap-3 rounded-2xl bg-surface px-4 py-3.5 text-left shadow-card active:scale-[0.99]"
-          >
-            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">
-              <Recycle size={17} />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-[12.5px] font-medium">我也想卖 →</div>
-              <div className="mt-0.5 text-[10.5px] text-faint">看看衣橱里哪些适合出手，档案直通免填表</div>
-            </div>
-            <ChevronRight size={15} className="shrink-0 text-faint" />
-          </button>
         </div>
       )}
 
@@ -600,7 +504,7 @@ export default function Shop() {
                 {sellable.slice(0, 9).map(({ g, est }) => (
                   <button
                     key={g.id}
-                    onClick={() => navigate(`/resale/sell?mode=used&g=${g.id}`)}
+                    onClick={() => navigate(`/publish?g=${g.id}`)}
                     className="rounded-2xl bg-surface p-2 text-left shadow-card active:scale-[0.98]"
                   >
                     <div className="relative flex h-[76px] items-center justify-center rounded-xl bg-studio/60">

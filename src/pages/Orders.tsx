@@ -36,7 +36,7 @@ export default function Orders() {
   return (
     <div className="pb-6">
       <PageHeader
-        title="我的订单"
+        title="洗护订单"
         desc={`${orders.length} 单 · 取件、洗护、送回全链路可追溯`}
         backTo="/me"
       />

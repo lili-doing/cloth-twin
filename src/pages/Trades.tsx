@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
   BadgeCheck,
@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  Info,
   Leaf,
   Package,
   Receipt,
@@ -62,6 +63,9 @@ const ACTION: Partial<Record<TradeStage, { label: string; hint: string }>> = {
 
 export default function Trades() {
   const navigate = useNavigate()
+  const location = useLocation()
+  /** 从商品详情「我想要」跳过来时带的一句反馈，只读一次 */
+  const wanted = (location.state as { wanted?: string; remote?: boolean } | null)?.wanted
   const garments = useStore((s) => s.garments)
   const [filter, setFilter] = useState<Filter>('active')
   const [openId, setOpenId] = useState<string | null>(null)
@@ -97,12 +101,25 @@ export default function Trades() {
   return (
     <div className="pb-6">
       <PageHeader
-        title="我的交易"
+        title="二手交易"
         desc={`${activeCount} 笔进行中 · 累计到手 ${money(settled)}`}
         back
       />
 
       <div className="px-4">
+        {/* 从「我想要」过来的即时反馈 */}
+        {wanted && (
+          <div className="mb-3 flex items-start gap-2 rounded-2xl bg-mint-soft px-3.5 py-3">
+            <Info size={13} className="mt-0.5 shrink-0 text-mint" />
+            <p className="text-[10.5px] leading-relaxed text-mint/90">
+              已收到你对「<span className="font-medium">{wanted}</span>」的购买意向。
+              {remoteEnabled
+                ? '后端交易台账见下方，卖家确认后会推进查验与发货。'
+                : '当前为本地演示，未写入后端；开启 VITE_USE_API=true 后会自动出现在下方服务端台账。'}
+            </p>
+          </div>
+        )}
+
         {/* 汇总 */}
         <div className="grid grid-cols-3 gap-2">
           {[
@@ -129,10 +146,10 @@ export default function Trades() {
             ]}
           />
           <button
-            onClick={() => navigate('/resale/sell?mode=used')}
+            onClick={() => navigate('/publish')}
             className="flex items-center gap-1 rounded-full bg-accent-soft px-3 py-1.5 text-[11px] font-medium text-accent"
           >
-            <Recycle size={12} /> 再卖一件
+            <Recycle size={12} /> 再发一件
           </button>
         </div>
 
@@ -140,10 +157,10 @@ export default function Trades() {
           {list.length === 0 ? (
             <Empty
               title="这里还没有交易"
-              desc="把不穿的衣物挂到二手回收平台，成交后会在这里跟进查验、发货与打款。"
+              desc="在商城发一件闲置，成交后会在这里跟进查验、发货与打款。"
               action={
-                <Button size="sm" onClick={() => navigate('/resale/sell?mode=used')}>
-                  开始回收
+                <Button size="sm" onClick={() => navigate('/publish')}>
+                  去发闲置
                 </Button>
               }
             />

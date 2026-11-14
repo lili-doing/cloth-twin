@@ -20,14 +20,27 @@ import { useStore } from '../store/useStore'
 import { Badge, Card, ListRow, SectionTitle } from '../components/ui'
 import { ai } from '../services/ai'
 
+/** 按业务线分组：洗护订单 vs 二手交易不再混在一串里，
+ *  入口名称也和页面标题对齐，避免「订单管理」「二手转卖」这种含糊叫法。 */
 const GROUPS = [
   {
-    title: '我的服务',
+    title: '洗护',
     items: [
-      { to: '/orders', label: '订单管理', desc: '取件、洗护、送回全链路', icon: Package },
-      { to: '/care', label: '洗护估价', desc: '面料识别 → 养护方案 → 报价', icon: WashingMachine },
-      { to: '/resale', label: '二手转卖', desc: '残值估价、挂售与回收', icon: Recycle },
-      { to: '/trades', label: '我的交易', desc: '挂售、查验与打款进度', icon: Receipt },
+      { to: '/care', label: '洗护服务', desc: '服务价目 · 拍照识别 → 估价下单', icon: WashingMachine },
+      { to: '/orders', label: '洗护订单', desc: '取件、洗护、送回全链路', icon: Package },
+    ],
+  },
+  {
+    title: '闲置交易',
+    items: [
+      { to: '/shop?tab=sell', label: '卖闲置', desc: '发闲置、我的在售与挂牌诊断', icon: Recycle },
+      { to: '/trades', label: '二手交易', desc: '查验、发货与打款进度', icon: Receipt },
+      { to: '/resale', label: '平台回收', desc: '验真寄售、资金托管的工作台', icon: Truck },
+    ],
+  },
+  {
+    title: '我的档案',
+    items: [
       { to: '/wardrobe', label: '我的衣橱', desc: '所有已建档衣物', icon: Shirt },
       { to: '/outfits', label: '智能搭配', desc: '基于色彩与成色的推荐', icon: Layers },
       { to: '/body', label: '身体参数', desc: '体型、尺码与照片估算', icon: ScanFace },

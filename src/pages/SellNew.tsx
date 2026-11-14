@@ -235,14 +235,14 @@ export default function SellNew() {
               <div className="rounded-2xl bg-studio/70 px-4 py-3.5">
                 <div className="text-[11px] font-medium">吊牌已经剪了？</div>
                 <p className="mt-1 text-[10px] leading-relaxed text-muted">
-                  没有吊牌就不能按「全新」挂牌，买家也不会认。这种情况走二手回收更合适——
+                  没有吊牌就不能按「全新」挂牌，买家也不会认。这种情况发普通闲置更合适——
                   衣橱里已建档的衣物可以直接挂，不用重新拍照填表。
                 </p>
                 <button
-                  onClick={() => navigate('/resale/sell?mode=used')}
+                  onClick={() => navigate('/publish')}
                   className="mt-2 flex items-center gap-0.5 text-[10.5px] font-medium text-accent"
                 >
-                  去二手回收 <ChevronRight size={11} />
+                  去发闲置 <ChevronRight size={11} />
                 </button>
               </div>
             )}

@@ -13,7 +13,6 @@ import SellNew from './pages/SellNew'
 import Care from './pages/Care'
 import CareHome from './pages/CareHome'
 import CareServices from './pages/CareServices'
-import Market from './pages/Market'
 import MarketPublish from './pages/market/MarketPublish'
 import Orders from './pages/Orders'
 import Resale from './pages/Resale'
@@ -67,18 +66,20 @@ export default function App() {
         <Route path="outfits" element={<Outfits />} />
         <Route path="shop" element={<Shop />} />
         <Route path="shop/sell-new" element={<SellNew />} />
-        {/* 洗护：xxxlm 的三按键首页作主入口；原有完整估价页保留，
-            并兼作 /care/quote（Care 支持 ?g= 选中衣物，重定向会丢参数）。 */}
+        {/* 洗护：/care 是服务大厅（价目 + 立即预约 + 进行中订单），
+            /care/quote 是唯一的下单向导，支持 ?g= 预选衣物、?service= 预选服务。 */}
         <Route path="care" element={<CareHome />} />
-        <Route path="care/classic" element={<Care />} />
+        <Route path="care/classic" element={<Navigate to="/care/quote" replace />} />
         <Route path="care/quote" element={<Care />} />
         <Route path="care/services" element={<CareServices />} />
-        {/* 交付包未附 CareOrders / CareOrderDetail，先兜底到既有订单页，避免 404 */}
+        {/* 旧链接兼容：洗护订单统一收口到 /orders */}
         <Route path="care/orders" element={<Navigate to="/orders" replace />} />
         <Route path="care/orders/:id" element={<Navigate to="/orders" replace />} />
-        {/* 二手集市与发布：与张君涵重排后的 /shop 并存 */}
-        <Route path="market" element={<Market />} />
-        <Route path="market/publish" element={<MarketPublish />} />
+        {/* 二手：逛统一进商城「二手」标签；发布统一走 /publish 一个表单。
+            旧入口全部重定向，避免同一批商品出现两套浏览界面、三套发布表单。 */}
+        <Route path="publish" element={<MarketPublish />} />
+        <Route path="market" element={<Navigate to="/shop?tab=used" replace />} />
+        <Route path="market/publish" element={<Navigate to="/publish" replace />} />
         <Route path="orders" element={<Orders />} />
         <Route path="resale" element={<Resale />} />
         <Route path="resale/sell" element={<SellWizard />} />

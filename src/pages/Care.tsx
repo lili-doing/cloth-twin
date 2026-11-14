@@ -60,6 +60,11 @@ export default function Care() {
   const createOrder = useStore((s) => s.createOrder)
 
   const initialId = params.get('g')
+  /** 服务大厅 / 服务说明的价目卡会带 ?service= 进来，直接预选，不让用户重选一遍 */
+  const serviceParam = params.get('service')
+  const initialService: CareService = CARE_SERVICES.some((s) => s.key === serviceParam)
+    ? (serviceParam as CareService)
+    : 'wash'
 
   const [step, setStep] = useState(1)
   const [garmentId, setGarmentId] = useState<string | null>(initialId)
@@ -68,7 +73,7 @@ export default function Care() {
     return g ? boardOf(g.category) : null
   })
   const [sheetOpen, setSheetOpen] = useState(false)
-  const [service, setService] = useState<CareService>('wash')
+  const [service, setService] = useState<CareService>(initialService)
 
   /* ---- AI 识别出来的四项，全部可改 ---- */
   const [size, setSize] = useState('M')
@@ -175,7 +180,7 @@ export default function Care() {
     setMaterial(g.spec.material)
     setFlaws(g.issues.length ? [...new Set(g.issues.map((i) => FLAW_LABEL[i.kind]))] : ['无'])
     setMethod(recommendedMethod(g.spec.material))
-    setService('wash')
+    // 不重置 service：从价目卡带进来的 ?service= 要保留，弹窗里仍可改
     setEditing(null)
     setSheetOpen(true)
   }
@@ -234,10 +239,10 @@ export default function Care() {
       <PageHeader
         title="洗护估价"
         desc={`第 ${step} / ${STEPS.length} 步 · ${STEPS[step - 1]}`}
-        onBack={() => (step === 1 ? navigate('/me') : go(step - 1))}
+        onBack={() => (step === 1 ? navigate('/care') : go(step - 1))}
         right={
           <button
-            onClick={() => navigate('/me')}
+            onClick={() => navigate('/care')}
             className="grid h-9 w-9 place-items-center rounded-full bg-surface text-ink shadow-card"
             aria-label="退出"
           >

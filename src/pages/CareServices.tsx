@@ -64,11 +64,11 @@ const SERVICE_DETAIL: Record<
 }
 
 /**
- * 服务介绍页。
+ * 服务说明页（洗护服务大厅的下钻页）。
  *
- * 从洗护首页的「服务介绍」按键进来，只讲清楚三件事：
- * 有哪些服务、大概多少钱、怎么下单。每个服务都能带 ?service= 直接进估价流程。
- * 视觉沿用闲鱼风格的黄/橙强调色与卡片流，但不做商品瀑布流。
+ * 大厅已经把价目摘要和「立即预约」放在首屏，这里只负责讲透：
+ * 每类服务具体做什么、适用哪些工艺、下单后怎么走。
+ * 每张服务卡都带 ?service= 直接进估价流程并预选该服务。
  */
 export default function CareServices() {
   const navigate = useNavigate()
@@ -100,7 +100,7 @@ export default function CareServices() {
           <p className="truncate text-[10.5px] text-faint">按件计价 · 先估价 · 再下单</p>
         </div>
         <button
-          onClick={() => navigate('/care/orders')}
+          onClick={() => navigate('/orders')}
           className="flex shrink-0 items-center gap-1 rounded-full bg-[#FF6A00] px-2.5 py-1.5 text-[10.5px] font-medium text-white"
         >
           <Receipt size={11} />

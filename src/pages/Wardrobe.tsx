@@ -71,21 +71,6 @@ export default function Wardrobe() {
       />
 
       <div className="px-4">
-        {/* xxxlm 交付的洗护下钻页入口。衣橱原有的「衣物 / 洗护」二级标签保持原样 */}
-        <div className="mb-2.5 flex items-center gap-2">
-          <Link
-            to="/care"
-            className="flex items-center gap-1 rounded-full bg-surface px-3 py-1.5 text-[11px] text-muted shadow-card"
-          >
-            <WashingMachine size={12} /> 洗护首页
-          </Link>
-          <Link
-            to="/care/services"
-            className="flex items-center gap-1 rounded-full bg-surface px-3 py-1.5 text-[11px] text-muted shadow-card"
-          >
-            <Droplets size={12} /> 服务介绍
-          </Link>
-        </div>
         {/* ---- 二级标签：衣物 / 洗护 ---- */}
         <div className="flex rounded-full bg-ink/[0.055] p-1">
           {(
@@ -151,25 +136,35 @@ export default function Wardrobe() {
           </>
         ) : (
           <>
-            {/* ---- 洗护总览 ---- */}
-            <div className="mt-3 flex items-center gap-3 rounded-2xl bg-surface px-4 py-3.5 shadow-card">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-warn/10 text-warn">
-                <Droplets size={18} />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="text-[12.5px] font-medium">
-                  {needCare > 0 ? `${needCare} 件建议洗护` : '暂时没有要洗的'}
-                </div>
-                <div className="mt-0.5 text-[10.5px] text-faint">
-                  点任意一件进估价 · {washing.length} 单在洗
+            {/* ---- 洗护总览：点任意一件带档案进估价；服务价目与订单各有明确去处 ---- */}
+            <div className="mt-3 rounded-2xl bg-surface px-4 py-3.5 shadow-card">
+              <div className="flex items-center gap-3">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-warn/10 text-warn">
+                  <Droplets size={18} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[12.5px] font-medium">
+                    {needCare > 0 ? `${needCare} 件建议洗护` : '暂时没有要洗的'}
+                  </div>
+                  <div className="mt-0.5 text-[10.5px] text-faint">
+                    点下面任意一件，带档案直接估价 · {washing.length} 单在洗
+                  </div>
                 </div>
               </div>
-              <Link
-                to="/orders"
-                className="shrink-0 rounded-full bg-studio px-3 py-1.5 text-[10.5px] text-muted"
-              >
-                订单
-              </Link>
+              <div className="mt-3 flex gap-2 border-t border-line/60 pt-3">
+                <Link
+                  to="/care"
+                  className="flex flex-1 items-center justify-center gap-1 rounded-full bg-accent-soft py-2 text-[10.5px] font-medium text-accent"
+                >
+                  <WashingMachine size={12} /> 服务价目
+                </Link>
+                <Link
+                  to="/orders"
+                  className="flex flex-1 items-center justify-center gap-1 rounded-full bg-studio py-2 text-[10.5px] font-medium text-muted"
+                >
+                  我的洗护订单
+                </Link>
+              </div>
             </div>
 
             <FilterRow value={filter} onChange={setFilter} counts={garments} />
@@ -179,7 +174,7 @@ export default function Wardrobe() {
                 <GarmentCard
                   key={g.id}
                   garment={g}
-                  onClick={() => navigate(`/care?g=${g.id}`)}
+                  onClick={() => navigate(`/care/quote?g=${g.id}`)}
                   footer={
                     <div className="mt-2.5 flex items-center justify-between">
                       <Badge tone={g.healthScore < NEED_WASH ? 'warn' : 'mint'}>

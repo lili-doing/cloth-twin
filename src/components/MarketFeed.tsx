@@ -1,17 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import {
   Camera,
-  ChevronDown,
-  ChevronRight,
   Package,
-  RotateCcw,
   ScanLine,
   Search,
   ShoppingBag,
   Sparkles,
   Store,
-  TrendingDown,
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { GarmentFlat } from '../components/GarmentFlat'
@@ -35,18 +31,21 @@ import { parsePayload, remote, remoteEnabled } from '../lib/remote'
 import { cn, money } from '../lib/utils'
 
 /**
- * 二手集市（闲鱼风格）。
+ * 二手商品流（闲鱼风格）——商城「二手」标签的内容区。
  *
- * 和「买·一手」共用商城外壳，但这一屏完全按闲鱼商品流的排布来：
- * 搜索框 → 横向分类 → 分类图标网格 → 双列瀑布流 → 悬浮发布按钮。
+ * 只负责「逛」：搜索 → 横向分类 → 分类图标 → 包邮/排序 → 双列瀑布流。
+ * 顶部导航一律交给外壳（底部五个一级标签 + 商城三标签），这里不再自造
+ * 「首页/集市/圈子/回收」，避免同时出现两套互不相认的一级导航。
  *
- * `embedded` 为真时省掉自带的顶部导航（首页/集市/圈子/回收）：
- * 嵌进商城页时外面已经有一级/二级切换，再来一条顶栏就是两层导航。
- *
- * 商品数据复用 SECONDHAND，只做展示层改造，不动原有的估、挂售、交易逻辑。
+ * 发布统一走悬浮的「发闲置」按钮 → MarketPublishSheet，点商品则进详情页。
+ * 商品数据复用 SECONDHAND + 我已挂售的衣物 + 后端挂牌，只做展示层。
  */
-export default function MarketFeed({ embedded = false }: { embedded?: boolean } = {}) {
-  const navigate = useNavigate()
+export default function MarketFeed({
+  onTryOn,
+}: {
+  /** 商城传入：把这件二手衣直接上身，复用商城已有的建档 + 试穿逻辑 */
+  onTryOn?: (item: MarketItem) => void
+} = {}) {
   const garments = useStore((s) => s.garments)
 
   const [category, setCategory] = useState<MarketCategory>('all')
@@ -117,33 +116,6 @@ export default function MarketFeed({ embedded = false }: { embedded?: boolean } 
 
   return (
     <div className="pb-24">
-      {/* ---- 顶部导航：首页 / 集市 / 圈子 / 回收（嵌进商城时隐藏） ---- */}
-      {!embedded && (
-        <div className="flex items-center gap-4 px-4 pt-1">
-          {[
-            { t: '首页', to: '/' },
-            { t: '集市', to: '/shop' },
-            { t: '圈子', to: '/circle' },
-            { t: '回收', to: '/resale' },
-          ].map((x, i) => (
-            <button
-              key={x.t}
-              onClick={() => navigate(x.to)}
-              className={cn(
-                'relative pb-1.5 text-[15px] transition-colors',
-                i === 1 ? 'font-semibold text-ink' : 'text-muted',
-              )}
-            >
-              {x.t}
-              {i === 1 && <span className="absolute inset-x-0 -bottom-0.5 h-[2.5px] rounded-full bg-ink" />}
-            </button>
-          ))}
-          <button className="ml-auto flex items-center gap-1 rounded-full bg-[#FF6A00] px-2.5 py-1 text-[11px] font-medium text-white">
-            <Sparkles size={11} /> 签到
-          </button>
-        </div>
-      )}
-
       {/* ---- 搜索框 ---- */}
       <div className="mt-3 px-4">
         <div className="relative">
@@ -268,8 +240,8 @@ export default function MarketFeed({ embedded = false }: { embedded?: boolean } 
             title="没有找到相关商品"
             desc="换个关键词或分类看看，也可以把自己的闲置挂上来。"
             action={
-              <Button size="sm" onClick={() => navigate('/market/publish')}>
-                去发布闲置
+              <Button size="sm" onClick={() => setPublishOpen(true)}>
+                去发闲置
               </Button>
             }
           />
@@ -277,7 +249,7 @@ export default function MarketFeed({ embedded = false }: { embedded?: boolean } 
       ) : (
         <div className="mt-3 grid grid-cols-2 gap-2.5 px-4">
           {shown.map((it) => (
-            <MarketCard key={it.id} item={it} />
+            <MarketCard key={it.id} item={it} onTryOn={onTryOn} />
           ))}
         </div>
       )}
@@ -305,71 +277,88 @@ export default function MarketFeed({ embedded = false }: { embedded?: boolean } 
 /* 商品卡                                                              */
 /* ------------------------------------------------------------------ */
 
-function MarketCard({ item }: { item: MarketItem }) {
+function MarketCard({
+  item,
+  onTryOn,
+}: {
+  item: MarketItem
+  onTryOn?: (item: MarketItem) => void
+}) {
   return (
-    <Link
-      to={`/listing/${item.id}`}
-      className="block overflow-hidden rounded-2xl bg-surface shadow-card active:scale-[0.985]"
-    >
-      {/* 封面 4:5 */}
+    <div className="relative overflow-hidden rounded-2xl bg-surface shadow-card active:scale-[0.985]">
+      {/* 封面 4:5：详情链接只占封面，试穿按钮与它平级 */}
       <div className="relative aspect-[4/5] overflow-hidden bg-studio/60">
-        <div className="flex h-full items-center justify-center">
+        <Link
+          to={`/listing/${item.id}`}
+          className="flex h-full items-center justify-center"
+          aria-label={`查看 ${item.name}`}
+        >
           <GarmentFlat spec={item.spec} size={118} />
-        </div>
+        </Link>
 
         {/* 左上角包邮标签 */}
         {item.freeShip && (
-          <span className="absolute left-1.5 top-1.5 rounded bg-[#FFE600] px-1.5 py-0.5 text-[9.5px] font-medium text-[#17151F]">
+          <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-[#FFE600] px-1.5 py-0.5 text-[9.5px] font-medium text-[#17151F]">
             包邮
           </span>
         )}
 
         {/* 右上角位置浮层 */}
-        <span className="absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded bg-ink/45 px-1.5 py-0.5 text-[9px] text-white backdrop-blur-sm">
+        <span className="pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded bg-ink/45 px-1.5 py-0.5 text-[9px] text-white backdrop-blur-sm">
           <span className="inline-block h-1.5 w-1.5 rounded-full border border-white/80" />
           {item.distance} {item.district}
         </span>
 
         {item.condition === 'new' && (
-          <span className="absolute bottom-1.5 left-1.5 rounded bg-[#FF6A00] px-1.5 py-0.5 text-[9px] font-medium text-white">
+          <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-[#FF6A00] px-1.5 py-0.5 text-[9px] font-medium text-white">
             全新
           </span>
         )}
-      </div>
 
-      <div className="px-2 pt-2">
-        {/* 标题 */}
-        <div className="line-clamp-2 min-h-[32px] text-[12px] leading-snug text-ink">
-          {item.name}
-        </div>
-        {/* 副标题：品牌 · 成色 · 尺码 */}
-        <div className="mt-1 truncate text-[10px] text-faint">{item.subtitle}</div>
-      </div>
-
-      {/* 价格 + 想要数 */}
-      <div className="mt-1.5 flex items-baseline gap-2 px-2">
-        <span className="tabular text-[15px] font-semibold leading-none text-[#FF6A00]">
-          {money(item.price)}
-        </span>
-        <span className="truncate text-[10px] text-faint">{item.wants} 人想要</span>
-      </div>
-
-      {/* 卖家 */}
-      <div className="mt-1.5 flex items-center gap-1.5 px-2 pb-2">
-        <span
-          className="grid h-5 w-5 shrink-0 place-items-center rounded-full text-[9px] font-medium text-white"
-          style={{ background: `hsl(${item.seller === '我' ? 268 : (hashHue(item.id) % 360)}, 55%, 58%)` }}
-        >
-          {item.seller[0]}
-        </span>
-        <span className="truncate text-[10px] text-muted">{item.seller}</span>
-        {item.sellerTag !== '个人卖家' && (
-          <span className="shrink-0 rounded bg-[#EAF2FF] px-1 py-0.5 text-[8.5px] font-medium text-[#3B7DD8]">
-            {item.sellerTag}
-          </span>
+        {/* 试穿：ClothTwin 的差异化动作，和数字孪生档案直接联动 */}
+        {onTryOn && (
+          <button
+            onClick={() => onTryOn(item)}
+            className="absolute bottom-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-full bg-ink/80 px-2 py-1 text-[9px] font-medium text-white shadow-card backdrop-blur-sm active:scale-95"
+            aria-label="试穿这件"
+          >
+            <Sparkles size={10} /> 试穿
+          </button>
         )}
       </div>
-    </Link>
+
+      {/* 标题 / 价格 / 卖家：同样进详情 */}
+      <Link to={`/listing/${item.id}`} className="block">
+        <div className="px-2 pt-2">
+          <div className="line-clamp-2 min-h-[32px] text-[12px] leading-snug text-ink">
+            {item.name}
+          </div>
+          <div className="mt-1 truncate text-[10px] text-faint">{item.subtitle}</div>
+        </div>
+
+        <div className="mt-1.5 flex items-baseline gap-2 px-2">
+          <span className="tabular text-[15px] font-semibold leading-none text-[#FF6A00]">
+            {money(item.price)}
+          </span>
+          <span className="truncate text-[10px] text-faint">{item.wants} 人想要</span>
+        </div>
+
+        <div className="mt-1.5 flex items-center gap-1.5 px-2 pb-2">
+          <span
+            className="grid h-5 w-5 shrink-0 place-items-center rounded-full text-[9px] font-medium text-white"
+            style={{ background: `hsl(${item.seller === '我' ? 268 : (hashHue(item.id) % 360)}, 55%, 58%)` }}
+          >
+            {item.seller[0]}
+          </span>
+          <span className="truncate text-[10px] text-muted">{item.seller}</span>
+          {item.sellerTag !== '个人卖家' && (
+            <span className="shrink-0 rounded bg-[#EAF2FF] px-1 py-0.5 text-[8.5px] font-medium text-[#3B7DD8]">
+              {item.sellerTag}
+            </span>
+          )}
+        </div>
+      </Link>
+    </div>
   )
 }
 

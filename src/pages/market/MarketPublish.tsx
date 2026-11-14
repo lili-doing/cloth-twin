@@ -168,7 +168,7 @@ export default function MarketPublish() {
       id: uid('c'),
       at: now,
       kind: 'transfer',
-      note: `已在二手集市发布，挂牌价 ${money(draft.price)}，${draft.ship} · ${draft.location}`,
+      note: `已发布到商城二手，挂牌价 ${money(draft.price)}，${draft.ship} · ${draft.location}`,
       by: '用户',
     })
     setPublished(true)
@@ -190,7 +190,7 @@ export default function MarketPublish() {
             </div>
             <div className="mt-3 text-[18px] font-bold tracking-tight">发布成功</div>
             <div className="mt-1 text-[11.5px] text-[#17151F]/65">
-              你的闲置已经出现在二手集市里
+              已经挂到商城「二手」，也能在「卖闲置」里管理
             </div>
             <div className="mt-5 flex items-end justify-center gap-1">
               <span className="text-[13px] text-[#17151F]/60">¥</span>
@@ -203,18 +203,24 @@ export default function MarketPublish() {
             <Button
               className="w-full"
               size="lg"
-              onClick={() => navigate(`/listing/${garment.id}`)}
+              onClick={() => navigate('/shop?tab=sell')}
             >
-              查看我的橱窗
+              去「卖闲置」管理
             </Button>
             <Button
               variant="outline"
               className="w-full"
               size="lg"
-              onClick={() => navigate('/shop')}
+              onClick={() => navigate(`/listing/${garment.id}`)}
             >
-              回到二手集市
+              查看我的橱窗
             </Button>
+            <button
+              onClick={() => navigate('/shop?tab=used')}
+              className="mt-1 w-full py-2 text-center text-[11.5px] text-muted"
+            >
+              继续逛二手
+            </button>
           </div>
         </div>
       </div>
