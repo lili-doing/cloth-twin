@@ -11,6 +11,10 @@ import Outfits from './pages/Outfits'
 import Shop from './pages/Shop'
 import SellNew from './pages/SellNew'
 import Care from './pages/Care'
+import CareHome from './pages/CareHome'
+import CareServices from './pages/CareServices'
+import Market from './pages/Market'
+import MarketPublish from './pages/market/MarketPublish'
 import Orders from './pages/Orders'
 import Resale from './pages/Resale'
 import SellWizard from './pages/SellWizard'
@@ -63,7 +67,18 @@ export default function App() {
         <Route path="outfits" element={<Outfits />} />
         <Route path="shop" element={<Shop />} />
         <Route path="shop/sell-new" element={<SellNew />} />
-        <Route path="care" element={<Care />} />
+        {/* 洗护：xxxlm 的三按键首页作主入口；原有完整估价页保留，
+            并兼作 /care/quote（Care 支持 ?g= 选中衣物，重定向会丢参数）。 */}
+        <Route path="care" element={<CareHome />} />
+        <Route path="care/classic" element={<Care />} />
+        <Route path="care/quote" element={<Care />} />
+        <Route path="care/services" element={<CareServices />} />
+        {/* 交付包未附 CareOrders / CareOrderDetail，先兜底到既有订单页，避免 404 */}
+        <Route path="care/orders" element={<Navigate to="/orders" replace />} />
+        <Route path="care/orders/:id" element={<Navigate to="/orders" replace />} />
+        {/* 二手集市与发布：与张君涵重排后的 /shop 并存 */}
+        <Route path="market" element={<Market />} />
+        <Route path="market/publish" element={<MarketPublish />} />
         <Route path="orders" element={<Orders />} />
         <Route path="resale" element={<Resale />} />
         <Route path="resale/sell" element={<SellWizard />} />

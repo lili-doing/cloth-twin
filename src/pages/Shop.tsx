@@ -265,6 +265,21 @@ export default function Shop() {
       />
 
       <div className="px-4">
+        {/* xxxlm 交付的二手集市/发布页入口。商城三标签与重排布局保持原样 */}
+        <div className="mb-2.5 flex items-center gap-2">
+          <Link
+            to="/market"
+            className="flex items-center gap-1 rounded-full bg-surface px-3 py-1.5 text-[11px] text-muted shadow-card"
+          >
+            逛二手集市 <ChevronRight size={11} />
+          </Link>
+          <Link
+            to="/market/publish"
+            className="flex items-center gap-1 rounded-full bg-surface px-3 py-1.5 text-[11px] text-muted shadow-card"
+          >
+            发布闲置 <ChevronRight size={11} />
+          </Link>
+        </div>
         {/* ---- 一层三个标签，拍平了 ---- */}
         <div className="flex gap-1 rounded-[20px] bg-ink/[0.055] p-1.5">
           {(['new', 'used', 'sell'] as const).map((t) => {
