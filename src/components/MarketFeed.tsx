@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   Camera,
@@ -16,7 +16,7 @@ import {
 import { useStore } from '../store/useStore'
 import { GarmentFlat } from '../components/GarmentFlat'
 import { Badge, Button, Empty } from '../components/ui'
-import { SECONDHAND, conditionFromScore } from '../data/secondhand'
+import { SECONDHAND, conditionFromScore, type SecondhandItem } from '../data/secondhand'
 import {
   MARKET_CATEGORY_LABEL,
   MARKET_ICON_GRID,
@@ -30,6 +30,8 @@ import {
   type MarketSort,
 } from '../data/market'
 import { MarketPublishSheet } from './MarketPublishSheet'
+import { resale } from '../lib/api'
+import { parsePayload, remote, remoteEnabled } from '../lib/remote'
 import { cn, money } from '../lib/utils'
 
 /**
@@ -54,7 +56,27 @@ export default function MarketFeed({ embedded = false }: { embedded?: boolean } 
   const [sortOpen, setSortOpen] = useState(false)
   const [publishOpen, setPublishOpen] = useState(false)
 
-  /* ---- 商品流：SECONDHAND + 我衣橱里已挂售的二手 ---- */
+  /* M2：USE_API 时把后端挂牌商品并入商品流；后端不可用则静默保持本地数据 */
+  const [remoteBase, setRemoteBase] = useState<SecondhandItem[]>([])
+  useEffect(() => {
+    if (!remoteEnabled) return
+    let alive = true
+    void remote(() => resale.listListings()).then((r) => {
+      if (!alive || !r) return
+      const rows = Array.isArray(r.items) ? r.items : []
+      setRemoteBase(
+        rows.flatMap((row: { payload?: unknown }) => {
+          const item = parsePayload<SecondhandItem>(row?.payload)
+          return item ? [item] : []
+        }),
+      )
+    })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  /* ---- 商品流：后端挂牌 + SECONDHAND + 我衣橱里已挂售的二手 ---- */
   const items = useMemo(() => {
     const mine = garments
       .filter((g) => g.listedForResale && g.listingKind !== 'new')
@@ -74,8 +96,8 @@ export default function MarketFeed({ embedded = false }: { embedded?: boolean } 
         city: '本校',
         savedCarbon: 0,
       }))
-    return marketItems([...mine, ...SECONDHAND])
-  }, [garments])
+    return marketItems([...mine, ...remoteBase, ...SECONDHAND])
+  }, [garments, remoteBase])
 
   const shown = useMemo(
     () => filterMarket(items, { category, q, freeShipOnly, sort }),

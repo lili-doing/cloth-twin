@@ -16,6 +16,8 @@ import {
   Zap,
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
+import { care as careApi } from '../lib/api'
+import { remote, remoteEnabled } from '../lib/remote'
 import { CategoryBoards } from '../components/CategoryBoards'
 import { Choice, RecognizeRow } from '../components/RecognizeRow'
 import { GarmentFlat } from '../components/GarmentFlat'
@@ -185,6 +187,18 @@ export default function Care() {
 
   function placeOrder() {
     if (!garment || !est) return
+    // M2：下单同步写后端；本地 useStore 仍照常更新，保证两种模式下 UI 一致
+    if (remoteEnabled) {
+      void remote(() =>
+        careApi.createOrder({
+          item: garment.name,
+          service,
+          price: activePrice,
+          garmentIds: [garment.id],
+          address,
+        }),
+      )
+    }
     createOrder({
       service,
       garmentIds: [garment.id],

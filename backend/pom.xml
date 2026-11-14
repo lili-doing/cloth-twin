@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>3.1.5</version>
+    <relativePath/>
+  </parent>
+
+  <groupId>com.clothtwin</groupId>
+  <artifactId>clothtwin-backend</artifactId>
+  <version>1.0.0</version>
+  <packaging>pom</packaging>
+  <name>ClothTwin backend (RuoYi-style modules)</name>
+
+  <!--
+    RuoYi 风格分层：common(工具/统一响应) → framework(安全/Web 配置)
+    → system(业务与仓储) → admin(启动与控制器)。
+    本骨架只实现 FRAMEWORK_MIGRATION.md 里约定的 /api 契约，不引入 RuoYi-Vue 整包。
+  -->
+  <modules>
+    <module>ruoyi-common</module>
+    <module>ruoyi-framework</module>
+    <module>ruoyi-system</module>
+    <module>ruoyi-admin</module>
+  </modules>
+
+  <properties>
+    <java.version>17</java.version>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <clothtwin.version>1.0.0</clothtwin.version>
+  </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>com.clothtwin</groupId>
+        <artifactId>ruoyi-common</artifactId>
+        <version>${clothtwin.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.clothtwin</groupId>
+        <artifactId>ruoyi-framework</artifactId>
+        <version>${clothtwin.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.clothtwin</groupId>
+        <artifactId>ruoyi-system</artifactId>
+        <version>${clothtwin.version}</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+</project>

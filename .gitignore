@@ -35,6 +35,11 @@ Thumbs.db
 # TypeScript 增量构建缓存
 *.tsbuildinfo
 
+# ---- 后端构建产物（Maven / Python）----
+backend/**/target/
+services/3d/**/__pycache__/
+*.pyc
+
 # 测试与覆盖率
 coverage/
 playwright-report/

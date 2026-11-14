@@ -1,6 +1,9 @@
+import { useEffect, useState } from 'react'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { BookOpen, Camera, ChevronRight, Receipt, ScanLine } from 'lucide-react'
 import { useStore } from '../store/useStore'
+import { care as careApi } from '../lib/api'
+import { remote, remoteEnabled } from '../lib/remote'
 import { cn } from '../lib/utils'
 
 /**
@@ -19,12 +22,32 @@ export default function CareHome() {
   const [params] = useSearchParams()
   const orders = useStore((s) => s.orders)
 
+  /* M2：USE_API 时用后端洗护订单覆盖进行中计数；失败则沿用本地 orders */
+  const [remoteActive, setRemoteActive] = useState<number | null>(null)
+  useEffect(() => {
+    if (!remoteEnabled) return
+    let alive = true
+    void remote(() => careApi.listOrders('anon')).then((r) => {
+      if (!alive || !r) return
+      const rows = Array.isArray(r.items) ? r.items : []
+      setRemoteActive(
+        rows.filter(
+          (o: { status?: string }) => !['done', 'cancelled'].includes(o.status ?? ''),
+        ).length,
+      )
+    })
+    return () => {
+      alive = false
+    }
+  }, [])
+
   /** 从衣物详情页带 ?g= 进来时，直接进估价流程并选中那件 */
   const focused = params.get('g')
   if (focused) return <Navigate to={`/care/quote?g=${encodeURIComponent(focused)}`} replace />
 
   const careOrders = orders.filter((o) => o.service !== 'resale')
-  const activeCount = careOrders.filter((o) => !['done', 'cancelled'].includes(o.status)).length
+  const activeCount =
+    remoteActive ?? careOrders.filter((o) => !['done', 'cancelled'].includes(o.status)).length
 
   const actions: {
     key: string

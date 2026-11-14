@@ -1,0 +1,16 @@
+# 生产：MySQL + Redis，由 docker-compose.yml 注入环境变量。
+# 本骨架未引入 spring-boot-starter-data-redis，Redis 供后续接入 RuoYi 缓存/会话时使用。
+spring:
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:mysql}:3306/${MYSQL_DB:clothtwin}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    username: ${MYSQL_USER:root}
+    password: ${MYSQL_PASSWORD:clothtwin}
+  data:
+    redis:
+      host: ${REDIS_HOST:redis}
+      port: ${REDIS_PORT:6379}
+
+clothtwin:
+  3d:
+    url: ${THREE_D_URL:http://three-d:9000}

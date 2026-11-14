@@ -1,0 +1,58 @@
+version: "3.9"
+
+# 生产拓扑：React 构建产物由反向代理托管，/api 指向 backend(:8080)。
+# 本机没有 Docker 也能开发：backend 用 dev profile(H2) 单独启动即可。
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD:-clothtwin}
+      MYSQL_DATABASE: ${MYSQL_DB:-clothtwin}
+      TZ: Asia/Shanghai
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_PASSWORD:-clothtwin}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  three-d:
+    build: ./services/3d
+    ports:
+      - "9000:9000"
+    environment:
+      # 指向 img2threejs 仓库；未挂载时服务会如实返回 mock 任务元数据
+      FORGE_ROOT: ${FORGE_ROOT:-/forge}
+    volumes:
+      - ${FORGE_HOST_PATH:-./services/3d/empty}:/forge:ro
+
+  backend:
+    build:
+      context: ./backend
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      MYSQL_HOST: mysql
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-clothtwin}
+      REDIS_HOST: redis
+      THREE_D_URL: http://three-d:9000
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      three-d:
+        condition: service_started
+
+volumes:
+  mysql-data:

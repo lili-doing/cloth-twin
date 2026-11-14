@@ -38,6 +38,8 @@ export const resale = {
   listListings: () => apiFetch('/resale/listings'),
   createListing: (body: unknown) => apiFetch('/resale/listings', { method: 'POST', body: JSON.stringify(body) }),
   listTrades: () => apiFetch('/resale/trades'),
+  createTrade: (body: unknown) =>
+    apiFetch('/resale/trades', { method: 'POST', body: JSON.stringify(body) }),
 }
 
 export const models = {

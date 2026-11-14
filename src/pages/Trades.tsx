@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
@@ -26,9 +26,20 @@ import {
   type TradeStage,
 } from '../data/secondhand'
 import { myTrades } from '../lib/resale'
+import { resale } from '../lib/api'
+import { remote, remoteEnabled } from '../lib/remote'
 import { cn, dateTime, money } from '../lib/utils'
 
 type Filter = 'active' | 'done' | 'all'
+
+/** 后端 /api/resale/trades 的原始记录；下单流程（M4）接入后会逐渐变多 */
+interface ServerTrade {
+  id: string
+  buyerId?: string
+  listingId?: string
+  status?: string
+  createdAt?: number
+}
 
 const TONE: Record<TradeStage, 'neutral' | 'accent' | 'warn' | 'danger' | 'ink'> = {
   listed: 'neutral',
@@ -54,6 +65,16 @@ export default function Trades() {
   const garments = useStore((s) => s.garments)
   const [filter, setFilter] = useState<Filter>('active')
   const [openId, setOpenId] = useState<string | null>(null)
+  /** 服务端交易台账：VITE_USE_API=false 时保持空数组，完全不发起请求 */
+  const [serverTrades, setServerTrades] = useState<ServerTrade[]>([])
+
+  useEffect(() => {
+    if (!remoteEnabled) return
+    void remote(() => resale.listTrades()).then((r) => {
+      const rows = (r as { items?: ServerTrade[] } | null)?.items
+      setServerTrades(Array.isArray(rows) ? rows : [])
+    })
+  }, [])
 
   /** 真实挂牌的衣物排在最前面，演示数据补在后面 */
   const all = useMemo(() => {
@@ -137,6 +158,36 @@ export default function Trades() {
           买家付款后钱先托管在平台，你寄出 → 平台查验 → 买家确认收货，
           24 小时内打款到微信零钱。任一环节不通过，钱原路退回买家。
         </div>
+
+        {/* 灰度接线：开启 VITE_USE_API 后展示后端真实交易台账，失败则整块不出现 */}
+        {serverTrades.length > 0 && (
+          <div className="mt-4 rounded-3xl bg-surface p-4 shadow-card">
+            <div className="flex items-center justify-between">
+              <span className="text-[11.5px] font-medium">服务端交易台账</span>
+              <Badge tone="mint">/api</Badge>
+            </div>
+            <div className="mt-2.5 space-y-2">
+              {serverTrades.slice(0, 8).map((t) => {
+                const ts = Number(t.createdAt)
+                return (
+                  <div key={t.id} className="flex items-center gap-2 text-[10.5px]">
+                    <span className="tabular min-w-0 flex-1 truncate text-faint">
+                      CT-{t.id.slice(0, 8).toUpperCase()}
+                    </span>
+                    <span className="text-muted">{t.status ?? 'created'}</span>
+                    <span className="tabular text-faint">
+                      {Number.isFinite(ts) && ts > 0 ? dateTime(new Date(ts).toISOString()) : '—'}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+            <div className="mt-2.5 text-[9.5px] leading-relaxed text-faint">
+              来自后端 /api/resale/trades 的原始记录，与上方本地演示交易分开统计；
+              下单流程接入后新记录会自动出现在这里。
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 详情 */}

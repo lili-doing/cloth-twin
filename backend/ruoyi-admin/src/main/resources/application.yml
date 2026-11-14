@@ -1,0 +1,16 @@
+spring:
+  profiles:
+    active: dev
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+  jackson:
+    default-property-inclusion: non_null
+
+server:
+  port: 8080
+
+clothtwin:
+  3d:
+    url: ${THREE_D_URL:http://localhost:9000}

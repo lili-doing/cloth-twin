@@ -23,6 +23,8 @@ import {
 } from '../../data/market'
 import { CATEGORY_LABEL } from '../../types'
 import { roughQuote } from '../../lib/resale'
+import { resale as resaleApi } from '../../lib/api'
+import { remote, remoteEnabled } from '../../lib/remote'
 import { cn, money, uid } from '../../lib/utils'
 
 /**
@@ -125,6 +127,31 @@ export default function MarketPublish() {
   function publish() {
     if (!garment) return
     const now = new Date().toISOString()
+    // M2：挂牌同步写后端；payload 存完整 SecondhandItem，列表页 GET 后原样还原
+    if (remoteEnabled) {
+      void remote(() =>
+        resaleApi.createListing({
+          title: garment.name,
+          price: draft.price,
+          payload: JSON.stringify({
+            id: garment.id,
+            name: garment.name,
+            brand: garment.brand,
+            price: draft.price,
+            originalPrice: garment.price,
+            condition: conditionFromScore(garment.healthScore, garment.wearCount),
+            size: garment.sizeLabel,
+            wornCount: garment.wearCount,
+            spec: garment.spec,
+            verified: false,
+            fromArchive: true,
+            seller: '我',
+            city: draft.location,
+            savedCarbon: 0,
+          }),
+        }),
+      )
+    }
     updateGarment(garment.id, {
       listedForResale: true,
       listingKind: 'used',

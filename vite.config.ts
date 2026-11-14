@@ -154,6 +154,9 @@ function hunyuanProxy(env: NodeJS.ProcessEnv): Plugin {
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
+  // VITE_API_TARGET 可把 /api 代理切到 Java 主平台(:8080) 或 Node MVP(:8787)。
+  // 默认仍指 Node MVP，保证既有联调行为不变。
+  const apiTarget = env.VITE_API_TARGET || 'http://localhost:8787'
   return {
     plugins: [react(), hunyuanProxy(env)],
     server: {
@@ -162,7 +165,7 @@ export default defineConfig(({ mode }) => {
       // 前后端分离：开发时把其余 /api 代理到后端 MVP（server/index.mjs，端口 8787）
       // 生产由 RuoYi 接管，前端改指 RuoYi 地址即可
       proxy: {
-        '/api': { target: 'http://localhost:8787', changeOrigin: true },
+        '/api': { target: apiTarget, changeOrigin: true },
       },
     },
     build: {
