@@ -19,6 +19,9 @@ import Resale from './pages/Resale'
 import SellWizard from './pages/SellWizard'
 import Trades from './pages/Trades'
 import Listing from './pages/Listing'
+import Cart from './pages/Cart'
+import Checkout from './pages/Checkout'
+import TryOnRoom from './pages/TryOnRoom'
 import Agent from './pages/Agent'
 import Admin from './pages/Admin'
 import CapView from './pages/CapView'
@@ -62,6 +65,8 @@ export default function App() {
         <Route path="wardrobe/:id" element={<GarmentDetail />} />
         {/* 试穿并进首页：旧链接直接回首页，不留在原地 404 */}
         <Route path="try-on" element={<Navigate to="/" replace />} />
+        {/* 集市试穿间：单独一页，照首页的三段式重做，右栏换成刚勾的衣服 */}
+        <Route path="fitting" element={<TryOnRoom />} />
         <Route path="circle" element={<Circle />} />
         <Route path="outfits" element={<Outfits />} />
         <Route path="shop" element={<Shop />} />
@@ -75,16 +80,19 @@ export default function App() {
         {/* 旧链接兼容：洗护订单统一收口到 /orders */}
         <Route path="care/orders" element={<Navigate to="/orders" replace />} />
         <Route path="care/orders/:id" element={<Navigate to="/orders" replace />} />
-        {/* 二手：逛统一进商城「二手」标签；发布统一走 /publish 一个表单。
+        {/* 二手买卖统一在圈子「集市」：商城只管卖新，不再有二手标签。
             旧入口全部重定向，避免同一批商品出现两套浏览界面、三套发布表单。 */}
         <Route path="publish" element={<MarketPublish />} />
-        <Route path="market" element={<Navigate to="/shop?tab=used" replace />} />
+        <Route path="market" element={<Navigate to="/circle?tab=market" replace />} />
         <Route path="market/publish" element={<Navigate to="/publish" replace />} />
         <Route path="orders" element={<Orders />} />
         <Route path="resale" element={<Resale />} />
         <Route path="resale/sell" element={<SellWizard />} />
         <Route path="trades" element={<Trades />} />
         <Route path="listing/:id" element={<Listing />} />
+        {/* 集市交易闭环：加购 → 购物车 → 确认订单 → 支付成功 */}
+        <Route path="cart" element={<Cart />} />
+        <Route path="checkout" element={<Checkout />} />
         <Route path="agent" element={<Agent />} />
         <Route path="admin" element={<Admin />} />
         <Route path="*" element={<Navigate to="/" replace />} />

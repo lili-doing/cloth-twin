@@ -258,7 +258,7 @@ export default function MarketFeed({
       <button
         onClick={() => setPublishOpen(true)}
         className="fixed bottom-[86px] z-30 grid h-[52px] w-[52px] place-items-center rounded-full bg-[#FFE600] text-[#17151F] shadow-float active:scale-95"
-        style={{ right: 'max(16px, calc((100vw - 440px) / 2 + 16px))' }}
+        style={{ right: 'calc(50vw - var(--frame-w) / 2 + 16px)' }}
         aria-label="发布闲置"
       >
         <span className="flex flex-col items-center leading-none">

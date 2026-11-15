@@ -5,9 +5,9 @@ import {
   BadgeCheck,
   CircleAlert,
   Plus,
-  Recycle,
   Shirt,
   Sparkles,
+  Tag,
   WashingMachine,
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
@@ -147,8 +147,15 @@ export default function GarmentDetail() {
           <Button size="sm" icon={<WashingMachine size={13} />} onClick={() => navigate(`/care/quote?g=${garment.id}`)}>
             洗护
           </Button>
-          <Button size="sm" variant="outline" icon={<Recycle size={13} />} onClick={() => navigate(`/publish?g=${garment.id}`)}>
-            卖闲置
+          <Button
+            size="sm"
+            variant="outline"
+            icon={<Tag size={13} />}
+            onClick={() =>
+              navigate(garment.listedForResale ? '/circle?tab=market' : `/publish?g=${garment.id}`)
+            }
+          >
+            {garment.listedForResale ? '在集市' : '挂橱窗'}
           </Button>
           <Button size="sm" variant="outline" icon={<Sparkles size={13} />} onClick={() => { useStore.getState().setTryOn([garment.id]); navigate('/try-on') }}>
             试穿
@@ -275,9 +282,18 @@ export default function GarmentDetail() {
           </div>
         </div>
 
+        {/*
+         * 卖衣服只有一条路：从衣橱挂出去。
+         * 挂出去的衣服带着这份档案的版型参数、穿着次数和健康分，
+         * 买家在集市里才能点「试穿」直接上身——这是别家二手平台给不了的。
+         * 快捷入口就是上面那排按钮里的「挂橱窗」，这里只补一句状态。
+         */}
         {garment.listedForResale && (
-          <div className="mt-3">
-            <Badge tone="accent">已在二手市场挂售</Badge>
+          <div className="mt-4 flex items-center gap-2 rounded-2xl bg-accent-soft px-4 py-3">
+            <Badge tone="accent">已在集市挂售</Badge>
+            <Link to="/circle?tab=market" className="ml-auto text-[11px] font-medium text-accent">
+              去集市看看 →
+            </Link>
           </div>
         )}
 

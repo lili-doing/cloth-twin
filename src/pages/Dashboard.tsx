@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  Bookmark,
-  BookmarkCheck,
   Check,
   ChevronRight,
   CloudSun,
@@ -16,6 +14,7 @@ import { useStore } from '../store/useStore'
 import { TwinCanvas } from '../components/TwinCanvas'
 import { GarmentFlat } from '../components/GarmentFlat'
 import { GarmentPicker } from '../components/GarmentPicker'
+import { AiBuddy } from '../components/AiBuddy'
 import { SectionTitle } from '../components/ui'
 import { baseWearGarments } from '../three/basewear'
 import { layerOf, type BodyParams, type Garment, type GarmentLayer, type Outfit } from '../types'
@@ -84,7 +83,6 @@ export default function Dashboard() {
   const [recIdx, setRecIdx] = useState(0)
   const [scoreOpen, setScoreOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [saved, setSaved] = useState(false)
   const [wornToday, setWornToday] = useState(false)
 
   const wardrobe = useMemo(() => [...baseWearGarments(body), ...garments], [body, garments])
@@ -109,6 +107,11 @@ export default function Dashboard() {
 
   const fitGarment = worn.find((g) => !g.isBase) ?? null
   const fit = fitGarment ? fitOf(fitGarment, body) : null
+
+  /* 换了衣服就把「今天已记下」复位，否则换完再点一下像是没反应 */
+  useEffect(() => {
+    setWornToday(false)
+  }, [tryOnIds])
 
   /* 只在本次加载里补一次默认搭配，用户自己脱光后不会被强行穿上 */
   useEffect(() => {
@@ -154,42 +157,51 @@ export default function Dashboard() {
       keep = keep.filter((id) => layerOfId(id) !== 'outer')
     }
     setTryOn([...keep, g.id])
-    setSaved(false)
   }
 
   function applyOutfit(o: Outfit) {
     setTryOn(o.garmentIds)
-    setSaved(true)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    // 滚动容器是 <main> 不是 window，直接 window.scrollTo 没有效果
+    document.querySelector('main')?.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  function saveLook() {
-    const ids = tryOnIds.filter((id) => !id.startsWith('base-'))
-    if (ids.length === 0) return
-    const name =
-      worn
-        .filter((g) => !g.isBase)
-        .map((g) => g.name)
-        .slice(0, 2)
-        .join(' + ') || '我的搭配'
-    addOutfit({
-      id: uid('of'),
-      name,
-      garmentIds: ids,
-      occasion: '日常',
-      score: score ?? 0,
-      reasons: ['你自己搭的一套'],
-    })
-    setSaved(true)
-  }
-
+  /**
+   * 就穿这套 = 记一次穿着 + 存进「我的搭配」。
+   *
+   * 这两件事本来就是同一个动作：用户说"今天穿这套"，意思是"我认可这一身"，
+   * 那它就该出现在下面的搭配列表里，明天能一键再穿。
+   * 所以不再单独放一个收藏按钮——顶栏那个书签图标已经删掉了。
+   *
+   * 同一套不重复存：衣服 id 排序后比对，顺序不同也算同一套。
+   */
   function wearToday() {
-    tryOnIds
-      .filter((id) => !id.startsWith('base-'))
-      .forEach((id) => {
-        const g = garments.find((x) => x.id === id)
-        if (g) updateGarment(id, { wearCount: g.wearCount + 1 })
+    const ids = tryOnIds.filter((id) => !id.startsWith('base-'))
+    if (!ids.length) return
+
+    ids.forEach((id) => {
+      const g = garments.find((x) => x.id === id)
+      if (g) updateGarment(id, { wearCount: g.wearCount + 1 })
+    })
+
+    const key = [...ids].sort().join('|')
+    const exists = outfits.some((o) => [...o.garmentIds].sort().join('|') === key)
+    if (!exists) {
+      const name =
+        worn
+          .filter((g) => !g.isBase)
+          .map((g) => g.name)
+          .slice(0, 2)
+          .join(' + ') || '我的搭配'
+      addOutfit({
+        id: uid('of'),
+        name,
+        garmentIds: ids,
+        occasion: '日常',
+        score: score ?? 0,
+        reasons: ['今天穿的这套'],
       })
+    }
+
     setWornToday(true)
   }
 
@@ -207,16 +219,6 @@ export default function Dashboard() {
           <h1 className="mt-0.5 text-[19px] font-semibold tracking-tight">今天穿这套</h1>
         </div>
         <div className="flex gap-2">
-          <button
-            onClick={saveLook}
-            aria-label="存下这套"
-            className={cn(
-              'grid h-9 w-9 place-items-center rounded-full shadow-card transition-colors',
-              saved ? 'bg-mint-soft text-mint' : 'bg-surface text-ink',
-            )}
-          >
-            {saved ? <BookmarkCheck size={16} /> : <Bookmark size={16} />}
-          </button>
           <button
             onClick={() => setSpin((v) => !v)}
             aria-label="自动旋转"
@@ -355,6 +357,15 @@ export default function Dashboard() {
               </button>
             </div>
           </div>
+
+          {/* 换一套跟在推荐卡下面：它换的就是上面这张卡，
+              放到屏幕最底下一排反而跟对象脱开了。 */}
+          <button
+            onClick={() => setRecIdx((i) => i + 1)}
+            className="mt-1.5 flex h-7 w-full items-center justify-center gap-1 rounded-full bg-white/84 text-[9.5px] font-medium text-ink shadow-card backdrop-blur-xl active:scale-95"
+          >
+            <RefreshCw size={10} /> 换一套
+          </button>
         </div>
 
         {/* ---- 角标：点开看搭配分 / 合身 / 件数，再点收起 ---- */}
@@ -396,26 +407,32 @@ export default function Dashboard() {
             <span className="text-[11px] font-semibold text-accent">{score ?? worn.length}</span>
           </button>
         </div>
+
+        {/* ---- 右下角的 AI 小人：那块空场放一个能说话的角色 ---- */}
+        <AiBuddy
+          context={{
+            score,
+            fitLabel: fit?.label ?? null,
+            wornCount: worn.length,
+            wornNames: worn.map((g) => g.name),
+            needCare: garments.filter((g) => g.healthScore < 80).length,
+            recScore: rec?.score ?? null,
+          }}
+        />
       </div>
 
-      {/* ---- 底部主操作 ---- */}
-      <div className="mt-3 flex gap-2.5 px-4">
-        <button
-          onClick={() => setRecIdx((i) => i + 1)}
-          className="flex h-[50px] flex-1 items-center justify-center gap-1.5 rounded-full bg-surface text-[13px] font-medium text-ink shadow-card active:scale-[0.985]"
-        >
-          <RefreshCw size={14} /> 换一套
-        </button>
+      {/* ---- 底部主操作：只留「就穿这套」，换一套已经挪到推荐卡下面 ---- */}
+      <div className="mt-3 px-4">
         <button
           onClick={wearToday}
           className={cn(
-            'flex h-[50px] flex-[1.4] items-center justify-center gap-1.5 rounded-full text-[13px] font-medium transition-colors active:scale-[0.985]',
+            'flex h-[50px] w-full items-center justify-center gap-1.5 rounded-full text-[13px] font-medium transition-colors active:scale-[0.985]',
             wornToday ? 'bg-mint-soft text-mint' : 'bg-ink text-white shadow-pill',
           )}
         >
           {wornToday ? (
             <>
-              <Check size={14} /> 今天已记下
+              <Check size={14} /> 已存进「我的搭配」
             </>
           ) : (
             <>
@@ -429,7 +446,7 @@ export default function Dashboard() {
       <section className="mt-7 px-4">
         <SectionTitle
           title="我的搭配"
-          desc="满意的点右上角存下来，明天直接穿"
+          desc="点「就穿这套」会自动存到这里，明天直接穿"
           action={
             <Link to="/outfits" className="flex shrink-0 items-center gap-0.5 text-[11.5px] text-muted">
               全部 <ChevronRight size={13} />
@@ -488,7 +505,6 @@ export default function Dashboard() {
         onConfirm={(ids) => {
           setTryOn(ids)
           setPickerOpen(false)
-          setSaved(false)
         }}
       />
     </div>

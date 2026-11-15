@@ -175,7 +175,7 @@ export default function SellNew() {
     step === 1 ? !!board : step === 2 ? photoDone : step === 3 ? true : agree
 
   return (
-    <div className="pb-28" ref={topRef}>
+    <div className="flex min-h-full flex-col pb-0" ref={topRef}>
       <PageHeader
         title="转让全新衣物"
         desc={`第 ${step} / ${STEPS.length} 步 · ${STEPS[step - 1]}`}
@@ -735,7 +735,7 @@ export default function SellNew() {
       </div>
 
       {/* ---- 底部操作栏 ---- */}
-      <div className="fixed inset-x-0 bottom-0 z-30 mx-auto max-w-[440px] border-t border-line/70 bg-surface/95 px-4 pb-[max(env(safe-area-inset-bottom),12px)] pt-3 backdrop-blur-xl">
+      <div className="sticky bottom-0 z-30 mt-auto border-t border-line/70 bg-surface/95 px-4 pb-[max(env(safe-area-inset-bottom),12px)] pt-3 backdrop-blur-xl">
         <div className="flex items-center gap-2">
           {step > 1 ? (
             <Button variant="outline" size="lg" onClick={() => go(step - 1)} className="shrink-0 px-4">

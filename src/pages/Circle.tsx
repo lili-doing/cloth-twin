@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Check,
   Heart,
@@ -14,19 +14,24 @@ import {
 import { useStore } from '../store/useStore'
 import { GarmentFlat } from '../components/GarmentFlat'
 import { TwinCanvas } from '../components/TwinCanvas'
+import CircleMarket from '../components/CircleMarket'
 import { Badge, Button, Sheet, inputCls } from '../components/ui'
 import { cn, money } from '../lib/utils'
 
 /**
- * 圈子分三段：推荐看内容，发现找人，消息说话。
+ * 圈子分三段：推荐、集市、消息。
  *
- * 原来是一页从头滚到底——搜索、我加入的、发现圈子、最新动态全堆在一起，
- * 想看消息得先滚过几十个圈子。现在按"你此刻想干什么"切三段：
- * 打发时间看推荐，找同好去发现，找人说话进消息。
+ * 原来推荐和发现是两个一级标签，但两边内容都撑不满一屏——推荐是动态流，
+ * 发现是圈子列表，分开放显得空。现在合成一个「推荐」，里面用二级切换
+ * 分开「动态」和「圈子」：看内容、找同好，本来就是同一件事的两个动作。
  */
-type Tab = 'feed' | 'discover' | 'chat'
+type Tab = 'feed' | 'market' | 'chat'
 
-const TAB_LABEL: Record<Tab, string> = { feed: '推荐', discover: '发现', chat: '消息' }
+const TAB_LABEL: Record<Tab, string> = {
+  feed: '推荐',
+  market: '集市',
+  chat: '消息',
+}
 
 type Kind = '兴趣' | '年龄' | '职业' | '学校'
 
@@ -203,18 +208,37 @@ const SEED_MSGS: Record<string, { me: boolean; text: string }[]> = {
 
 export default function Circle() {
   const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
   const garments = useStore((s) => s.garments)
   const body = useStore((s) => s.body)
   const tryOnIds = useStore((s) => s.tryOnIds)
   const setTryOn = useStore((s) => s.setTryOn)
 
-  const [tab, setTab] = useState<Tab>('feed')
+  /**
+   * 当前在哪一栏，存在 URL 上，不放组件状态。
+   *
+   * 放状态里会出一个很难受的 bug：从集市点进商品详情，点返回时组件重新挂载，
+   * 状态回到默认值「推荐」——用户明明是从集市进去的，退回来却站在推荐页。
+   * 写进 query 之后，浏览器的「返回」天然就把这一栏带回来了。
+   */
+  const tabParam = params.get('tab')
+  const tab: Tab = tabParam === 'market' || tabParam === 'chat' ? tabParam : 'feed'
+
+  function setTab(t: Tab) {
+    const next = new URLSearchParams(params)
+    if (t === 'feed') next.delete('tab')
+    else next.set('tab', t)
+    // replace 不留历史，不然来回切几次标签，返回键要点很多下才出得去
+    setParams(next, { replace: true })
+  }
 
   /* 推荐 */
   const [feedFilter, setFeedFilter] = useState<'全部' | '穿搭' | '出售' | '关注'>('全部')
   const [liked, setLiked] = useState<string[]>([])
 
   /* 发现 */
+  /** 发现页两个栏目：动态是交流内容，圈子是找同好 */
+  const [dtab, setDtab] = useState<'moments' | 'circles'>('circles')
   const [cat, setCat] = useState<Cat>('全部')
   const [q, setQ] = useState('')
   const [joined, setJoined] = useState<string[]>(['c1', 'c11'])
@@ -306,25 +330,27 @@ export default function Circle() {
           <h1 className="text-[19px] font-semibold tracking-tight">圈子</h1>
           <p className="mt-0.5 text-[11px] text-faint">
             {tab === 'feed'
-              ? '看别人怎么穿，也能抄一套'
-              : tab === 'discover'
-                ? '按喜好、年龄、职业、学校找同好'
+              ? '看别人怎么穿，也找同好'
+              : tab === 'market'
+                ? '能买别人的，也能把自己的挂出来'
                 : '和关注的人说话，也能拉个群'}
           </p>
         </div>
-        <button
-          onClick={() => (tab === 'chat' ? setGroupOpen(true) : setCreateOpen(true))}
-          className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-ink text-white shadow-pill active:scale-95"
-          aria-label={tab === 'chat' ? '发起群聊' : '创建圈子'}
-        >
-          <Plus size={17} />
-        </button>
+        {tab !== 'market' && (
+          <button
+            onClick={() => (tab === 'chat' ? setGroupOpen(true) : setCreateOpen(true))}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-ink text-white shadow-pill active:scale-95"
+            aria-label={tab === 'chat' ? '发起群聊' : '创建圈子'}
+          >
+            <Plus size={17} />
+          </button>
+        )}
       </header>
 
       {/* ---- 二级导航 ---- */}
       <div className="px-4">
         <div className="flex gap-1 rounded-[20px] bg-ink/[0.055] p-1.5">
-          {(['feed', 'discover', 'chat'] as const).map((t) => {
+          {(['feed', 'market', 'chat'] as const).map((t) => {
             const on = tab === t
             const n = t === 'chat' ? unreadTotal : 0
             return (
@@ -332,11 +358,11 @@ export default function Circle() {
                 key={t}
                 onClick={() => setTab(t)}
                 className={cn(
-                  'flex flex-1 items-center justify-center gap-1.5 rounded-[15px] py-2.5 transition-all',
+                  'flex flex-1 items-center justify-center gap-1 rounded-[15px] py-2.5 transition-all',
                   on ? 'bg-surface text-ink shadow-card' : 'text-muted',
                 )}
               >
-                <span className={cn('text-[13px] tracking-tight', on && 'font-semibold')}>
+                <span className={cn('text-[12.5px] tracking-tight', on && 'font-semibold')}>
                   {TAB_LABEL[t]}
                 </span>
                 {n > 0 && (
@@ -350,13 +376,37 @@ export default function Circle() {
         </div>
       </div>
 
-      {/* ==================== 推荐 ==================== */}
+      {/* ==================== 集市 ==================== */}
+      {/* 双向市场：有档案的（衣橱挂出来的）能试穿，无档案的只能看图。
+          加号在集市自己的右下角，所以页头那个 + 在集市页收起。 */}
+      {tab === 'market' && <CircleMarket />}
+
       {tab === 'feed' && (
+        <div className="mt-3 px-4">
+          <div className="flex gap-1 rounded-[18px] bg-ink/[0.055] p-1">
+            {(['moments', 'circles'] as const).map((d) => (
+              <button
+                key={d}
+                onClick={() => setDtab(d)}
+                className={cn(
+                  'flex-1 rounded-[14px] py-2 text-[12px] transition-all',
+                  dtab === d ? 'bg-surface font-medium text-ink shadow-card' : 'text-muted',
+                )}
+              >
+                {d === 'moments' ? '动态' : '圈子'}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== 推荐 · 动态 ==================== */}
+      {tab === 'feed' && dtab === 'moments' && (
         <div>
           {/* 关注的人 + 发动态 */}
           <div className="no-scrollbar mt-4 flex gap-3 overflow-x-auto px-4 pb-1">
             <button
-              onClick={() => setTab('discover')}
+              onClick={() => setDtab('circles')}
               className="flex w-[52px] shrink-0 flex-col items-center gap-1.5"
             >
               <span className="grid h-[52px] w-[52px] place-items-center rounded-full border-2 border-dashed border-accent/35 text-accent">
@@ -504,8 +554,8 @@ export default function Circle() {
         </div>
       )}
 
-      {/* ==================== 发现 ==================== */}
-      {tab === 'discover' && (
+      {/* ==================== 推荐 · 圈子 ==================== */}
+      {tab === 'feed' && dtab === 'circles' && (
         <div className="mt-4">
           {/* 我的 3D 形象 */}
           <div className="px-4">
@@ -533,6 +583,8 @@ export default function Circle() {
               </div>
             </div>
           </div>
+
+
 
           {/* 搜索 */}
           <div className="px-4 pt-3">

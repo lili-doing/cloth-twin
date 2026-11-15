@@ -124,7 +124,15 @@ export default function Wardrobe() {
             ) : (
               <div className="mt-3 grid grid-cols-2 gap-3">
                 {list.map((g) => (
-                  <GarmentCard key={g.id} garment={g} />
+                  <GarmentCard
+                    key={g.id}
+                    garment={g}
+                    onResell={
+                      g.listedForResale || g.isBase
+                        ? undefined
+                        : () => navigate(`/publish?g=${g.id}`)
+                    }
+                  />
                 ))}
               </div>
             )}

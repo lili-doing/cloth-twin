@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { ChevronLeft, Home, Shirt, Store, User, Users } from 'lucide-react'
 import { cn } from '../lib/utils'
@@ -38,6 +38,18 @@ export function Shell() {
   const wide = WIDE.includes(location.pathname)
   const shellHeader = HEADERS[location.pathname]
 
+  /**
+   * 切页面时把内容区滚回顶部。
+   *
+   * 滚动容器是 <main>，不是 window，所以浏览器不会自动帮我们复位——
+   * 结果就是从「估价页滑到底部 → 提交」之后，订单详情停在中段，
+   * 用户看不到页头和状态。
+   */
+  const mainRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 })
+  }, [location.pathname])
+
   return (
     <div className="app-bg flex min-h-full justify-center">
       <div className={cn('app-frame flex flex-col', wide && 'sm:max-w-[860px]')}>
@@ -58,7 +70,7 @@ export function Shell() {
           </div>
         )}
 
-        <main className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
+        <main ref={mainRef} className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
           <Outlet />
         </main>
 
@@ -125,6 +137,17 @@ export function PageHeader({
   backTo?: string
 }) {
   const navigate = useNavigate()
+  const location = useLocation()
+  /**
+   * 直接粘链接进来时 history 里没有上一页，navigate(-1) 会把用户甩出应用。
+   * react-router 给首个条目的 key 固定是 'default'，用它判断有没有内部历史。
+   */
+  const goBack = () => {
+    if (onBack) onBack()
+    else if (backTo) navigate(backTo)
+    else if (location.key !== 'default') navigate(-1)
+    else navigate('/')
+  }
   return (
     <header
       className={cn(
@@ -134,11 +157,7 @@ export function PageHeader({
     >
       {back && (
         <button
-          onClick={() => {
-            if (onBack) onBack()
-            else if (backTo) navigate(backTo)
-            else navigate(-1)
-          }}
+          onClick={goBack}
           className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-surface text-ink shadow-card"
           aria-label="返回"
         >

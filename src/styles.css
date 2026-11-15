@@ -70,12 +70,31 @@ body {
   max-width: 440px;
   height: 100dvh;
   background: #fbfafd;
+  /*
+   * 画框的当前宽度，供 fixed 元素（悬浮按钮、底部操作栏）对齐用。
+   * fixed 是相对视口定位的，不知道自己在不在画框里；画框又会随窗口高度
+   * 在 340–440 之间变宽变窄，写死 440 就会在窄画框下跑到框外面去。
+   * 所以把宽度存成变量，让它们用 calc(50vw - var(--frame-w) / 2 + 16px) 自己算。
+   */
+  --frame-w: 100vw;
 }
 
+/*
+ * 桌面端按主流手机比例约束画框。
+ *
+ * 原来 height 直接吃满 100dvh：窗口一高，440×1200 就成了 2.7:1 的细长条，
+ * 跟真机（iPhone 15 是 2.16:1、主流安卓 2.2:1）差得远，看布局会失真。
+ * 现在宽度跟着高度反推，比例锁在 2.05:1，同时给高度设上限，
+ * 窗口再大也不会把画框拉长。
+ */
 @media (min-width: 640px) {
   .app-frame {
+    --frame-h: min(calc(100dvh - 44px), 900px);
     margin: 22px auto;
-    height: calc(100dvh - 44px);
+    height: var(--frame-h);
+    /* 比例锁 2.05，但宽度不低于 340——窗口很矮时宁可比例失真，也别把内容挤成一列 */
+    width: clamp(340px, calc(var(--frame-h) / 2.05), 440px);
+    --frame-w: clamp(340px, calc(var(--frame-h) / 2.05), 440px);
     border-radius: 34px;
     box-shadow: 0 30px 90px -30px rgba(52, 40, 96, 0.35), 0 0 0 1px rgba(23, 21, 31, 0.05);
     overflow: hidden;

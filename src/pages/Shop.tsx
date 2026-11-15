@@ -1,58 +1,42 @@
 import { useMemo, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowUpRight,
-  Camera,
+  Check,
   ChevronRight,
-  Clock,
-  Leaf,
-  Receipt,
-  Recycle,
   ScanLine,
-  ShoppingBag,
+  Search,
+  ShoppingCart,
+  SlidersHorizontal,
   Sparkles,
-  Store,
-  Tag,
-  TrendingDown,
+  X,
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { CategoryBoards } from '../components/CategoryBoards'
 import { GarmentFlat } from '../components/GarmentFlat'
-import MarketFeed from '../components/MarketFeed'
 import { PageHeader } from '../components/Shell'
-import { Badge, Button, Card, SectionTitle, Sheet } from '../components/ui'
+import { Badge, Card, SectionTitle, Sheet } from '../components/ui'
 import { baseWearGarments } from '../three/basewear'
-import { CATEGORY_LABEL, MATERIAL_LABEL, layerOf, type Garment, type GarmentSpec } from '../types'
+import {
+  CATEGORY_LABEL,
+  MATERIAL_LABEL,
+  layerOf,
+  type Garment,
+  type GarmentSpec,
+  type MaterialKind,
+} from '../types'
 import { CATALOG } from '../data/catalog'
 import { BOARD_LABEL, boardOf, type BoardKey } from '../data/boards'
-import {
-  CONDITION_LABEL,
-  SECONDHAND,
-  TRADES,
-  conditionFromScore,
-  type SecondhandItem,
-} from '../data/secondhand'
-import { dormantListings, myTrades, roughQuote, wardrobeInsight, type DormantListing } from '../lib/resale'
+import { BANDS, SEASONS, seasonsOf, type Band, type Season } from '../lib/marketRows'
 import { cn, money, uid } from '../lib/utils'
 
 /**
- * 商城只有三件事，所以只有三个标签，一层就够了。
+ * 商城只做一件事：买新。
  *
- * 原来这里是 买/卖 两个一级标签 × 一手/二手 两个二级标签 = 四套界面，
- * 用户得先点一次"买"才知道下面还有"二手"。现在拍平成一排：
- * 一手（买新）· 二手（买旧）· 卖闲置（出手）。
- *
- * "卖"原来还分一手/二手，但那是同一件事的两个入口——
- * 衣橱里的和没穿过吊牌的。放在同一屏里反而能一眼看清自己有多少可卖。
+ * 二手买卖已经整体搬到圈子的「集市」——那里才是双向市场（我能买别人的，
+ * 别人也能买我的），商城留着二手只会让同一批商品出现两套浏览界面。
+ * 所以这里不再有标签栏，进来就是一手的商品流，页头说清"品牌直供"就够了。
  */
-type Tab = 'new' | 'used' | 'sell'
-
-const TAB_LABEL: Record<Tab, string> = { new: '一手', used: '二手', sell: '卖闲置' }
-const TAB_HINT: Record<Tab, string> = {
-  new: '品牌直供 · 全新',
-  used: '平台验真 · 档案可查',
-  sell: '档案直通 · 免填表',
-}
 
 /** 一手商品流里的一项：品牌目录与"我的全新转让"共用一张卡 */
 interface NewItem {
@@ -79,26 +63,27 @@ export default function Shop() {
   const [params] = useSearchParams()
   const garments = useStore((s) => s.garments)
   const addGarment = useStore((s) => s.addGarment)
+  const cart = useStore((s) => s.cart)
 
-  /** 支持 /shop?tab=used 这样的深链：旧集市链接、发布成功页都从这里进二手流 */
-  const initialTab = params.get('tab')
-  const [tab, setTab] = useState<Tab>(
-    initialTab === 'used' || initialTab === 'sell' || initialTab === 'new' ? initialTab : 'new',
-  )
   const [board, setBoard] = useState<BoardKey | null>(null)
-  const [dormantOpen, setDormantOpen] = useState<DormantListing | null>(null)
 
-  const listed = useMemo(() => garments.filter((g) => g.listedForResale), [garments])
-  const insight = useMemo(() => wardrobeInsight(garments), [garments])
-  const dormant = useMemo(() => dormantListings(garments), [garments])
-  const sellable = useMemo(
-    () =>
-      garments
-        .filter((g) => !g.isBase && !g.listedForResale)
-        .map((g) => ({ g, est: roughQuote(g.price, g.purchasedAt, g.healthScore) }))
-        .sort((a, b) => b.est - a.est),
-    [garments],
-  )
+  /* ---- 搜索与筛选 ---- */
+  const [q, setQ] = useState('')
+  const [materials, setMaterials] = useState<MaterialKind[]>([])
+  const [seasons, setSeasons] = useState<Season[]>([])
+  const [band, setBand] = useState<Band | null>(null)
+  const [filterOpen, setFilterOpen] = useState(false)
+
+  const cartCount = cart.reduce((n, c) => n + c.qty, 0)
+
+  /*
+   * 老链接兼容。商城原来有「二手 / 卖闲置」两个标签，
+   * 现在二手整体搬去圈子集市，卖闲置走发布表单，
+   * 所以带这两个参数的旧链接直接转走，不要停在一手页装作什么都没发生。
+   */
+  const legacyTab = params.get('tab')
+  if (legacyTab === 'used') return <Navigate to="/circle?tab=market" replace />
+  if (legacyTab === 'sell') return <Navigate to="/publish" replace />
 
   /* ---- 一手：品牌目录 + 自己挂的全新转让 ---- */
   const newFeed = useMemo<NewItem[]>(() => {
@@ -129,30 +114,44 @@ export default function Shop() {
     ]
   }, [garments])
 
-  /* ---- 二手：市集 + 自己挂的二手 ---- */
-  const usedFeed = useMemo<SecondhandItem[]>(() => {
-    const mine: SecondhandItem[] = garments
-      .filter((g) => g.listedForResale && g.listingKind !== 'new')
-      .map((g) => ({
-        id: g.id,
-        name: g.name,
-        brand: g.brand,
-        price: g.resalePrice ?? Math.round(g.price * 0.5),
-        originalPrice: g.price,
-        condition: conditionFromScore(g.healthScore, g.wearCount),
-        size: g.sizeLabel,
-        wornCount: g.wearCount,
-        spec: g.spec,
-        verified: false,
-        fromArchive: true,
-        seller: '我',
-        city: '本校',
-        savedCarbon: 0,
-      }))
-    return [...mine, ...SECONDHAND]
-  }, [garments])
-
   const newCounts = useMemo(() => countByBoard(newFeed), [newFeed])
+
+  /* ---- 搜索 / 筛选管道。一手的货没有「能不能试穿」这一说，所以只留三组条件 ---- */
+  const activeFilters =
+    materials.length + seasons.length + (band ? 1 : 0)
+  const searching = q.trim() !== '' || activeFilters > 0
+
+  const results = useMemo(() => {
+    const kw = q.trim().toLowerCase()
+    const priceTest = band ? BANDS.find((b) => b.key === band)?.test : null
+    return newFeed.filter((i) => {
+      // 搜的时候品类卡也照样生效，不然点了「上衣」结果没变，看着像坏了
+      if (board && boardOf(i.spec.category) !== board) return false
+      if (materials.length && !materials.includes(i.spec.material)) return false
+      if (seasons.length && !seasons.some((s) => seasonsOf(i.spec).includes(s))) return false
+      if (priceTest && !priceTest(i.price)) return false
+      if (!kw) return true
+      const hay = `${i.name}${i.brand}${i.blurb}${i.tag}${CATEGORY_LABEL[i.spec.category]}${
+        MATERIAL_LABEL[i.spec.material]
+      }`.toLowerCase()
+      return hay.includes(kw)
+    })
+  }, [newFeed, q, materials, seasons, band, board])
+
+  function resetFilters() {
+    setMaterials([])
+    setSeasons([])
+    setBand(null)
+  }
+
+  function clearAll() {
+    setQ('')
+    resetFilters()
+  }
+
+  function toggle<T>(list: T[], v: T, set: (n: T[]) => void) {
+    set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v])
+  }
 
   /** 衣橱里已有的品类，用来算"同款推荐"——买之前先看一眼自己有什么 */
   const wardrobeCats = useMemo(
@@ -168,11 +167,6 @@ export default function Shop() {
 
   const shownNew = board ? newFeed.filter((i) => boardOf(i.spec.category) === board) : []
   const otherNew = board ? newFeed.filter((i) => boardOf(i.spec.category) !== board) : []
-
-  const activeTrades = [...myTrades(garments), ...TRADES].filter(
-    (t) => !['done', 'cancelled'].includes(t.stage),
-  ).length
-  const newListed = garments.filter((g) => g.listedForResale && g.listingKind === 'new').length
 
   const owned = (name: string) =>
     garments.find((g) => g.name.includes(name.slice(0, 4)) || name.includes(g.name.slice(0, 4)))
@@ -238,79 +232,100 @@ export default function Shop() {
     navigate('/')
   }
 
-  function switchTab(next: Tab) {
-    setTab(next)
-    // 换标签时清掉板块筛选，否则"二手·外套 0 件"会让人以为没货
-    setBoard(null)
-  }
-
   return (
     <div className="pb-6">
       <PageHeader
         title="商城"
-        desc={TAB_HINT[tab]}
+        desc="品牌直供 · 出厂即带数字档案"
         back={false}
         right={
           <button
-            onClick={() => navigate('/trades')}
-            className="relative grid h-9 w-9 place-items-center rounded-full bg-surface text-ink shadow-card"
-            aria-label="交易记录"
+            onClick={() => navigate('/cart')}
+            className="relative grid h-9 w-9 shrink-0 place-items-center rounded-full bg-surface text-ink shadow-card active:scale-95"
+            aria-label="购物车"
           >
-            <Receipt size={16} />
-            {activeTrades > 0 && (
-              <span className="absolute -right-1 -top-1 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-danger px-0.5 text-[8px] font-medium text-white">
-                {activeTrades}
+            <ShoppingCart size={16} />
+            {cartCount > 0 && (
+              <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[9px] font-medium text-white">
+                {cartCount}
               </span>
             )}
           </button>
         }
       />
 
-      <div className="px-4">
-        {/* ---- 一层三个标签，拍平了 ---- */}
-        <div className="flex gap-1 rounded-[20px] bg-ink/[0.055] p-1.5">
-          {(['new', 'used', 'sell'] as const).map((t) => {
-            const on = tab === t
-            const n = t === 'new' ? newFeed.length : t === 'used' ? usedFeed.length : listed.length
-            const Icon = t === 'new' ? ShoppingBag : t === 'used' ? Recycle : Tag
-            return (
-              <button
-                key={t}
-                onClick={() => switchTab(t)}
-                className={cn(
-                  'flex flex-1 items-center justify-center gap-1.5 rounded-[15px] py-2.5 transition-all',
-                  on ? 'bg-surface text-ink shadow-card' : 'text-muted',
-                )}
-              >
-                <Icon size={14} strokeWidth={on ? 2.1 : 1.7} />
-                <span className={cn('text-[13px] tracking-tight', on && 'font-semibold')}>
-                  {TAB_LABEL[t]}
-                </span>
-                {n > 0 && (
-                  <span
-                    className={cn(
-                      'tabular text-[9.5px]',
-                      on ? 'text-accent' : 'text-faint/80',
-                    )}
-                  >
-                    {n}
-                  </span>
-                )}
-              </button>
-            )
-          })}
+      {/* ---- 搜索 ---- */}
+      <div className="px-4 pt-2.5">
+        <div className="relative">
+          <Search
+            size={15}
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint"
+          />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="搜品牌、品类、面料（比如「羊毛」「衬衫」）"
+            className="h-10 w-full rounded-full border border-line bg-surface pl-9 pr-9 text-[12.5px] outline-none placeholder:text-faint focus:border-accent/40"
+          />
+          {q && (
+            <button
+              onClick={() => setQ('')}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-faint"
+              aria-label="清空搜索"
+            >
+              <X size={14} />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* ================= 一手 ================= */}
-      {tab === 'new' && (
-        <div className="px-4">
-          <CategoryBoards
-            value={board}
-            onChange={(k) => setBoard(board === k ? null : k)}
-            counts={newCounts}
-            className="mt-3"
-          />
+      {/* ---- 筛选栏 ---- */}
+      <div className="mt-2.5 flex items-center gap-1.5 px-4">
+        <button
+          onClick={() => setFilterOpen(true)}
+          className={cn(
+            'flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[11.5px] transition-all',
+            activeFilters > 0 ? 'bg-accent text-white' : 'bg-ink/[0.055] text-muted active:scale-95',
+          )}
+        >
+          <SlidersHorizontal size={11} />
+          筛选
+          {activeFilters > 0 && <span className="tabular">{activeFilters}</span>}
+        </button>
+
+        <span className="ml-auto shrink-0 text-[10.5px] text-faint">
+          {searching ? `${results.length} 件` : `${newFeed.length} 件在售`}
+        </span>
+      </div>
+
+      {/* ---- 已选条件 ---- */}
+      {activeFilters > 0 && (
+        <div className="no-scrollbar mt-2 flex gap-1.5 overflow-x-auto px-4">
+          {materials.map((m) => (
+            <FilterChip key={m} onClear={() => toggle(materials, m, setMaterials)}>
+              {MATERIAL_LABEL[m]}
+            </FilterChip>
+          ))}
+          {seasons.map((s) => (
+            <FilterChip key={s} onClear={() => toggle(seasons, s, setSeasons)}>
+              {SEASONS.find((x) => x.key === s)?.label}
+            </FilterChip>
+          ))}
+          {band && (
+            <FilterChip onClear={() => setBand(null)}>
+              {BANDS.find((b) => b.key === band)?.label}
+            </FilterChip>
+          )}
+        </div>
+      )}
+
+      <div className="px-4">
+        <CategoryBoards
+          value={board}
+          onChange={(k) => setBoard(board === k ? null : k)}
+          counts={newCounts}
+          className="mt-3"
+        />
 
           <button className="mt-2.5 flex w-full items-center gap-2.5 rounded-2xl bg-surface px-3 py-2.5 text-left shadow-card active:scale-[0.99]">
             <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent">
@@ -328,7 +343,40 @@ export default function Shop() {
             </span>
           </button>
 
-          {board ? (
+          {/*
+           * 一旦开始搜或筛，就不再摆「同款推荐 / 猜你喜欢」那些编排好的版块——
+           * 用户已经在明确地找一个东西了，再塞推荐只会挡路。
+           */}
+          {searching ? (
+            <div className="mt-5">
+              <SectionTitle
+                title={`找到 ${results.length} 件`}
+                desc={q.trim() ? `关键词「${q.trim()}」` : '按你选的条件筛出来的'}
+                action={
+                  <button onClick={clearAll} className="text-[10.5px] text-accent">
+                    清空
+                  </button>
+                }
+              />
+              {results.length > 0 ? (
+                <div className="grid grid-cols-2 gap-3">
+                  {results.map((item) => (
+                    <NewCard
+                      key={item.id}
+                      item={item}
+                      ownedId={owned(item.name)?.id}
+                      onTry={() => tryOn(item.spec, item.name, item.brand, item.price)}
+                      onOpen={() => navigate(`/listing/${item.id}`)}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-dashed border-line py-12 text-center text-[11.5px] text-faint">
+                  没搜到。换个词，或者把筛选条件清掉。
+                </div>
+              )}
+            </div>
+          ) : board ? (
             <>
               <div className="mt-5">
                 <SectionTitle
@@ -408,340 +456,115 @@ export default function Shop() {
             <strong className="font-medium text-ink">广告位</strong> · 服饰品牌可在此投放同款推荐，
             点击后跳转品牌官方链接。平台按点击结算，不对用户收取费用。
           </div>
-        </div>
-      )}
-
-      {/* ================= 二手：闲鱼式商品流 ================= */}
-      {/* 逛二手只有这一套界面：搜索 / 分类 / 排序 / 瀑布流 / 悬浮发闲置，
-          不再另开 /market。试穿复用商城已有的建档 + 上身逻辑。 */}
-      {tab === 'used' && (
-        <div className="mt-3">
-          <div className="mx-4 mb-3 flex items-center gap-2 rounded-2xl bg-mint-soft px-3 py-2">
-            <Leaf size={13} className="shrink-0 text-mint" />
-            <p className="text-[10px] leading-relaxed text-mint/90">
-              每件都带原始档案，穿过几次、洗过几次都可查；点「试穿」能先上身看看。
-            </p>
-          </div>
-          <MarketFeed
-            onTryOn={(it) => tryOn(it.spec, it.name, it.brand, it.price)}
-          />
-          <div className="px-4">
-            <button
-              onClick={() => switchTab('sell')}
-              className="flex w-full items-center gap-3 rounded-2xl bg-surface px-4 py-3.5 text-left shadow-card active:scale-[0.99]"
-            >
-              <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">
-                <Recycle size={17} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-[12.5px] font-medium">我也想卖 →</div>
-                <div className="mt-0.5 text-[10.5px] text-faint">看看衣橱里哪些适合出手，档案直通免填表</div>
-              </div>
-              <ChevronRight size={15} className="shrink-0 text-faint" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ================= 卖闲置 ================= */}
-      {tab === 'sell' && (
-        <div className="px-4">
-          {/* ---- 衣橱分析（只陈述，不催卖） ---- */}
-          <Card className="mt-3">
-            <div className="flex items-center gap-2">
-              <Sparkles size={14} className="text-accent" />
-              <span className="text-[13px] font-semibold tracking-tight">衣橱分析</span>
-              <span className="ml-auto text-[9.5px] text-faint">仅分析，不催你卖</span>
-            </div>
-
-            <div className="mt-3 grid grid-cols-3 gap-2">
-              {[
-                { t: '在档', v: `${insight.total} 件` },
-                { t: '成色好', v: `${insight.highCondition} 件` },
-                { t: '参考残值', v: money(insight.potential) },
-              ].map((x) => (
-                <div key={x.t} className="rounded-xl bg-paper px-2.5 py-2">
-                  <div className="truncate text-[13px] font-semibold tracking-tight">{x.v}</div>
-                  <div className="text-[9px] text-faint">{x.t}</div>
-                </div>
-              ))}
-            </div>
-
-            <ul className="mt-3 space-y-1.5">
-              {insight.notes.map((n, i) => (
-                <li key={i} className="flex gap-2 text-[10.5px] leading-relaxed text-muted">
-                  <span
-                    className={cn(
-                      'mt-1.5 h-1 w-1 shrink-0 rounded-full',
-                      n.tone === 'warn' ? 'bg-warn' : n.tone === 'mint' ? 'bg-mint' : 'bg-faint',
-                    )}
-                  />
-                  {n.text}
-                </li>
-              ))}
-            </ul>
-
-            <p className="mt-3 border-t border-line pt-2.5 text-[9.5px] leading-relaxed text-faint">
-              残值按原价、年限折旧与成色估算，仅作参考，不代表必须出售。
-            </p>
-          </Card>
-
-          {/* ---- 从衣橱直接选 ---- */}
-          <div className="mt-5">
-            <SectionTitle
-              title="从衣橱直接选"
-              desc="点一件就开始挂牌，品牌尺码穿着记录自动带入"
-            />
-            {sellable.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-line bg-surface/60 px-4 py-6 text-center">
-                <p className="text-[11.5px] text-faint">衣橱里没有可挂出的衣物</p>
-                <Button variant="soft" size="sm" className="mt-3" onClick={() => navigate('/wardrobe/new')}>
-                  去建档
-                </Button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-3 gap-2">
-                {sellable.slice(0, 9).map(({ g, est }) => (
-                  <button
-                    key={g.id}
-                    onClick={() => navigate(`/publish?g=${g.id}`)}
-                    className="rounded-2xl bg-surface p-2 text-left shadow-card active:scale-[0.98]"
-                  >
-                    <div className="relative flex h-[76px] items-center justify-center rounded-xl bg-studio/60">
-                      <GarmentFlat spec={g.spec} size={46} />
-                      <span className="absolute left-1 top-1 rounded-full bg-white/85 px-1.5 py-0.5 text-[8px] text-ink">
-                        {CONDITION_LABEL[conditionFromScore(g.healthScore, g.wearCount)]}
-                      </span>
-                    </div>
-                    <div className="mt-1.5 truncate text-[10px] font-medium">{g.name}</div>
-                    <div className="text-[9px] text-faint">穿 {g.wearCount} 次</div>
-                    <div className="mt-0.5 text-[10.5px] font-semibold text-mint">≈ {money(est)}</div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* ---- 没穿过的：另一条入口，不另开一屏 ---- */}
-          <div className="mt-5">
-            <SectionTitle title="没穿过的" desc="吊牌还在的衣服不在衣橱里，从零建一份档案" />
-            <button
-              onClick={() => navigate('/shop/sell-new')}
-              className="flex w-full items-center gap-3 rounded-2xl bg-surface px-4 py-3.5 text-left shadow-card active:scale-[0.99]"
-            >
-              <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">
-                <Camera size={17} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-[12.5px] font-medium">全新转让 · 拍照上架</div>
-                <div className="mt-0.5 text-[10.5px] leading-relaxed text-faint">
-                  拍正面和吊牌 → AI 核验品牌品类 → 定价挂牌
-                </div>
-              </div>
-              <ChevronRight size={15} className="shrink-0 text-faint" />
-            </button>
-            <div className="mt-2 grid grid-cols-3 gap-2">
-              {[
-                { t: '服务费', v: '5%' },
-                { t: '预计成交', v: '7–14 天' },
-                { t: '资金托管', v: '全额' },
-              ].map((x) => (
-                <div key={x.t} className="rounded-2xl bg-surface p-2.5 text-center shadow-card">
-                  <div className="text-[12px] font-semibold tracking-tight">{x.v}</div>
-                  <div className="mt-0.5 text-[9px] text-faint">{x.t}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* ---- 我的在售 ---- */}
-          <div className="mt-5">
-            <SectionTitle
-              title="我的在售"
-              desc={listed.length ? `${listed.length} 件正在挂牌，点开可改橱窗` : '还没有挂售的衣物'}
-            />
-            {listed.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-line bg-surface/60 px-4 py-6 text-center">
-                <p className="text-[11.5px] text-faint">从上面挑一件，30 秒挂出第一件</p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-3 gap-2">
-                {listed.slice(0, 6).map((g) => (
-                  <Link
-                    key={g.id}
-                    to={`/listing/${g.id}`}
-                    className="rounded-2xl bg-surface p-2 shadow-card active:scale-[0.98]"
-                  >
-                    <div className="flex h-[76px] items-center justify-center rounded-xl bg-studio/60">
-                      <GarmentFlat spec={g.spec} size={46} />
-                    </div>
-                    <div className="mt-1.5 truncate text-[10px] font-medium">{g.name}</div>
-                    <div className="text-[9px] text-faint">
-                      {money(g.resalePrice ?? Math.round(g.price * 0.5))}
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* ---- 长期未售出 ---- */}
-          <div className="mt-5">
-            <SectionTitle
-              title="长期未售出"
-              desc={
-                listed.length
-                  ? '挂牌超过 30 天还没成交，AI 会诊断是图的问题还是价的问题'
-                  : '下面是示例 · 你挂售超过 30 天的衣物会出现在这里'
-              }
-            />
-            <div className="space-y-2">
-              {dormant.map((d) => (
-                <button
-                  key={d.id}
-                  onClick={() => setDormantOpen(d)}
-                  className="flex w-full items-center gap-3 rounded-2xl bg-surface p-2.5 text-left shadow-card active:scale-[0.99]"
-                >
-                  <div className="flex h-14 w-12 shrink-0 items-center justify-center rounded-xl bg-studio/60">
-                    <GarmentFlat spec={d.spec} size={34} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[12px] font-medium">{d.name}</div>
-                    <div className="mt-0.5 flex items-center gap-1 text-[10px] text-faint">
-                      <Clock size={9} /> 已挂 {d.days} 天 · 浏览 {d.views} · 收藏 {d.favorites}
-                    </div>
-                    <div className="mt-1 flex items-center gap-1 text-[10px] text-warn">
-                      <TrendingDown size={9} />
-                      {d.suggestions[0]?.title}
-                    </div>
-                  </div>
-                  <span className="tabular shrink-0 text-[12px] font-semibold">{money(d.price)}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* ---- 我的交易 ---- */}
-          <button
-            onClick={() => navigate('/trades')}
-            className="mt-5 flex w-full items-center gap-3 rounded-2xl bg-surface px-4 py-3.5 text-left shadow-card active:scale-[0.99]"
-          >
-            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-ink/[0.06] text-ink">
-              <Receipt size={16} />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-[12.5px] font-medium">我的交易</div>
-              <div className="mt-0.5 text-[10.5px] text-faint">
-                {activeTrades} 笔进行中 · 查验、发货、打款全链路
-              </div>
-            </div>
-            <ChevronRight size={15} className="shrink-0 text-faint" />
-          </button>
-
-          {newListed > 0 && (
-            <button
-              onClick={() => switchTab('new')}
-              className="mt-2.5 flex w-full items-center justify-center gap-1 text-[10.5px] text-accent"
-            >
-              你已有 {newListed} 件全新转让在售 · 去一手看
-              <ChevronRight size={11} />
-            </button>
-          )}
-        </div>
-      )}
-
-      <div className="mt-5 px-4 text-center text-[9.5px] text-faint">
-        <Store size={10} className="mr-1 inline" />
-        演示数据 · 交易与商品均来自本地 mock
       </div>
 
-      {/* ---- 长期未售出：诊断详情 ---- */}
+      {/* ---- 筛选面板 ---- */}
       <Sheet
-        open={!!dormantOpen}
-        onClose={() => setDormantOpen(null)}
-        title="挂牌诊断"
-        desc={dormantOpen ? `${dormantOpen.name} · 已挂 ${dormantOpen.days} 天` : undefined}
-      >
-        {dormantOpen && (
-          <div className="space-y-3">
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                { t: '浏览', v: String(dormantOpen.views) },
-                { t: '收藏', v: String(dormantOpen.favorites) },
-                {
-                  t: '收藏率',
-                  v: `${((dormantOpen.favorites / Math.max(1, dormantOpen.views)) * 100).toFixed(1)}%`,
-                },
-              ].map((x) => (
-                <div key={x.t} className="rounded-xl bg-paper px-2.5 py-2">
-                  <div className="tabular text-[14px] font-semibold">{x.v}</div>
-                  <div className="text-[9px] text-faint">{x.t}</div>
-                </div>
-              ))}
-            </div>
-
-            {dormantOpen.suggestions.map((s, i) => (
-              <div key={i} className="rounded-2xl border border-line bg-surface p-3.5">
-                <div className="flex items-center gap-2">
-                  <span
-                    className={cn(
-                      'grid h-5 w-5 place-items-center rounded-lg text-[9px] font-medium',
-                      s.kind === 'price'
-                        ? 'bg-warn/15 text-warn'
-                        : s.kind === 'display'
-                          ? 'bg-accent-soft text-accent'
-                          : 'bg-ink/[0.06] text-muted',
-                    )}
-                  >
-                    {s.kind === 'price' ? '¥' : s.kind === 'display' ? '图' : '时'}
-                  </span>
-                  <span className="text-[11.5px] font-medium">{s.title}</span>
-                </div>
-                <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted">{s.detail}</p>
-                {s.suggestedPrice && (
-                  <div className="mt-2 flex items-baseline gap-1.5">
-                    <span className="text-[9.5px] text-faint">现价</span>
-                    <span className="tabular text-[10.5px] text-faint line-through">
-                      {money(dormantOpen.price)}
-                    </span>
-                    <ChevronRight size={10} className="self-center text-faint" />
-                    <span className="tabular text-[13px] font-semibold text-warn">
-                      {money(s.suggestedPrice)}
-                    </span>
-                    <span className="text-[9px] text-faint">建议价</span>
-                  </div>
-                )}
-              </div>
-            ))}
-
-            <div className="flex gap-2 pt-1">
-              <Button
-                variant="outline"
-                size="lg"
-                className="flex-1"
-                onClick={() => {
-                  if (dormantOpen.mine && dormantOpen.garmentId) {
-                    setDormantOpen(null)
-                    navigate(`/listing/${dormantOpen.garmentId}`)
-                  }
-                }}
-                disabled={!dormantOpen.mine}
-              >
-                去改橱窗
-              </Button>
-              <Button size="lg" className="flex-1" disabled={!dormantOpen.mine}>
-                一键改价
-              </Button>
-            </div>
-            {!dormantOpen.mine && (
-              <p className="text-center text-[9.5px] text-faint">
-                这条是演示数据，改价与改橱窗只对自己挂售的衣物开放
-              </p>
-            )}
+        open={filterOpen}
+        onClose={() => setFilterOpen(false)}
+        title="筛选"
+        desc="可以多选，选完立刻生效"
+        footer={
+          <div className="flex gap-2">
+            <button
+              onClick={resetFilters}
+              className="h-11 flex-1 rounded-full bg-ink/[0.055] text-[13px] font-medium text-muted"
+            >
+              重置
+            </button>
+            <button
+              onClick={() => setFilterOpen(false)}
+              className="h-11 flex-[1.6] rounded-full bg-accent text-[13px] font-medium text-white"
+            >
+              看 {results.length} 件
+            </button>
           </div>
-        )}
+        }
+      >
+        <div className="space-y-5 pb-2">
+          <FilterGroup label="材质">
+            {(Object.keys(MATERIAL_LABEL) as MaterialKind[]).map((m) => (
+              <Pick
+                key={m}
+                on={materials.includes(m)}
+                onClick={() => toggle(materials, m, setMaterials)}
+              >
+                {MATERIAL_LABEL[m]}
+              </Pick>
+            ))}
+          </FilterGroup>
+
+          <FilterGroup label="适合季节">
+            {SEASONS.map((s) => (
+              <Pick
+                key={s.key}
+                on={seasons.includes(s.key)}
+                onClick={() => toggle(seasons, s.key, setSeasons)}
+              >
+                {s.label}
+              </Pick>
+            ))}
+          </FilterGroup>
+
+          <FilterGroup label="价格">
+            {BANDS.map((b) => (
+              <Pick
+                key={b.key}
+                on={band === b.key}
+                onClick={() => setBand(band === b.key ? null : b.key)}
+              >
+                ¥{b.label}
+              </Pick>
+            ))}
+          </FilterGroup>
+        </div>
       </Sheet>
     </div>
+  )
+}
+
+/* ------------------------------------------------------------------ */
+
+function FilterChip({ children, onClear }: { children: React.ReactNode; onClear: () => void }) {
+  return (
+    <span className="flex shrink-0 items-center gap-1 rounded-full bg-accent-soft px-2.5 py-1.5 text-[11.5px] text-accent">
+      {children}
+      <button onClick={onClear} aria-label={`取消 ${children}`}>
+        <X size={10} />
+      </button>
+    </span>
+  )
+}
+
+function FilterGroup({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <div className="text-[11.5px] font-medium text-muted">{label}</div>
+      <div className="mt-2 flex flex-wrap gap-1.5">{children}</div>
+    </div>
+  )
+}
+
+function Pick({
+  on,
+  onClick,
+  children,
+}: {
+  on: boolean
+  onClick: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={cn(
+        'flex items-center gap-1 rounded-full border px-3 py-1.5 text-[11.5px] transition-all',
+        on ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-surface text-muted',
+      )}
+    >
+      {on && <Check size={10} />}
+      {children}
+    </button>
   )
 }
 

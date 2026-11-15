@@ -43,6 +43,17 @@ export default function MarketPublish() {
   const garments = useStore((s) => s.garments)
   const updateGarment = useStore((s) => s.updateGarment)
   const addCareEvent = useStore((s) => s.addCareEvent)
+  const addFreeListing = useStore((s) => s.addFreeListing)
+
+  /**
+   * 两条发布路径，共用一个表单：
+   *   ?g=<id>  从衣橱挂一件（带档案、能试穿）
+   *   ?free=1  自由发布（帽子/包/鞋/杂货，无档案）
+   * 走哪条路由集市加号决定，这里只按参数切换必填项。
+   */
+  const freeMode = params.get('free') === '1'
+  const [freeTitle, setFreeTitle] = useState('')
+  const [freeKind, setFreeKind] = useState<'hat' | 'other'>('other')
 
   const [garmentId, setGarmentId] = useState<string | null>(params.get('g'))
   const [draft, setDraft] = useState<MarketDraft>({
@@ -125,6 +136,24 @@ export default function MarketPublish() {
 
   /* ---- 发布 ---- */
   function publish() {
+    // 自由发布：不碰衣橱档案，只往集市的「无档案」那一段塞一条
+    if (freeMode) {
+      addFreeListing({
+        id: uid('f'),
+        title: freeTitle.trim(),
+        price: draft.price,
+        kind: freeKind,
+        glyph: freeKind === 'hat' ? '🧢' : '📦',
+        tone: '#EFEDFE',
+        desc: draft.desc,
+        seller: '我',
+        city: draft.location,
+        wants: 0,
+        at: '刚刚',
+      })
+      setPublished(true)
+      return
+    }
     if (!garment) return
     const now = new Date().toISOString()
     // M2：挂牌同步写后端；payload 存完整 SecondhandItem，列表页 GET 后原样还原
@@ -175,51 +204,51 @@ export default function MarketPublish() {
   }
 
   const check = validateDraft({ ...draft, garmentId: garmentId ?? undefined })
-  const canPublish = check.ok && !!garment
+  const canPublish = freeMode
+    ? freeTitle.trim().length > 0 && draft.price > 0 && draft.location.trim().length > 0
+    : check.ok && !!garment
 
   /* ---- 发布成功 ---- */
-  if (published && garment) {
+  if (published && (garment || freeMode)) {
     return (
       <div className="pb-6">
         <div className="px-4 pt-6">
-          <div className="rounded-3xl bg-gradient-to-br from-[#FFE600] to-[#FFC400] px-5 py-8 text-center text-[#17151F] shadow-float">
-            <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-[#17151F] text-white">
+          <div className="rounded-3xl bg-accent px-5 py-8 text-center text-white shadow-float">
+            <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-white/20">
               <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M20 6 9 17l-5-5" />
               </svg>
             </div>
             <div className="mt-3 text-[18px] font-bold tracking-tight">发布成功</div>
-            <div className="mt-1 text-[11.5px] text-[#17151F]/65">
-              已经挂到商城「二手」，也能在「卖闲置」里管理
+            <div className="mt-1 text-[11.5px] text-white/70">
+              {freeMode ? '已经挂到圈子「集市」的无档案区' : '已经挂到圈子「集市」，带档案可试穿'}
             </div>
             <div className="mt-5 flex items-end justify-center gap-1">
-              <span className="text-[13px] text-[#17151F]/60">¥</span>
+              <span className="text-[13px] text-white/60">¥</span>
               <span className="tabular text-[34px] font-bold leading-none">{draft.price}</span>
             </div>
-            <div className="mt-1 text-[11px] text-[#17151F]/60">{draft.ship} · {draft.location}</div>
+            <div className="mt-1 text-[11px] text-white/60">{draft.ship} · {draft.location}</div>
           </div>
 
           <div className="mt-4 space-y-2">
-            <Button
-              className="w-full"
-              size="lg"
-              onClick={() => navigate('/shop?tab=sell')}
-            >
-              去「卖闲置」管理
+            <Button className="w-full" size="lg" onClick={() => navigate('/circle?tab=market')}>
+              回集市看看
             </Button>
-            <Button
-              variant="outline"
-              className="w-full"
-              size="lg"
-              onClick={() => navigate(`/listing/${garment.id}`)}
-            >
-              查看我的橱窗
-            </Button>
+            {garment && (
+              <Button
+                variant="outline"
+                className="w-full"
+                size="lg"
+                onClick={() => navigate(`/listing/${garment.id}`)}
+              >
+                查看我的橱窗
+              </Button>
+            )}
             <button
-              onClick={() => navigate('/shop?tab=used')}
+              onClick={() => navigate('/circle?tab=market')}
               className="mt-1 w-full py-2 text-center text-[11.5px] text-muted"
             >
-              继续逛二手
+              继续逛集市
             </button>
           </div>
         </div>
@@ -228,7 +257,7 @@ export default function MarketPublish() {
   }
 
   return (
-    <div className="pb-28">
+    <div className="flex min-h-full flex-col pb-0">
       {/* ---- 顶部：X + 发闲置 + 发布 ---- */}
       <header className="sticky top-0 z-20 flex items-center gap-3 bg-paper/90 px-4 pb-3 pt-3 backdrop-blur-xl">
         <button
@@ -238,13 +267,15 @@ export default function MarketPublish() {
         >
           <X size={21} strokeWidth={2} />
         </button>
-        <h1 className="flex-1 text-[17px] font-semibold tracking-tight text-ink">发闲置</h1>
+        <h1 className="flex-1 text-[17px] font-semibold tracking-tight text-ink">
+          {freeMode ? '发闲置' : '挂到橱窗'}
+        </h1>
         <button
           onClick={publish}
           disabled={!canPublish}
           className={cn(
             'shrink-0 rounded-full px-5 py-2 text-[13px] font-semibold transition-all',
-            canPublish ? 'bg-[#FFE600] text-[#17151F] active:scale-95' : 'bg-ink/10 text-faint',
+            canPublish ? 'bg-accent text-white active:scale-95' : 'bg-ink/10 text-faint',
           )}
         >
           发布
@@ -287,8 +318,13 @@ export default function MarketPublish() {
               className="hidden"
             />
 
-            {/* 选好的衣物缩略 */}
-            {garment ? (
+            {/* 从衣橱挂：显示已选衣物；自由发布：显示品类占位 */}
+            {freeMode ? (
+              <div className="flex h-[104px] w-[104px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl bg-accent-soft p-2">
+                <span className="text-[26px]">{freeKind === 'hat' ? '🧢' : '📦'}</span>
+                <span className="text-[9px] text-accent">无档案 · 不可试穿</span>
+              </div>
+            ) : garment ? (
               <button
                 onClick={() => setPickerOpen(true)}
                 className="flex h-[104px] w-[104px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl bg-studio/70 p-2"
@@ -313,6 +349,32 @@ export default function MarketPublish() {
             )}
           </div>
 
+          {/* 自由发布：标题和归类要自己填，没有档案可以带入 */}
+          {freeMode && (
+            <div className="mt-3 space-y-2">
+              <input
+                value={freeTitle}
+                onChange={(e) => setFreeTitle(e.target.value)}
+                placeholder="标题：写清是什么，比如 Nike 棒球帽 藏青"
+                className="h-11 w-full rounded-xl bg-paper px-3 text-[13px] outline-none placeholder:text-faint"
+              />
+              <div className="flex gap-1.5">
+                {([['hat', '帽子'], ['other', '其他']] as const).map(([k, label]) => (
+                  <button
+                    key={k}
+                    onClick={() => setFreeKind(k)}
+                    className={cn(
+                      'rounded-full px-3 py-1.5 text-[11.5px] transition-all',
+                      freeKind === k ? 'bg-accent text-white' : 'bg-ink/[0.055] text-muted',
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* 描述输入框 */}
           <textarea
             value={draft.desc}
@@ -330,7 +392,7 @@ export default function MarketPublish() {
             <button
               onClick={handleAiWrite}
               disabled={aiBusy}
-              className="flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-[#3B7DD8]"
+              className="flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-accent"
             >
               {aiBusy ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
               AI 帮写 &gt;
@@ -345,7 +407,7 @@ export default function MarketPublish() {
             <div className="flex w-full items-center gap-3 px-4 py-3.5">
               <span className="w-16 shrink-0 text-[13.5px] font-medium text-ink">价格</span>
               <span className="flex flex-1 items-center justify-end gap-1">
-                <span className="text-[14px] font-semibold text-[#FF6A00]">¥</span>
+                <span className="text-[14px] font-semibold text-accent">¥</span>
                 <input
                   ref={editRef}
                   type="number"
@@ -357,7 +419,7 @@ export default function MarketPublish() {
                     setDraft((d) => ({ ...d, price: Math.max(0, Number(e.target.value)) }))
                   }
                   onKeyDown={(e) => e.key === 'Enter' && setEditing(null)}
-                  className="tabular w-24 bg-transparent text-right text-[15px] font-semibold text-[#FF6A00] outline-none placeholder:text-faint"
+                  className="tabular w-24 bg-transparent text-right text-[15px] font-semibold text-accent outline-none placeholder:text-faint"
                 />
               </span>
               <button
@@ -375,7 +437,7 @@ export default function MarketPublish() {
               <span className="w-16 shrink-0 text-[13.5px] font-medium text-ink">价格</span>
               <span className="flex-1 text-right">
                 {draft.price > 0 ? (
-                  <span className="tabular text-[15px] font-semibold text-[#FF6A00]">
+                  <span className="tabular text-[15px] font-semibold text-accent">
                     ¥{draft.price.toFixed(2)}
                   </span>
                 ) : (
@@ -481,7 +543,22 @@ export default function MarketPublish() {
         </div>
 
         {/* ---- 校验提示 ---- */}
-        {!canPublish && check.reasons.length > 0 && (
+        {!canPublish && (freeMode ? (
+          <div className="rounded-2xl bg-warn/[0.07] px-4 py-3">
+            <div className="text-[11px] font-medium text-warn">还差这几步</div>
+            <ul className="mt-1.5 space-y-1">
+              {!freeTitle.trim() && (
+                <li className="text-[10.5px] leading-relaxed text-warn/85">· 写个标题</li>
+              )}
+              {!(draft.price > 0) && (
+                <li className="text-[10.5px] leading-relaxed text-warn/85">· 填写价格</li>
+              )}
+              {!draft.location.trim() && (
+                <li className="text-[10.5px] leading-relaxed text-warn/85">· 选择所在位置</li>
+              )}
+            </ul>
+          </div>
+        ) : check.reasons.length > 0 && (
           <div className="rounded-2xl bg-warn/[0.07] px-4 py-3">
             <div className="text-[11px] font-medium text-warn">还差这几步</div>
             <ul className="mt-1.5 space-y-1">
@@ -497,7 +574,7 @@ export default function MarketPublish() {
               ))}
             </ul>
           </div>
-        )}
+        ))}
 
         {/* ---- 费用说明 ---- */}
         <div className="rounded-2xl bg-paper px-4 py-3 text-[10.5px] leading-relaxed text-muted">
@@ -507,7 +584,7 @@ export default function MarketPublish() {
       </div>
 
       {/* ---- 底部操作栏 ---- */}
-      <div className="fixed inset-x-0 bottom-0 z-30 mx-auto max-w-[440px] border-t border-line/70 bg-surface/95 px-4 pb-[max(env(safe-area-inset-bottom),12px)] pt-3 backdrop-blur-xl">
+      <div className="sticky bottom-0 z-30 mt-auto border-t border-line/70 bg-surface/95 px-4 pb-[max(env(safe-area-inset-bottom),12px)] pt-3 backdrop-blur-xl">
         <Button size="lg" className="w-full" disabled={!canPublish} onClick={publish}>
           {canPublish ? `发布 · ${money(draft.price)}` : '填写完整后即可发布'}
         </Button>
@@ -554,7 +631,7 @@ export default function MarketPublish() {
                     {g.issues.length > 0 && <Badge tone="warn">{g.issues.length} 处瑕疵</Badge>}
                   </div>
                 </div>
-                <span className="tabular shrink-0 text-[12px] font-semibold text-[#FF6A00]">
+                <span className="tabular shrink-0 text-[12px] font-semibold text-accent">
                   {money(Math.round(g.price * 0.5))}
                 </span>
               </button>

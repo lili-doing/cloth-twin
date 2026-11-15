@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   BadgeCheck,
@@ -12,8 +12,11 @@ import {
   Package,
   Pencil,
   RotateCcw,
+  Send,
   Share2,
   ShieldCheck,
+  ShoppingBag,
+  ShoppingCart,
   Sparkles,
   Truck,
   Undo2,
@@ -23,10 +26,9 @@ import { CoverPicker } from '../components/CoverPicker'
 import { GarmentFlat } from '../components/GarmentFlat'
 import { TwinCanvas } from '../components/TwinCanvas'
 import { Badge, Button, Card, Empty, Sheet } from '../components/ui'
-import { resale } from '../lib/api'
-import { remote, remoteEnabled } from '../lib/remote'
 import { CATALOG } from '../data/catalog'
 import { CONDITION_LABEL, SECONDHAND, conditionFromScore } from '../data/secondhand'
+import type { FreeListing } from '../data/freeListings'
 import {
   CATEGORY_LABEL,
   DISPLAY_VIEW_LABEL,
@@ -72,8 +74,10 @@ const DEFAULT_VIEWS: DisplayView[] = ['flat', 'onbody', 'detail']
 function resolveShowcase(id: string | undefined, garments: Garment[]): Showcase | null {
   if (!id) return null
 
-  // 1) 我自己挂售的
-  const mine = garments.find((g) => g.id === id)
+  // 1) 我自己挂售的。
+  //    必须同时满足「在衣橱里」和「正在挂售」——买回来的衣服 id 会进衣橱，
+  //    但它不是我的橱窗，点进来还得看到集市那一套买卖界面。
+  const mine = garments.find((g) => g.id === id && g.listedForResale)
   if (mine) {
     return {
       kind: 'mine',
@@ -142,35 +146,108 @@ function resolveShowcase(id: string | undefined, garments: Garment[]): Showcase 
 
 /* ------------------------------------------------------------------ */
 
+/**
+ * 自由发布的闲置详情。
+ *
+ * 这类商品没有 spec，走不了 3D 橱窗那套展示，所以单独一页：
+ * 一张占位大图 + 标题价格描述 + 一句「没有档案、不能试穿」的实话。
+ * 不做假 3D，也不假装能试穿——那才是骗人。
+ */
+function FreeListingDetail({ item }: { item: FreeListing }) {
+  const navigate = useNavigate()
+  const [chatOpen, setChatOpen] = useState(false)
+
+  const target: BuyTarget = {
+    id: item.id,
+    name: item.title,
+    brand: '',
+    price: item.price,
+    glyph: item.glyph,
+    tone: item.tone,
+    tryable: false,
+    seller: item.seller,
+    city: item.city,
+  }
+
+  return (
+    <div className="flex min-h-full flex-col pb-0">
+      <div className="flex items-center gap-3 px-4 pt-3">
+        <button
+          onClick={() => navigate('/circle?tab=market')}
+          className="grid h-9 w-9 place-items-center rounded-full bg-surface text-ink shadow-card"
+          aria-label="返回集市"
+        >
+          <ArrowLeft size={18} />
+        </button>
+        <span className="text-[13px] font-medium">闲置详情</span>
+      </div>
+
+      <div
+        className="mx-4 mt-3 flex aspect-[4/3] items-center justify-center rounded-3xl"
+        style={{ background: item.tone }}
+      >
+        <span className="text-[84px]" style={{ filter: 'saturate(0.9)' }}>
+          {item.glyph}
+        </span>
+      </div>
+
+      <div className="px-4 pt-4">
+        <div className="flex items-baseline gap-2">
+          <span className="tabular text-[24px] font-semibold text-accent">{money(item.price)}</span>
+          {item.originalPrice && (
+            <span className="tabular text-[12px] text-faint line-through">
+              {money(item.originalPrice)}
+            </span>
+          )}
+        </div>
+        <h1 className="mt-1.5 text-[16px] font-semibold leading-snug">{item.title}</h1>
+        <div className="mt-1.5 flex items-center gap-1.5 text-[10.5px] text-faint">
+          <span>{item.seller}</span>
+          <span>·</span>
+          <span>{item.city}</span>
+          <span>·</span>
+          <span>{item.wants} 人想要</span>
+        </div>
+
+        <div className="mt-4 rounded-2xl bg-surface p-4 shadow-card">
+          <p className="text-[12px] leading-relaxed text-muted">{item.desc}</p>
+        </div>
+
+        <div className="mt-3 rounded-2xl bg-ink/[0.04] px-3.5 py-2.5">
+          <p className="text-[10.5px] leading-relaxed text-faint">
+            这件是自由发布的闲置，没有数字档案，也不能试穿。买之前想确认细节，点左下角跟卖家聊两句。
+          </p>
+        </div>
+      </div>
+
+      <div className="sticky bottom-0 z-30 mt-auto border-t border-line/70 bg-surface/95 px-4 pb-[max(env(safe-area-inset-bottom),12px)] pt-3 backdrop-blur-xl">
+        <MarketActionBar target={target} onChat={() => setChatOpen(true)} />
+      </div>
+
+      <SellerChatSheet open={chatOpen} onClose={() => setChatOpen(false)} target={target} />
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------------ */
+
 export default function Listing() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
   const garments = useStore((s) => s.garments)
+  const freeListings = useStore((s) => s.freeListings)
   const body = useStore((s) => s.body)
   const updateGarment = useStore((s) => s.updateGarment)
 
   const item = useMemo(() => resolveShowcase(id, garments), [id, garments])
+  /** 自由发布的闲置没有档案，走单独一页 */
+  const freeItem = freeListings.find((f) => f.id === id) ?? null
   const [view, setView] = useState<DisplayView | null>(null)
   const [editing, setEditing] = useState(false)
-  const [liked, setLiked] = useState(false)
-  const [wantOpen, setWantOpen] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
+  const [chatOpen, setChatOpen] = useState(false)
 
-  /** 闲鱼的「我想要」：发起购买意向 → 生成交易单 → 去我的交易跟进。
-   *  后端已提供 /api/resale/trades，Trades 页也有服务端台账；
-   *  本地演示（VITE_USE_API=false）时不发请求，但仍给出明确反馈。 */
-  async function submitWant() {
-    if (!item || submitting) return
-    setSubmitting(true)
-    if (remoteEnabled) {
-      await remote(() =>
-        resale.createTrade({ listingId: item.id, title: item.name, price: item.price }),
-      )
-    }
-    setSubmitting(false)
-    setWantOpen(false)
-    navigate('/trades', { state: { wanted: item.name, remote: remoteEnabled } })
-  }
+  if (freeItem) return <FreeListingDetail item={freeItem} />
 
   if (!item) {
     return (
@@ -187,13 +264,39 @@ export default function Listing() {
   const active = view ?? item.cover
   const isOwner = item.kind === 'mine'
 
+  /** 集市/商城的商品都走同一套底栏，只是「我的橱窗」不卖给自己 */
+  const buyTarget: BuyTarget = {
+    id: item.id,
+    name: item.name,
+    brand: item.brand,
+    price: item.price,
+    spec: item.spec,
+    tryable: item.kind !== 'brand',
+    seller: item.seller ?? '品牌官方旗舰店',
+    city: item.city,
+  }
+
+  /**
+   * 返回上一级。
+   *
+   * 正常情况下走浏览器历史——集市那一栏已经写进 URL 了，退回去还是集市。
+   * 但直接粘链接进来时 history 里没有上一页，navigate(-1) 会把人甩出应用，
+   * 所以按商品来源给一个确定的上一级：一手回商城，二手回集市。
+   */
+  const parentPath = item.kind === 'brand' ? '/shop' : '/circle?tab=market'
+  const goBack = () => {
+    if (location.key !== 'default') navigate(-1)
+    else navigate(parentPath)
+  }
+
   return (
-    <div className="pb-24">
+    <div className="flex min-h-full flex-col pb-0">
       {/* ---- 顶部悬浮操作 ---- */}
       <div className="pointer-events-none sticky top-0 z-20 flex items-center justify-between px-4 pt-4">
         <button
-          onClick={() => navigate(-1)}
+          onClick={goBack}
           className="pointer-events-auto grid h-9 w-9 place-items-center rounded-full bg-white/85 text-ink shadow-card backdrop-blur-md"
+          aria-label="返回"
         >
           <ArrowLeft size={17} />
         </button>
@@ -425,7 +528,7 @@ export default function Listing() {
       </div>
 
       {/* ---- 底部操作栏 ---- */}
-      <div className="fixed inset-x-0 bottom-0 z-30 mx-auto max-w-[440px] border-t border-line/70 bg-surface/95 px-4 pb-[max(env(safe-area-inset-bottom),12px)] pt-3 backdrop-blur-xl">
+      <div className="sticky bottom-0 z-30 mt-auto border-t border-line/70 bg-surface/95 px-4 pb-[max(env(safe-area-inset-bottom),12px)] pt-3 backdrop-blur-xl">
         {isOwner ? (
           <div className="flex gap-2">
             <Button
@@ -447,68 +550,11 @@ export default function Listing() {
             </Button>
           </div>
         ) : (
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setLiked((v) => !v)}
-              className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-ink/[0.055]"
-            >
-              <Heart size={18} className={liked ? 'fill-danger text-danger' : 'text-muted'} />
-            </button>
-            <button
-              onClick={() => setWantOpen(true)}
-              className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-ink/[0.055] active:scale-95"
-              aria-label="联系卖家"
-            >
-              <MessageCircle size={18} className="text-muted" />
-            </button>
-            <Button size="lg" className="flex-1" onClick={() => setWantOpen(true)}>
-              我想要
-            </Button>
-          </div>
+          <MarketActionBar target={buyTarget} onChat={() => setChatOpen(true)} />
         )}
       </div>
 
-      {/* ---- 「我想要」确认 ---- */}
-      <Sheet
-        open={wantOpen}
-        onClose={() => setWantOpen(false)}
-        title="确认想要这件"
-        desc="发给卖家，成交进度在「我的交易」里跟进"
-      >
-        <div className="space-y-3">
-          <div className="flex items-center gap-3 rounded-2xl bg-paper p-3">
-            <div className="grid h-14 w-12 shrink-0 place-items-center rounded-xl bg-surface">
-              <GarmentFlat spec={item.spec} size={34} />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[12.5px] font-medium">{item.name}</div>
-              <div className="mt-0.5 truncate text-[10.5px] text-faint">
-                {item.brand} · {item.size} 码 · {item.seller ?? '个人卖家'}
-              </div>
-              <div className="tabular mt-1 text-[14px] font-semibold text-[#FF6A00]">
-                {money(item.price)}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-start gap-2 rounded-2xl bg-mint-soft/70 px-3.5 py-3">
-            <ShieldCheck size={13} className="mt-0.5 shrink-0 text-mint" />
-            <p className="text-[10.5px] leading-relaxed text-mint/90">
-              和闲鱼一样：先确认意向，付款由平台托管；卖家发货、平台查验、
-              你确认收货后才打款。任一环节不通过，钱原路退回。
-            </p>
-          </div>
-
-          <Button size="lg" className="w-full" disabled={submitting} onClick={submitWant}>
-            {submitting ? '正在提交…' : '确认想要 · 去我的交易'}
-          </Button>
-          <p className="text-center text-[9.5px] leading-relaxed text-faint">
-            {remoteEnabled
-              ? '意向会写入后端交易台账，可在「我的交易」查看'
-              : '当前为本地演示，不会上传数据；开启后端后交易台账自动可用'}
-          </p>
-        </div>
-      </Sheet>
+      <SellerChatSheet open={chatOpen} onClose={() => setChatOpen(false)} target={buyTarget} />
 
       {/* ---- 编辑展示 ---- */}
       {item.garment && (
@@ -524,6 +570,176 @@ export default function Listing() {
         />
       )}
     </div>
+  )
+}
+
+/* ------------------------------------------------------------------ */
+/* 集市商品的通用操作栏：左下收藏 / 聊天，右下加购 / 购买                */
+/* ------------------------------------------------------------------ */
+
+/** 一件能买的东西。有档案的带 spec，杂货只有占位图 */
+interface BuyTarget {
+  id: string
+  name: string
+  brand: string
+  price: number
+  spec?: GarmentSpec
+  glyph?: string
+  tone?: string
+  tryable: boolean
+  seller: string
+  city?: string
+}
+
+/**
+ * 电商式底栏。
+ *
+ * 和闲鱼不一样：闲鱼只有「我想要」，谈价、改价、约面交全靠聊天；
+ * 这里衣服带档案、平台托管，所以能直接加购和下单——聊天退到左下角，
+ * 只用来问细节（尺码偏不偏、有没有瑕疵），不再承担交易。
+ */
+function MarketActionBar({ target, onChat }: { target: BuyTarget; onChat: () => void }) {
+  const navigate = useNavigate()
+  const addToCart = useStore((s) => s.addToCart)
+  const [liked, setLiked] = useState(false)
+  const [added, setAdded] = useState(false)
+
+  function add() {
+    addToCart({
+      id: target.id,
+      name: target.name,
+      brand: target.brand,
+      price: target.price,
+      spec: target.spec,
+      glyph: target.glyph,
+      tone: target.tone,
+      tryable: target.tryable,
+    })
+    setAdded(true)
+    window.setTimeout(() => setAdded(false), 1500)
+  }
+
+  return (
+    <div className="flex items-center gap-2">
+      <button
+        onClick={() => setLiked((v) => !v)}
+        aria-label="收藏"
+        className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-ink/[0.055] active:scale-95"
+      >
+        <Heart size={17} className={liked ? 'fill-danger text-danger' : 'text-muted'} />
+      </button>
+      <button
+        onClick={onChat}
+        aria-label="和卖家聊天"
+        className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-ink/[0.055] active:scale-95"
+      >
+        <MessageCircle size={17} className="text-muted" />
+      </button>
+
+      <button
+        onClick={add}
+        className={cn(
+          'flex h-11 flex-1 items-center justify-center gap-1 rounded-full border text-[12.5px] font-medium transition-colors active:scale-[0.98]',
+          added
+            ? 'border-mint bg-mint-soft text-mint'
+            : 'border-accent/40 bg-accent-soft text-accent',
+        )}
+      >
+        {added ? (
+          <>
+            <Check size={13} /> 已加入
+          </>
+        ) : (
+          <>
+            <ShoppingCart size={13} /> 加购物车
+          </>
+        )}
+      </button>
+
+      <button
+        onClick={() => navigate(`/checkout?buy=${target.id}`)}
+        className="flex h-11 flex-1 items-center justify-center gap-1 rounded-full bg-accent text-[12.5px] font-medium text-white active:scale-[0.98]"
+      >
+        <ShoppingBag size={13} /> 立即购买
+      </button>
+    </div>
+  )
+}
+
+/** 和卖家聊两句。真实项目里接 IM，这里只做最小闭环：能发、有回 */
+function SellerChatSheet({
+  open,
+  onClose,
+  target,
+}: {
+  open: boolean
+  onClose: () => void
+  target: BuyTarget
+}) {
+  const [msgs, setMsgs] = useState<{ me: boolean; text: string }[]>([
+    { me: false, text: `你好，${target.name} 还在的，有什么想问的直接说。` },
+  ])
+  const [typed, setTyped] = useState('')
+
+  function send() {
+    const t = typed.trim()
+    if (!t) return
+    setTyped('')
+    setMsgs((prev) => [...prev, { me: true, text: t }])
+    window.setTimeout(() => {
+      setMsgs((prev) => [
+        ...prev,
+        {
+          me: false,
+          text: target.tryable
+            ? '尺码表在商品页里，拿不准的话你先点「试穿+」上身看看，比问我准。'
+            : '这件没有数字档案，我拍几张细节图发你吧。',
+        },
+      ])
+    }, 700)
+  }
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={target.seller}
+      desc={`${target.city ?? '本校'} · 正在聊「${target.name}」`}
+    >
+      <div>
+        <div className="no-scrollbar max-h-[44vh] space-y-2.5 overflow-y-auto pb-1">
+          {msgs.map((m, i) => (
+            <div key={i} className={cn('flex', m.me ? 'justify-end' : 'justify-start')}>
+              <div
+                className={cn(
+                  'max-w-[76%] rounded-2xl px-3.5 py-2 text-[12px] leading-relaxed',
+                  m.me ? 'rounded-br-md bg-ink text-white' : 'rounded-bl-md bg-studio text-ink/88',
+                )}
+              >
+                {m.text}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-3 flex gap-2">
+          <input
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && send()}
+            placeholder="问问尺码、瑕疵、能不能面交…"
+            className="h-11 flex-1 rounded-full border border-line bg-paper px-4 text-[12.5px] outline-none placeholder:text-faint focus:border-accent/50"
+          />
+          <button
+            onClick={send}
+            aria-label="发送"
+            className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-ink text-white active:scale-95"
+          >
+            <Send size={16} />
+          </button>
+        </div>
+      </div>
+    </Sheet>
   )
 }
 

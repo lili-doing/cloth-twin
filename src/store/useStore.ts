@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from 'zustand/middleware'
 import { idbStorage } from '../lib/db'
 import { uid } from '../lib/utils'
 import { DEFAULT_BODY, seedAgents, seedGarments, seedOrders, seedOutfits } from '../data/seed'
+import { FREE_LISTINGS, type FreeListing } from '../data/freeListings'
 import { BASE_BOTTOM_ID, BASE_TOP_ID } from '../three/basewear'
 import type {
   Agent,
@@ -10,6 +11,7 @@ import type {
   CareEvent,
   Garment,
   GarmentIssue,
+  GarmentSpec,
   Order,
   OrderStatus,
   Outfit,
@@ -17,6 +19,34 @@ import type {
 } from '../types'
 
 const FLOW: OrderStatus[] = ['pending', 'accepted', 'picked', 'processing', 'ready', 'delivering', 'done']
+
+/** 购物车里的一件商品。有档案的带 spec，没档案的只有占位图形 */
+export interface CartItem {
+  id: string
+  name: string
+  brand: string
+  price: number
+  qty: number
+  spec?: GarmentSpec
+  glyph?: string
+  tone?: string
+  /** 有档案才能试穿，结算页要据此显示 */
+  tryable: boolean
+}
+
+export interface Address {
+  name: string
+  phone: string
+  region: string
+  detail: string
+}
+
+const DEFAULT_ADDRESS: Address = {
+  name: '张君涵',
+  phone: '138****6021',
+  region: '河南省 郑州市 中原区',
+  detail: '莲花街 100 号 河南工业大学 嵩山路校区 6 号楼 302',
+}
 
 /**
  * 默认穿在身上的是基础贴身服饰（白短袖/白背心 + 黑短裤）。
@@ -43,6 +73,14 @@ interface AppState {
   outfits: Outfit[]
   tryOnIds: string[]
   activeAgentId: string
+  /** 集市里自由发布的闲置（没有档案、不能试穿的那些） */
+  freeListings: FreeListing[]
+  /** 购物车 */
+  cart: CartItem[]
+  /** 收货地址，结算时确认 */
+  address: Address
+  /** 集市里「试穿+」勾选中的商品 id，进试穿页时带过去 */
+  marketPick: string[]
 
   setReady: (v: boolean) => void
   updateBody: (patch: Partial<BodyParams>) => void
@@ -63,6 +101,17 @@ interface AppState {
   setActiveAgent: (id: string) => void
 
   addOutfit: (o: Outfit) => void
+  addFreeListing: (f: FreeListing) => void
+
+  addToCart: (item: Omit<CartItem, 'qty'>, qty?: number) => void
+  removeFromCart: (id: string) => void
+  setCartQty: (id: string, qty: number) => void
+  clearCart: () => void
+  setAddress: (a: Address) => void
+
+  setMarketPick: (ids: string[]) => void
+  toggleMarketPick: (id: string) => void
+
   resetAll: () => void
 }
 
@@ -80,6 +129,10 @@ export const useStore = create<AppState>()(
       outfits: seedOutfits(),
       tryOnIds: BASE_WORN,
       activeAgentId: 'a_lin',
+      freeListings: FREE_LISTINGS,
+      cart: [],
+      address: DEFAULT_ADDRESS,
+      marketPick: [],
 
       setReady: (v) => set({ ready: v }),
       updateBody: (patch) => set((s) => ({ body: { ...s.body, ...patch } })),
@@ -213,6 +266,37 @@ export const useStore = create<AppState>()(
       setActiveAgent: (id) => set({ activeAgentId: id }),
       addOutfit: (o) => set((s) => ({ outfits: [o, ...s.outfits] })),
 
+      addFreeListing: (f) => set((s) => ({ freeListings: [f, ...s.freeListings] })),
+
+      addToCart: (item, qty = 1) =>
+        set((s) => {
+          const hit = s.cart.find((c) => c.id === item.id)
+          if (hit) {
+            return {
+              cart: s.cart.map((c) => (c.id === item.id ? { ...c, qty: c.qty + qty } : c)),
+            }
+          }
+          return { cart: [{ ...item, qty }, ...s.cart] }
+        }),
+      removeFromCart: (id) => set((s) => ({ cart: s.cart.filter((c) => c.id !== id) })),
+      setCartQty: (id, qty) =>
+        set((s) => ({
+          cart:
+            qty <= 0
+              ? s.cart.filter((c) => c.id !== id)
+              : s.cart.map((c) => (c.id === id ? { ...c, qty } : c)),
+        })),
+      clearCart: () => set({ cart: [] }),
+      setAddress: (a) => set({ address: a }),
+
+      setMarketPick: (ids) => set({ marketPick: ids }),
+      toggleMarketPick: (id) =>
+        set((s) => ({
+          marketPick: s.marketPick.includes(id)
+            ? s.marketPick.filter((x) => x !== id)
+            : [...s.marketPick, id],
+        })),
+
       resetAll: () =>
         set({
           body: DEFAULT_BODY,
@@ -222,16 +306,21 @@ export const useStore = create<AppState>()(
           outfits: seedOutfits(),
           tryOnIds: BASE_WORN,
           activeAgentId: 'a_lin',
+          freeListings: FREE_LISTINGS,
+          cart: [],
+          address: DEFAULT_ADDRESS,
+          marketPick: [],
         }),
     }),
     {
       name: 'clothtwin-v1',
-      version: 5,
+      version: 6,
       storage: createJSONStorage(() => idbStorage),
       // v2：新增连衣裙/外套品类，把对应种子衣物合并进已有档案（按 id 查重）
       // v3：引入分层渲染，基础贴身服饰成为可穿脱的衣橱条目，老档案补上
       // v4：新增毛衣品类与男女装种子库（风衣/冲锋衣/西装等），按 id 查重合并
       // v5：种子衣物补充写实封面照，仅在该衣物还没有照片时回填
+      // v6：预置两件挂售中的衣物，让「我的橱窗」一打开就不是空的
       migrate: (persisted, version) => {
         if (!persisted || typeof persisted !== 'object') return persisted
         let next = persisted as Partial<Pick<AppState, 'garments' | 'tryOnIds'>>
@@ -261,6 +350,22 @@ export const useStore = create<AppState>()(
             ),
           }
         }
+        if (version < 6) {
+          // 只补「还没挂过」的两件：用户自己下架过的不该被强行重新上架
+          const listed = new Map(
+            seedGarments()
+              .filter((g) => g.listedForResale)
+              .map((g) => [g.id, g.resalePrice]),
+          )
+          next = {
+            ...next,
+            garments: (next.garments ?? []).map((g) =>
+              listed.has(g.id) && g.resalePrice === undefined
+                ? { ...g, listedForResale: true, resalePrice: listed.get(g.id) }
+                : g,
+            ),
+          }
+        }
         return next
       },
       partialize: (s) => ({
@@ -271,6 +376,11 @@ export const useStore = create<AppState>()(
         outfits: s.outfits,
         tryOnIds: s.tryOnIds,
         activeAgentId: s.activeAgentId,
+        // 集市里自由发布的闲置，不存的话刷新就没了
+        freeListings: s.freeListings,
+        // 购物车和地址要留住，刷新后还能接着结算
+        cart: s.cart,
+        address: s.address,
       }),
       onRehydrateStorage: () => (state) => {
         state?.setReady(true)

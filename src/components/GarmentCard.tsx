@@ -10,12 +10,18 @@ export function GarmentCard({
   active = false,
   onClick,
   footer,
+  onResell,
 }: {
   garment: Garment
   compact?: boolean
   active?: boolean
   onClick?: () => void
   footer?: React.ReactNode
+  /**
+   * 一键挂橱窗。放在卡片外层而不是卡片内部，是为了避免
+   * button 嵌在 a 里——那样点「挂」会连带触发跳详情。
+   */
+  onResell?: () => void
 }) {
   const body = (
     <>
@@ -68,14 +74,37 @@ export function GarmentCard({
 
   if (onClick) {
     return (
-      <button onClick={onClick} className={cls}>
-        {body}
-      </button>
+      <div className="relative">
+        <button onClick={onClick} className={cls}>
+          {body}
+        </button>
+        {onResell && <ResellButton onClick={onResell} />}
+      </div>
     )
   }
   return (
-    <Link to={`/wardrobe/${garment.id}`} className={cls}>
-      {body}
-    </Link>
+    <div className="relative">
+      <Link to={`/wardrobe/${garment.id}`} className={cls}>
+        {body}
+      </Link>
+      {onResell && <ResellButton onClick={onResell} />}
+    </div>
+  )
+}
+
+/** 衣橱卡片左上角的一键挂售，跟右上角的健康环分开，不打架 */
+function ResellButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      onClick={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        onClick()
+      }}
+      className="absolute left-2 top-2 z-10 rounded-full bg-accent px-2 py-[3px] text-[9px] font-medium text-white backdrop-blur active:scale-95"
+      aria-label="挂到橱窗"
+    >
+      挂
+    </button>
   )
 }
