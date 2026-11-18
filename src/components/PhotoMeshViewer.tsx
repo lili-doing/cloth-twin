@@ -27,7 +27,12 @@ export function PhotoMeshViewer({
 
   useEffect(() => {
     const host = hostRef.current
-    if (!host || !photoUrl) return
+    if (!host) return
+    if (!photoUrl) {
+      setStatus('error')
+      setErrorMsg('这件衣物没有照片，无法生成伪 3D')
+      return
+    }
 
     const scene = new THREE.Scene()
     scene.background = null
@@ -200,8 +205,12 @@ export function PhotoMeshViewer({
 async function loadImageToCanvas(url: string): Promise<HTMLCanvasElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
-    img.crossOrigin = 'anonymous'
+    // dataURL 不受 CORS 限制，设 crossOrigin 反而可能导致 Chrome 不触发 onload
+    if (!url.startsWith('data:')) img.crossOrigin = 'anonymous'
+    let settled = false
     img.onload = () => {
+      if (settled) return
+      settled = true
       const c = document.createElement('canvas')
       c.width = img.naturalWidth
       c.height = img.naturalHeight
@@ -209,8 +218,19 @@ async function loadImageToCanvas(url: string): Promise<HTMLCanvasElement> {
       ctx.drawImage(img, 0, 0)
       resolve(c)
     }
-    img.onerror = () => reject(new Error('图片加载失败'))
+    img.onerror = () => {
+      if (settled) return
+      settled = true
+      reject(new Error('图片加载失败'))
+    }
     img.src = url
+    // 超时兜底：某些情况下 onload/onerror 都不触发（如超长 dataURL）
+    setTimeout(() => {
+      if (!settled) {
+        settled = true
+        reject(new Error('图片加载超时'))
+      }
+    }, 10000)
   })
 }
 

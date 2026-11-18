@@ -6,6 +6,7 @@ import { TwinCanvas } from '../components/TwinCanvas'
 import { ReconstructReport, specFromReconstruction } from '../components/ReconstructReport'
 import { Badge, Button, Card, Field, SectionTitle, Slider, inputCls } from '../components/ui'
 import { fileToCompressedDataUrl } from '../lib/image'
+import { isGarmentPersisted } from '../lib/db'
 import { reconstructGarmentFromPhotos } from '../services/reconstruct'
 import type { GarmentReconstruction, PhotoKind } from '../services/reconstruct'
 import { glbUrlOf, submitHunyuanTo3D, waitHunyuanJob, type HunyuanStatus } from '../services/hunyuan3d'
@@ -69,6 +70,8 @@ export default function GarmentNew() {
   const [aiPanelOpen, setAiPanelOpen] = useState(false)
   const [photoMeshEnabled, setPhotoMeshEnabled] = useState(true)
   const [photoMeshThickness] = useState(3)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const [meta, setMeta] = useState({
     name: '',
     brand: '',
@@ -187,7 +190,10 @@ export default function GarmentNew() {
 
   const canNext = step === 1 ? true : step === 2 ? true : meta.name.trim().length > 0
 
-  function save() {
+  async function save() {
+    if (saving) return
+    setSaveError(null)
+    setSaving(true)
     // 路径 B：把平铺照 URL 写进 spec，试穿管线会用它替换程序化贴图
     const enrichedSpec: typeof spec = {
       ...spec,
@@ -223,17 +229,25 @@ export default function GarmentNew() {
       archived: true,
       modelUrl: aiGlbUrl ?? undefined,
       // 展示模型优先级：AI GLB > 纯代码伪 3D > 参数化
-      displayModel: aiGlbUrl
-        ? 'aiGlb'
-        : photoMeshEnabled
-          ? 'photoMesh'
-          : 'parametric',
-      photoMeshPhotos: photoMeshEnabled
-        ? { front: photo!, back: backPhoto ?? null }
-        : undefined,
+      // 没有照片就不能标 photoMesh，否则详情页会一直卡在"正在抠图"
+      displayModel: aiGlbUrl ? 'aiGlb' : photoMeshEnabled && photo ? 'photoMesh' : 'parametric',
+      photoMeshPhotos:
+        photoMeshEnabled && photo ? { front: photo, back: backPhoto ?? null } : undefined,
     }
     addGarment(garment)
-    navigate(`/wardrobe/${garment.id}`)
+
+    // 等 IndexedDB 真正写进去再跳转，写失败就回滚并提示，避免"建完一刷新就没了"
+    try {
+      const persisted = await isGarmentPersisted(garment.id)
+      if (!persisted) {
+        useStore.getState().removeGarment(garment.id)
+        setSaveError('档案没能写入本地存储（可能空间不足或被浏览器拦截），请重试')
+        return
+      }
+      navigate(`/wardrobe/${garment.id}`)
+    } finally {
+      setSaving(false)
+    }
   }
 
   const fitLabel = useMemo(() => {
@@ -811,6 +825,12 @@ export default function GarmentNew() {
           </div>
         )}
 
+        {saveError && (
+          <div className="mt-4 rounded-xl bg-danger/10 px-4 py-3 text-[11.5px] leading-relaxed text-danger">
+            {saveError}
+          </div>
+        )}
+
         <div className="mt-8 flex items-center justify-between">
           <Button
             variant="ghost"
@@ -823,8 +843,12 @@ export default function GarmentNew() {
               下一步
             </Button>
           ) : (
-            <Button onClick={save} disabled={!canNext} icon={<Check size={15} />}>
-              生成孪生档案
+            <Button
+              onClick={save}
+              disabled={!canNext || saving}
+              icon={saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+            >
+              {saving ? '正在写入本地存储…' : '生成孪生档案'}
             </Button>
           )}
         </div>

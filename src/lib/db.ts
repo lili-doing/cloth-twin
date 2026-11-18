@@ -31,6 +31,33 @@ async function tx<T>(mode: IDBTransactionMode, fn: (store: IDBObjectStore) => ID
   })
 }
 
+const PERSIST_KEY = 'clothtwin-v1'
+
+/** 读取存档原文。读失败会抛异常，调用方才能区分「没有存档」和「读取失败」 */
+export async function readSnapshot(): Promise<string | null> {
+  const value = await tx<string | undefined>('readonly', (s) => s.get(PERSIST_KEY))
+  return value ?? null
+}
+
+/**
+ * 校验某件衣物是否真的写进了 IndexedDB。
+ * zustand persist 的写入是异步的，页面跳转/关闭可能让它来不及落盘，
+ * 所以建档后要回读确认，而不是假定「store 里有就等于存下来了」。
+ */
+export async function isGarmentPersisted(id: string, timeoutMs = 2000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      const raw = await readSnapshot()
+      if (raw && raw.includes(id)) return true
+    } catch {
+      /* 读失败就重试，超时后返回 false */
+    }
+    await new Promise((r) => setTimeout(r, 150))
+  }
+  return false
+}
+
 export const idbStorage: StateStorage = {
   getItem: async (name) => {
     try {

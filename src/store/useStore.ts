@@ -314,7 +314,7 @@ export const useStore = create<AppState>()(
     }),
     {
       name: 'clothtwin-v1',
-      version: 6,
+      version: 7,
       storage: createJSONStorage(() => idbStorage),
       // v2：新增连衣裙/外套品类，把对应种子衣物合并进已有档案（按 id 查重）
       // v3：引入分层渲染，基础贴身服饰成为可穿脱的衣橱条目，老档案补上
@@ -365,6 +365,16 @@ export const useStore = create<AppState>()(
                 : g,
             ),
           }
+        }
+        if (version < 7) {
+          // v7：新增 3 件用户实拍衣物（含本地 GLB 模型）。对已存在的同 id 副本用种子版本覆盖，
+          // 确保全员名称/品类一致，且模型路径指向本地文件（不会因腾讯云临时 URL 过期而失效）
+          const v7Ids = new Set(['g_zqmbc5pak9z', 'g_iryv9do3amw', 'g_phtlo9awxr3'])
+          const seedMap = new Map(seedGarments().filter((g) => v7Ids.has(g.id)).map((g) => [g.id, g]))
+          const list = (next.garments ?? []).map((g) => (v7Ids.has(g.id) ? seedMap.get(g.id) ?? g : g))
+          const have = new Set(list.map((g) => g.id))
+          const missing = seedGarments().filter((g) => v7Ids.has(g.id) && !have.has(g.id))
+          next = { ...next, garments: [...list, ...missing] }
         }
         return next
       },
