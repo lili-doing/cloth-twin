@@ -242,3 +242,49 @@ input[type='range']::-moz-range-thumb {
     opacity: 0;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* 悬停反馈
+ *
+ * 桌面端鼠标滑过按钮时，元素要"动一下"。原来所有按钮只有 active 态，
+ * 悬停时毫无变化，用户点完不确定有没有点中。
+ *
+ * 只在有精确指针的设备上生效——触屏没有 hover 态，加了反而会让
+ * 点击后卡在放大状态（iOS 的老问题）。
+ *
+ * 用独立的 `scale` 属性而不是 `transform: scale()`：项目里有些按钮靠
+ * `translateY(-50%)` 做垂直居中，写进 transform 会把它们顶跑位。
+ * `scale` 与 `transform` 是两个独立属性，可以叠加。
+ *
+ * 分三档：图标/胶囊放大 6%，普通按钮 3%，整宽的主按钮 0.8%（再大就顶出画框）。
+ */
+@media (hover: hover) and (pointer: fine) {
+  button:not(:disabled) {
+    transition: scale 0.14s ease;
+  }
+
+  button:not(:disabled):hover {
+    scale: 1.03;
+  }
+
+  /* 图标按钮、分类胶囊：体量小，放大得多一点才看得出来 */
+  button:not(:disabled).h-9:hover,
+  button:not(:disabled).h-8:hover,
+  button:not(:disabled).h-7:hover,
+  button:not(:disabled).rounded-full:hover {
+    scale: 1.06;
+  }
+
+  /* 整宽按钮、列表整行：幅度大了会像在跳 */
+  button:not(:disabled).w-full:hover {
+    scale: 1.008;
+  }
+
+  /* 链接（底部导航、卡片、"看全部"这类）：幅度更小，只求"有反应" */
+  a {
+    transition: scale 0.14s ease;
+  }
+  a:hover {
+    scale: 1.02;
+  }
+}

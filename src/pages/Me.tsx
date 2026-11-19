@@ -1,6 +1,8 @@
-import { Link, useNavigate } from 'react-router-dom'
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   Building2,
+  ChevronDown,
   ChevronRight,
   CircleDot,
   Gift,
@@ -11,14 +13,13 @@ import {
   Recycle,
   ScanFace,
   Settings,
-  Shirt,
-  Sparkles,
   Truck,
   WashingMachine,
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { Badge, Card, ListRow, SectionTitle } from '../components/ui'
 import { ai } from '../services/ai'
+import { cn } from '../lib/utils'
 
 /** 按业务线分组：洗护订单 vs 二手交易不再混在一串里，
  *  入口名称也和页面标题对齐，避免「订单管理」「二手转卖」这种含糊叫法。 */
@@ -33,37 +34,46 @@ const GROUPS = [
   {
     title: '闲置交易',
     items: [
-      { to: '/shop?tab=sell', label: '卖闲置', desc: '发闲置、我的在售与挂牌诊断', icon: Recycle },
-      { to: '/trades', label: '二手交易', desc: '查验、发货与打款进度', icon: Receipt },
-      { to: '/resale', label: '平台回收', desc: '验真寄售、资金托管的工作台', icon: Truck },
+      /*
+       * 「卖闲置」原来指到 /shop?tab=sell，那个地址要先加载商城、再由商城
+       * 转去 /publish——绕一层，还会闪一下商城页。直接指终点。
+       * 「二手交易」改名「我的交易」：它查的是自己卖出去的单，叫"交易"会让人
+       * 以为是去逛集市。
+       */
+      { to: '/publish', label: '发布闲置', desc: '拍照、定价、挂到橱窗', icon: Recycle },
+      { to: '/trades', label: '我的交易', desc: '卖出订单的查验、发货与打款', icon: Receipt },
+      { to: '/resale', label: '平台回收', desc: '验真寄售、资金托管', icon: Truck },
     ],
   },
   {
-    title: '我的档案',
+    /*
+     * 原来叫「我的档案」，但里面三项是搭配、体型和衣橱——只有衣橱算档案。
+     * 衣橱已经是一级 tab，这里删掉，剩下两项按实际内容命名。
+     */
+    title: '搭配与体型',
     items: [
-      { to: '/wardrobe', label: '我的衣橱', desc: '所有已建档衣物', icon: Shirt },
       { to: '/outfits', label: '智能搭配', desc: '基于色彩与成色的推荐', icon: Layers },
       { to: '/body', label: '身体参数', desc: '体型、尺码与照片估算', icon: ScanFace },
     ],
   },
-  {
-    title: '运营端',
-    items: [
-      { to: '/agent', label: '代理端', desc: '接单、核验与档案同步', icon: Truck },
-      { to: '/admin', label: '后台管理', desc: '运营数据与订单治理', icon: Settings },
-    ],
-  },
+]
+
+/** 运营端：普通用户用不到，默认收起，别占首屏 */
+const OPERATOR_ITEMS = [
+  { to: '/agent', label: '代理端', desc: '接单、核验与档案同步', icon: Truck },
+  { to: '/admin', label: '后台管理', desc: '运营数据与订单治理', icon: Settings },
 ]
 
 /** 公益捐赠入口 */
 const CHARITY_ITEMS = [
-  { id: 'charity-list', label: '可捐赠衣物', desc: '查看符合条件的闲置衣物', icon: HeartHandshake },
-  { id: 'charity-records', label: '捐赠记录', desc: '历史捐赠与受助反馈', icon: Gift },
-  { id: 'charity-orgs', label: '合作机构', desc: '山区 / 灾区 / 社区衣物回收点', icon: Building2 },
+  { to: '/charity/items', label: '可捐赠衣物', desc: '查看符合条件的闲置衣物', icon: HeartHandshake },
+  { to: '/charity/records', label: '捐赠记录', desc: '我捐过什么、送到哪了', icon: Gift },
+  { to: '/charity/orgs', label: '合作机构', desc: '山区 / 灾区 / 社区衣物回收点', icon: Building2 },
 ]
 
 export default function Me() {
   const navigate = useNavigate()
+  const [opsOpen, setOpsOpen] = useState(false)
   const body = useStore((s) => s.body)
   const garments = useStore((s) => s.garments)
   const orders = useStore((s) => s.orders)
@@ -112,16 +122,12 @@ export default function Me() {
         ))}
       </div>
 
-      <Link to="/try-on" className="mx-4 mt-4 block">
-        <div className="flex items-center gap-3 rounded-3xl bg-gradient-to-br from-[#6C5CE7] to-[#8B7BFF] px-5 py-4 text-white shadow-pill">
-          <Sparkles size={20} strokeWidth={1.8} />
-          <div className="flex-1">
-            <div className="text-[14px] font-medium">进入 3D 试穿</div>
-            <div className="mt-0.5 text-[11px] text-white/70">同一套骨骼驱动，换装即时预览</div>
-          </div>
-          <ChevronRight size={17} className="text-white/70" />
-        </div>
-      </Link>
+      {/*
+       * 原来这里有一整块「进入 3D 试穿」的紫色大按钮，指向 /try-on——
+       * 而 /try-on 是个重定向，点了直接回首页。也就是说这块占着 88px、
+       * 是「我的」页视觉重心，点下去什么都没发生。
+       * 首页本来就是 3D 工作台，删掉这个假入口。
+       */}
 
       {GROUPS.map((group) => (
         <div key={group.title} className="mt-5 px-4">
@@ -163,11 +169,11 @@ export default function Me() {
               const Icon = item.icon
               return (
                 <ListRow
-                  key={item.id}
+                  key={item.to}
                   icon={<Icon size={17} strokeWidth={1.8} />}
                   title={item.label}
                   desc={item.desc}
-                  onClick={() => {}}
+                  onClick={() => navigate(item.to)}
                   className="py-3.5"
                   right={<ChevronRight size={15} className="text-faint" />}
                 />
@@ -179,6 +185,40 @@ export default function Me() {
           <HeartHandshake size={14} className="mb-0.5 mr-1 inline" />
           每件捐赠衣物都会生成电子证书，记录你的环保贡献。
         </div>
+      </div>
+
+      {/* 运营端：普通用户用不到，默认收起，放在最后 */}
+      <div className="mt-5 px-4">
+        <button
+          onClick={() => setOpsOpen((v) => !v)}
+          className="flex w-full items-center justify-between px-1 py-2 text-left"
+        >
+          <span className="text-[12.5px] font-medium text-muted">运营端</span>
+          <ChevronDown
+            size={14}
+            className={cn('text-faint transition-transform', opsOpen && 'rotate-180')}
+          />
+        </button>
+        {opsOpen && (
+          <Card padded={false} className="px-4">
+            <div className="divide-y divide-line/70">
+              {OPERATOR_ITEMS.map((item) => {
+                const Icon = item.icon
+                return (
+                  <ListRow
+                    key={item.to}
+                    icon={<Icon size={17} strokeWidth={1.8} />}
+                    title={item.label}
+                    desc={item.desc}
+                    onClick={() => navigate(item.to)}
+                    className="py-3.5"
+                    right={<ChevronRight size={15} className="text-faint" />}
+                  />
+                )
+              })}
+            </div>
+          </Card>
+        )}
       </div>
 
       <div className="mt-6 flex items-center gap-2 px-5 text-[10.5px] text-faint">

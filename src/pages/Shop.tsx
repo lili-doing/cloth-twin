@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  ArrowUpRight,
+
   Check,
-  ChevronRight,
   ScanLine,
   Search,
   ShoppingCart,
@@ -15,7 +14,7 @@ import { useStore } from '../store/useStore'
 import { CategoryBoards } from '../components/CategoryBoards'
 import { GarmentFlat } from '../components/GarmentFlat'
 import { PageHeader } from '../components/Shell'
-import { Badge, Card, SectionTitle, Sheet } from '../components/ui'
+import { Card, SectionTitle, Sheet } from '../components/ui'
 import { baseWearGarments } from '../three/basewear'
 import {
   CATEGORY_LABEL,
@@ -66,6 +65,8 @@ export default function Shop() {
   const cart = useStore((s) => s.cart)
 
   const [board, setBoard] = useState<BoardKey | null>(null)
+  /** 右上角「数字档案」说明弹层 */
+  const [archiveOpen, setArchiveOpen] = useState(false)
 
   /* ---- 搜索与筛选 ---- */
   const [q, setQ] = useState('')
@@ -168,9 +169,6 @@ export default function Shop() {
   const shownNew = board ? newFeed.filter((i) => boardOf(i.spec.category) === board) : []
   const otherNew = board ? newFeed.filter((i) => boardOf(i.spec.category) !== board) : []
 
-  const owned = (name: string) =>
-    garments.find((g) => g.name.includes(name.slice(0, 4)) || name.includes(g.name.slice(0, 4)))
-
   /**
    * 商城试穿 = 加入档案 + 直接上身。
    *
@@ -239,18 +237,33 @@ export default function Shop() {
         desc="品牌直供 · 出厂即带数字档案"
         back={false}
         right={
-          <button
-            onClick={() => navigate('/cart')}
-            className="relative grid h-9 w-9 shrink-0 place-items-center rounded-full bg-surface text-ink shadow-card active:scale-95"
-            aria-label="购物车"
-          >
-            <ShoppingCart size={16} />
-            {cartCount > 0 && (
-              <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[9px] font-medium text-white">
-                {cartCount}
-              </span>
-            )}
-          </button>
+          <div className="flex items-center gap-2">
+            {/*
+             * 「出厂即带数字档案」原来是一条横在商品流中间的整宽卡片，
+             * 还带一个「申请接入」按钮——但那个按钮没有 onClick，点了没反应。
+             * 它本质是"给品牌方看的说明"，不是用户的操作，所以缩成一颗图标，
+             * 挪到右上角，点开才展开解释。
+             */}
+            <button
+              onClick={() => setArchiveOpen(true)}
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-surface text-muted shadow-card active:scale-95"
+              aria-label="什么是数字档案"
+            >
+              <ScanLine size={15} />
+            </button>
+            <button
+              onClick={() => navigate('/cart')}
+              className="relative grid h-9 w-9 shrink-0 place-items-center rounded-full bg-surface text-ink shadow-card active:scale-95"
+              aria-label="购物车"
+            >
+              <ShoppingCart size={16} />
+              {cartCount > 0 && (
+                <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[9px] font-medium text-white">
+                  {cartCount}
+                </span>
+              )}
+            </button>
+          </div>
         }
       />
 
@@ -324,24 +337,11 @@ export default function Shop() {
           value={board}
           onChange={(k) => setBoard(board === k ? null : k)}
           counts={newCounts}
+          variant="strip"
           className="mt-3"
         />
 
-          <button className="mt-2.5 flex w-full items-center gap-2.5 rounded-2xl bg-surface px-3 py-2.5 text-left shadow-card active:scale-[0.99]">
-            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent">
-              <ScanLine size={14} />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-[11px] font-medium leading-tight">出厂即带数字档案</span>
-              <span className="block truncate text-[9px] leading-tight text-faint">
-                扫码可查面料、洗护方式与生命周期
-              </span>
-            </span>
-            <span className="flex shrink-0 items-center gap-0.5 rounded-full bg-ink px-2.5 py-1 text-[9.5px] text-white">
-              申请接入
-              <ChevronRight size={9} />
-            </span>
-          </button>
+          {/* 原来这里横着一条「出厂即带数字档案 · 申请接入」，已挪到页头右上角图标 */}
 
           {/*
            * 一旦开始搜或筛，就不再摆「同款推荐 / 猜你喜欢」那些编排好的版块——
@@ -364,9 +364,7 @@ export default function Shop() {
                     <NewCard
                       key={item.id}
                       item={item}
-                      ownedId={owned(item.name)?.id}
                       onTry={() => tryOn(item.spec, item.name, item.brand, item.price)}
-                      onOpen={() => navigate(`/listing/${item.id}`)}
                     />
                   ))}
                 </div>
@@ -393,9 +391,7 @@ export default function Shop() {
                     <NewCard
                       key={item.id}
                       item={item}
-                      ownedId={owned(item.name)?.id}
                       onTry={() => tryOn(item.spec, item.name, item.brand, item.price)}
-                      onOpen={() => navigate(`/listing/${item.id}`)}
                     />
                   ))}
                 </div>
@@ -409,9 +405,7 @@ export default function Shop() {
                       <NewCard
                         key={item.id}
                         item={item}
-                        ownedId={owned(item.name)?.id}
                         onTry={() => tryOn(item.spec, item.name, item.brand, item.price)}
-                        onOpen={() => navigate(`/listing/${item.id}`)}
                       />
                     ))}
                   </div>
@@ -427,9 +421,7 @@ export default function Shop() {
                     <NewCard
                       key={item.id}
                       item={item}
-                      ownedId={owned(item.name)?.id}
                       onTry={() => tryOn(item.spec, item.name, item.brand, item.price)}
-                      onOpen={() => navigate(`/listing/${item.id}`)}
                     />
                   ))}
                 </div>
@@ -442,9 +434,7 @@ export default function Shop() {
                     <NewCard
                       key={item.id}
                       item={item}
-                      ownedId={owned(item.name)?.id}
                       onTry={() => tryOn(item.spec, item.name, item.brand, item.price)}
-                      onOpen={() => navigate(`/listing/${item.id}`)}
                     />
                   ))}
                 </div>
@@ -519,6 +509,41 @@ export default function Shop() {
           </FilterGroup>
         </div>
       </Sheet>
+
+      {/* ---- 数字档案说明：右上角图标点开，说清楚它是什么、谁能用 ---- */}
+      <Sheet
+        open={archiveOpen}
+        onClose={() => setArchiveOpen(false)}
+        title="出厂即带数字档案"
+        desc="品牌方在出厂时为每件衣物生成的唯一记录"
+        footer={
+          <button
+            onClick={() => setArchiveOpen(false)}
+            className="h-11 w-full rounded-full bg-ink text-[13px] font-medium text-white active:scale-[0.99]"
+          >
+            知道了
+          </button>
+        }
+      >
+        <div className="space-y-3 pb-1">
+          <p className="text-[12px] leading-relaxed text-muted">
+            每件衣服出厂时对应一个档案码，扫码能看到面料成分、洗护方式、生产批次，
+            以及它之后每一次转手和洗护的记录。
+          </p>
+          <div className="rounded-2xl bg-paper px-3.5 py-3">
+            <div className="text-[11.5px] font-medium">这个商城里的档案</div>
+            <p className="mt-1 text-[11px] leading-relaxed text-muted">
+              当前是演示数据，档案来自本地种子库，不是品牌方真实上传的。
+            </p>
+          </div>
+          <div className="rounded-2xl bg-paper px-3.5 py-3">
+            <div className="text-[11.5px] font-medium">品牌方怎么接入</div>
+            <p className="mt-1 text-[11px] leading-relaxed text-muted">
+              这是面向品牌的 B 端能力，演示版没有开放申请通道。个人用户不需要操作。
+            </p>
+          </div>
+        </div>
+      </Sheet>
     </div>
   )
 }
@@ -570,64 +595,53 @@ function Pick({
 
 /* ------------------------------------------------------------------ */
 
+/*
+ * 卡片原来 8 个信息点、两个等宽按钮，高约 290px。
+ * 现在 5 个：图、名、品牌·品类·材质、价、一个动作。
+ * - 「看橱窗」删掉：整张卡就是链接，再挂个按钮是同一件事说两遍
+ * - 「我的档案↗」删掉：用户有没有同款，该在衣橱里说，不该混进商城的价签
+ * - 运营标签从文字行挪到图上角标：它是装饰，不该占正文的位置
+ * - 标题收成一行：两行标题会把同一排卡片的图片顶得高低不齐
+ */
 function NewCard({
   item,
-  ownedId,
   onTry,
-  onOpen,
 }: {
   item: NewItem
-  ownedId?: string
   onTry: () => void
-  onOpen: () => void
 }) {
   return (
     <Card padded={false} className="overflow-hidden">
       <Link to={`/listing/${item.id}`} className="block">
         <div className="relative flex h-[132px] items-center justify-center bg-studio/60">
           <GarmentFlat spec={item.spec} size={92} />
+          {item.tag && (
+            <span className="absolute left-2 top-2 rounded-full bg-white/85 px-2 py-0.5 text-[9px] font-medium text-ink backdrop-blur">
+              {item.tag}
+            </span>
+          )}
           {item.mine && (
-            <span className="absolute left-2 top-2 rounded-full bg-ink px-2 py-0.5 text-[9px] text-white">
+            <span className="absolute right-2 top-2 rounded-full bg-ink px-2 py-0.5 text-[9px] text-white">
               我的转让
             </span>
           )}
         </div>
-        <div className="px-3 pt-3">
-          <div className="flex items-center justify-between">
-            <span className="text-[9.5px] text-faint">{item.brand}</span>
-            <Badge>{item.tag}</Badge>
-          </div>
-          <div className="mt-1 line-clamp-2 min-h-[32px] text-[12px] font-medium leading-snug">
-            {item.name}
-          </div>
-          <div className="mt-1 truncate text-[10px] text-faint">
-            {CATEGORY_LABEL[item.spec.category]} · {MATERIAL_LABEL[item.spec.material]}
+        <div className="px-3 pt-2.5">
+          <div className="truncate text-[12px] font-medium leading-snug">{item.name}</div>
+          <div className="mt-0.5 truncate text-[9.5px] text-faint">
+            {item.brand} · {CATEGORY_LABEL[item.spec.category]} ·{' '}
+            {MATERIAL_LABEL[item.spec.material]}
           </div>
         </div>
       </Link>
-      <div className="p-3">
-        <div className="flex items-baseline justify-between">
-          <span className="tabular text-[14px] font-semibold">{money(item.price)}</span>
-          {ownedId && (
-            <Link to={`/wardrobe/${ownedId}`} className="flex items-center gap-0.5 text-[10px] text-accent">
-              我的档案 <ArrowUpRight size={10} />
-            </Link>
-          )}
-        </div>
-        <div className="mt-2.5 flex gap-1.5">
-          <button
-            onClick={onTry}
-            className="flex h-8 flex-1 items-center justify-center gap-1 rounded-full bg-accent-soft text-[11px] font-medium text-accent active:scale-[0.98]"
-          >
-            <Sparkles size={12} /> 试穿
-          </button>
-          <button
-            onClick={onOpen}
-            className="h-8 flex-1 rounded-full bg-ink text-[11px] font-medium text-white active:scale-[0.98]"
-          >
-            看橱窗
-          </button>
-        </div>
+      <div className="flex items-center justify-between gap-1.5 px-3 pb-3 pt-2">
+        <span className="tabular text-[14px] font-semibold">{money(item.price)}</span>
+        <button
+          onClick={onTry}
+          className="flex shrink-0 items-center gap-1 rounded-full bg-accent-soft px-2.5 py-1 text-[10.5px] font-medium text-accent active:scale-[0.98]"
+        >
+          <Sparkles size={11} /> 试穿
+        </button>
       </div>
     </Card>
   )

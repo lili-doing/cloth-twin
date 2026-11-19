@@ -241,8 +241,10 @@ export default function CircleMarket() {
         </div>
       )}
 
-      {/* ---- 六个分类，3×2 ---- */}
-      <div className="mt-3 grid grid-cols-3 gap-2 px-4">
+      {/* ---- 六个分类：一行横滑 ----
+          原来是 3×2 的大卡片，占掉近 140px。分类是"过滤条件"，不是"内容"，
+          不该比商品本身还占地方。压成一行胶囊，省下的高度直接还给商品流。 */}
+      <div className="no-scrollbar mt-3 flex gap-1.5 overflow-x-auto px-4">
         {CAT6.map((c) => {
           const on = cat === c.key
           return (
@@ -250,24 +252,14 @@ export default function CircleMarket() {
               key={c.key}
               onClick={() => setCat(on ? null : c.key)}
               className={cn(
-                'flex flex-col items-start rounded-2xl border px-3 py-2.5 text-left transition-all active:scale-[0.98]',
-                on ? 'border-accent bg-accent-soft' : 'border-line bg-surface',
+                'flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1.5 transition-all active:scale-[0.97]',
+                on ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-surface text-ink',
               )}
             >
-              <span className="flex w-full items-baseline justify-between">
-                <span
-                  className={cn(
-                    'text-[13px] font-medium tracking-tight',
-                    on ? 'text-accent' : 'text-ink',
-                  )}
-                >
-                  {c.label}
-                </span>
-                <span className={cn('tabular text-[10px]', on ? 'text-accent/70' : 'text-faint')}>
-                  {counts[c.key]}
-                </span>
+              <span className="text-[11.5px] font-medium leading-none">{c.label}</span>
+              <span className={cn('tabular text-[9.5px] leading-none', on ? 'text-accent/70' : 'text-faint')}>
+                {counts[c.key]}
               </span>
-              <span className="mt-0.5 truncate text-[9.5px] text-faint">{c.hint}</span>
             </button>
           )
         })}
@@ -513,6 +505,19 @@ function MarketCard({
   picked: boolean
   onPick: () => void
 }) {
+  /*
+   * 卡片上原来有 8 个信息点：可试穿角标、暂无实拍角标、标题、品牌·新旧·尺码、
+   * 穿过几次、价格、原价、卖家·N 人想要、试穿+/看图。
+   * 190px 宽的卡塞 8 个点，用户扫一眼什么都记不住。
+   *
+   * 现在只留 5 个：图、名、品牌·新旧·尺码、价、一个动作。
+   * - 「可试穿」角标删掉：右下角已经有「试穿+」按钮，同一件事说两遍
+   * - 「看图」删掉：整张卡本来就能点进详情，再挂个按钮是多余入口
+   * - 「N 人想要」删掉：社交证明对决策帮助小，详情页再看
+   * - 「穿过 N 次」并入副行：新旧和穿过次数本来就是同一维度
+   */
+  const meta = [row.brand, row.condition, row.size].filter(Boolean).join(' · ')
+
   return (
     <div className="overflow-hidden rounded-2xl bg-surface shadow-card">
       <Link to={`/listing/${row.id}`} className="block">
@@ -520,74 +525,45 @@ function MarketCard({
           {row.spec ? (
             <GarmentFlat spec={row.spec} size={104} />
           ) : (
-            <div className="flex flex-col items-center gap-2">
-              <span className="text-[58px] leading-none" style={{ filter: 'saturate(0.9)' }}>
-                {row.glyph}
-              </span>
-              <span className="rounded-full bg-white/70 px-2 py-0.5 text-[8.5px] text-faint">
-                暂无实拍
-              </span>
-            </div>
-          )}
-
-          {row.tryable && (
-            <span className="absolute left-2 top-2 rounded-full bg-accent px-1.5 py-0.5 text-[8.5px] font-medium text-white">
-              可试穿
+            <span className="text-[58px] leading-none" style={{ filter: 'saturate(0.9)' }}>
+              {row.glyph}
             </span>
           )}
         </div>
 
         <div className="px-2.5 pt-2.5">
-          <div className="line-clamp-2 min-h-[30px] text-[12px] font-medium leading-snug">
-            {row.name}
-          </div>
-          <div className="mt-1 flex items-center gap-1 text-[9.5px] text-faint">
-            {row.brand && <span className="truncate">{row.brand}</span>}
-            {row.condition && <span className="shrink-0">· {row.condition}</span>}
-            {row.size && <span className="shrink-0">· {row.size}</span>}
-          </div>
-          {row.wornCount !== undefined && (
-            <div className="mt-0.5 text-[9.5px] text-faint">穿过 {row.wornCount} 次</div>
-          )}
+          <div className="truncate text-[12px] font-medium leading-snug">{row.name}</div>
+          <div className="mt-1 truncate text-[9.5px] text-faint">{meta}</div>
         </div>
       </Link>
 
-      <div className="px-2.5 pb-2.5 pt-1.5">
-        <div className="flex items-baseline gap-1.5">
+      <div className="flex items-center justify-between gap-1.5 px-2.5 pb-2.5 pt-1.5">
+        <div className="flex min-w-0 items-baseline gap-1">
           <span className="tabular text-[13.5px] font-semibold text-ink">{money(row.price)}</span>
           {row.originalPrice && row.originalPrice > row.price && (
-            <span className="tabular text-[9.5px] text-faint line-through">
+            <span className="tabular truncate text-[9px] text-faint line-through">
               {money(row.originalPrice)}
             </span>
           )}
         </div>
 
-        <div className="mt-2 flex items-center justify-between gap-1">
-          <span className="truncate text-[9.5px] text-faint">
-            {row.seller} · {row.wants} 人想要
-          </span>
-          {row.tryable ? (
-            <button
-              onClick={onPick}
-              className={cn(
-                'flex shrink-0 items-center gap-0.5 rounded-full px-2 py-1 text-[9.5px] font-medium transition-colors active:scale-95',
-                picked ? 'bg-accent text-white' : 'bg-accent-soft text-accent',
-              )}
-            >
-              {picked ? (
-                <>
-                  <Check size={9} /> 已选
-                </>
-              ) : (
-                '试穿+'
-              )}
-            </button>
-          ) : (
-            <span className="shrink-0 rounded-full bg-ink/[0.055] px-2 py-1 text-[9.5px] text-faint">
-              看图
-            </span>
-          )}
-        </div>
+        {row.tryable && (
+          <button
+            onClick={onPick}
+            className={cn(
+              'flex shrink-0 items-center gap-0.5 rounded-full px-2 py-1 text-[9.5px] font-medium transition-colors active:scale-95',
+              picked ? 'bg-accent text-white' : 'bg-accent-soft text-accent',
+            )}
+          >
+            {picked ? (
+              <>
+                <Check size={9} /> 已选
+              </>
+            ) : (
+              '试穿+'
+            )}
+          </button>
+        )}
       </div>
     </div>
   )

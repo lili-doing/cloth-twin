@@ -22,6 +22,9 @@ import Listing from './pages/Listing'
 import Cart from './pages/Cart'
 import Checkout from './pages/Checkout'
 import TryOnRoom from './pages/TryOnRoom'
+import CharityItems from './pages/charity/CharityItems'
+import CharityRecords from './pages/charity/CharityRecords'
+import CharityOrgs from './pages/charity/CharityOrgs'
 import Agent from './pages/Agent'
 import Admin from './pages/Admin'
 import CapView from './pages/CapView'
@@ -80,6 +83,10 @@ export default function App() {
         {/* 旧链接兼容：洗护订单统一收口到 /orders */}
         <Route path="care/orders" element={<Navigate to="/orders" replace />} />
         <Route path="care/orders/:id" element={<Navigate to="/orders" replace />} />
+
+        <Route path="charity/items" element={<CharityItems />} />
+        <Route path="charity/records" element={<CharityRecords />} />
+        <Route path="charity/orgs" element={<CharityOrgs />} />
         {/* 二手买卖统一在圈子「集市」：商城只管卖新，不再有二手标签。
             旧入口全部重定向，避免同一批商品出现两套浏览界面、三套发布表单。 */}
         <Route path="publish" element={<MarketPublish />} />

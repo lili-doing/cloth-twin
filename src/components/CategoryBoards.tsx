@@ -37,13 +37,55 @@ export function CategoryBoards({
   onChange,
   counts,
   className,
+  variant = 'card',
 }: {
   value: BoardKey | null
   onChange: (k: BoardKey) => void
   /** 每个板块有几件，显示在标签下方 */
   counts?: Partial<Record<BoardKey, number>>
   className?: string
+  /**
+   * card：四张大卡，用于"选板块"本身就是主交互的页面（洗护估价、卖新衣）。
+   * strip：一行横滑胶囊，用于浏览页（商城）——那里的分类只是过滤条件，
+   *        不该比商品本身还占版面。
+   */
+  variant?: 'card' | 'strip'
 }) {
+  if (variant === 'strip') {
+    return (
+      <div className={cn('no-scrollbar flex gap-2 overflow-x-auto', className)}>
+        {BOARDS.map((b) => {
+          const on = value === b.key
+          const n = counts?.[b.key]
+          return (
+            <button
+              key={b.key}
+              onClick={() => onChange(b.key)}
+              aria-pressed={on}
+              className={cn(
+                'flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 transition-all active:scale-[0.97]',
+                on ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-surface text-ink',
+              )}
+            >
+              <BoardGlyph board={b.key} size={13} />
+              <span className="text-[12px] font-medium leading-none">{b.label}</span>
+              {n !== undefined && (
+                <span
+                  className={cn(
+                    'tabular text-[10px] leading-none',
+                    on ? 'text-accent/70' : 'text-faint',
+                  )}
+                >
+                  {n}
+                </span>
+              )}
+            </button>
+          )
+        })}
+      </div>
+    )
+  }
+
   return (
     <div className={cn('grid grid-cols-4 gap-2', className)}>
       {BOARDS.map((b) => {

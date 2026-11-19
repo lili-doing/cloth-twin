@@ -64,6 +64,22 @@ interface NewOrderInput {
   method?: string
 }
 
+/**
+ * 公益捐赠记录。
+ *
+ * 只存在本地：真正上门取件、机构对接是线下的事，App 只负责把"我捐过什么"
+ * 记下来，让「捐赠记录」页有真东西可看，而不是一个永远空的壳子。
+ */
+export interface DonationRecord {
+  id: string
+  at: string
+  orgId: string
+  orgName: string
+  garmentIds: string[]
+  garmentNames: string[]
+  status: 'pending' | 'picked' | 'done'
+}
+
 interface AppState {
   ready: boolean
   body: BodyParams
@@ -81,6 +97,8 @@ interface AppState {
   address: Address
   /** 集市里「试穿+」勾选中的商品 id，进试穿页时带过去 */
   marketPick: string[]
+  /** 公益捐赠记录 */
+  donations: DonationRecord[]
 
   setReady: (v: boolean) => void
   updateBody: (patch: Partial<BodyParams>) => void
@@ -112,6 +130,8 @@ interface AppState {
   setMarketPick: (ids: string[]) => void
   toggleMarketPick: (id: string) => void
 
+  addDonation: (d: Omit<DonationRecord, 'id' | 'at' | 'status'>) => DonationRecord
+
   resetAll: () => void
 }
 
@@ -133,6 +153,7 @@ export const useStore = create<AppState>()(
       cart: [],
       address: DEFAULT_ADDRESS,
       marketPick: [],
+      donations: [],
 
       setReady: (v) => set({ ready: v }),
       updateBody: (patch) => set((s) => ({ body: { ...s.body, ...patch } })),
@@ -297,6 +318,17 @@ export const useStore = create<AppState>()(
             : [...s.marketPick, id],
         })),
 
+      addDonation: (input) => {
+        const rec: DonationRecord = {
+          ...input,
+          id: uid(),
+          at: new Date().toISOString(),
+          status: 'pending',
+        }
+        set((s) => ({ donations: [rec, ...s.donations] }))
+        return rec
+      },
+
       resetAll: () =>
         set({
           body: DEFAULT_BODY,
@@ -391,6 +423,8 @@ export const useStore = create<AppState>()(
         // 购物车和地址要留住，刷新后还能接着结算
         cart: s.cart,
         address: s.address,
+        // 捐赠记录是用户自己产生的东西，丢了等于白捐
+        donations: s.donations,
       }),
       onRehydrateStorage: () => (state) => {
         state?.setReady(true)
