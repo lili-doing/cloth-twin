@@ -14,6 +14,10 @@ const smooth = (t: number) => {
 export const isTop = (c: GarmentSpec['category']) =>
   c === 'tee' || c === 'shirt' || c === 'hoodie' || c === 'sweater' || c === 'dress' || c === 'coat' || c === 'vest'
 
+/** AI 平铺外套在试穿时用完整程序化肩袖作为中间适配模板。 */
+export const isCoatTryOnTemplate = (spec: GarmentSpec) =>
+  !!spec.aiModelUrl && spec.category === 'coat' && !!spec.photoTextureUrl
+
 /** 各品类的可见细节默认值。spec.details 里的显式设置优先 */
 const DETAIL_DEFAULTS: Record<Category, Partial<GarmentDetails>> = {
   tee: {},
@@ -307,7 +311,13 @@ const FIT: Record<Category, FitProfile> = {
 }
 
 function fitOf(spec: GarmentSpec): FitProfile {
-  return FIT[spec.category] ?? FIT.tee
+  const base = FIT[spec.category] ?? FIT.tee
+  // 平铺运动外套不是长风衣：收掉箱型松量、长外套悬垂和厚袖肥，
+  // 保留直身夹克轮廓；领圈也改成较低、较贴颈的运动领。
+  if (isCoatTryOnTemplate(spec)) {
+    return { ...base, loose: 0.55, hang: 0.015, flare: 0.002, neckPad: 0.01, neckDrop: 0.012, sleevePad: 0.018 }
+  }
+  return base
 }
 
 /**
@@ -414,7 +424,10 @@ function shellRadius(
   // 下摆外扩：成衣下摆围比胸围大出的部分，折算成半径按高度张开。
   // 档案没给更大的下摆时，用该品类的基础廓形——大衣/卫衣要一点 A 字，
   // T 恤/衬衫不需要，否则所有上衣的下摆都是同一条竖直筒。
-  const hemGrow = Math.max(0, spec.hem - spec.chest) / 100 / (2 * Math.PI)
+  // 照片运动外套采用直身罗纹下摆，不能沿用长外套的大 A 字摆围。
+  const hemGrow = isCoatTryOnTemplate(spec)
+    ? 0
+    : Math.max(0, spec.hem - spec.chest) / 100 / (2 * Math.PI)
   const flare = Math.max(hemGrow, fitOf(spec).flare) * smooth((lm.hipY - y) / (0.26 * lm.H))
   // loose 越高越接近"箱型"：0 = 跟着胸腰走，1 = 从最宽处直垂
   const target = Math.max(bodyR, lerp(softR, wideR, loose) + flare)
@@ -521,6 +534,13 @@ export function buildGarment(
   const trim = new MeshBuilder(rig.boneIndex)
   const metal = new MeshBuilder(rig.boneIndex)
   const details = resolveDetails(spec)
+  if (isCoatTryOnTemplate(spec)) {
+    // 运动拉链外套不使用大衣的纽扣和贴袋；罗纹下摆/袖口交给模板保留。
+    details.buttons = false
+    details.pockets = false
+    details.ribbedHem = true
+    details.ribbedCuffs = true
+  }
   const extraMeshes: THREE.SkinnedMesh[] = []
 
   if (spec.category === 'dress') buildDress(b, trim, rig, spec, outset)
@@ -529,6 +549,7 @@ export function buildGarment(
   else buildTop(b, trim, metal, rig, spec, details, outset)
 
   const geometry = b.build()
+  if (isCoatTryOnTemplate(spec)) remapCoatTryOnUV(geometry, rig)
   const mesh = new THREE.SkinnedMesh(geometry, material)
   mesh.name = `garment-${spec.category}`
   mesh.frustumCulled = false
@@ -581,6 +602,39 @@ export function buildGarment(
   return [mesh, ...extraMeshes]
 }
 
+/**
+ * 外套试穿模板使用一张 UV 图集：70% 衣身、22% 双袖共用袖片，
+ * 最右侧是领圈纯色取样区。右袖在几何环上旋转半圈校正 UV 相位。
+ * 肩盖固定到已去掉原衣领的照片顶边，领圈不再重复贴整张照片。
+ */
+function remapCoatTryOnUV(geometry: THREE.BufferGeometry, rig: BodyRig) {
+  const uv = geometry.getAttribute('uv')
+  const pos = geometry.getAttribute('position')
+  const skinIndex = geometry.getAttribute('skinIndex')
+  const skinWeight = geometry.getAttribute('skinWeight')
+  for (let i = 0; i < uv.count; i++) {
+    let sleeve = false
+    for (let k = 0; k < 4; k++) {
+      if (skinWeight.array[i * 4 + k] <= 0) continue
+      const bone = rig.bones[skinIndex.array[i * 4 + k]]?.name ?? ''
+      if (/^(shoulder|upperArm|foreArm|hand)[LR]$/.test(bone)) sleeve = true
+    }
+    const u = uv.getX(i)
+    const v = uv.getY(i)
+    if (sleeve) uv.setX(i, 0.7 + u * 0.22)
+    else if (v > 1.0001) {
+      // 滚边行的 v 大于 1，使用图集里的衣领纯色，避免照片碎片绕颈拼接。
+      uv.setX(i, 0.97)
+      uv.setY(i, 0.5)
+    } else {
+      uv.setX(i, u * 0.7)
+      // 顶边仍可能沾到原衣领最下沿，向衣身内移动少量取样距离。
+      if (pos.getY(i) > rig.lm.shoulderY + 1e-4) uv.setY(i, 0.94)
+    }
+  }
+  uv.needsUpdate = true
+}
+
 function buildTop(
   b: MeshBuilder,
   trim: MeshBuilder,
@@ -601,6 +655,14 @@ function buildTop(
   const isVest = spec.category === 'vest'
   const isTee = spec.category === 'tee'
   const st = structureOf(spec)
+  if (isCoatTryOnTemplate(spec)) {
+    // 该类 AI 外套以运动服照片为准，不走风衣/大衣的驳领结构。
+    st.lapel = false
+    st.belt = false
+    // 原照片已经包含白色拉链，不再叠加默认的深灰金属拉链。
+    st.zipper = false
+    st.quilt = false
+  }
   const fit = fitOf(spec)
 
   const weightAt = (y: number) => rig.torsoWeights(y)
@@ -742,14 +804,16 @@ function buildTop(
     // T 恤领口极薄（像单层包边），外套/卫衣保留原有厚度
     // 立领 3.1cm 太高：衬衫穿上去领口直抵下巴，看着像高领针织衫。
     // 降到 2.2cm 才是衬衫的领座高度；同时把领圈放宽，不再箍着脖子。
-    const bandH = isTee
-      ? 0.001 * H
-      : spec.collar === 'band'
-        ? 0.013 * H
-        : spec.collar === 'hood'
-          ? 0.014 * H
-          : 0.008 * H
-    const flare = isTee ? 1.005 : spec.collar === 'band' ? 1.24 : 1.06
+    const bandH = isCoatTryOnTemplate(spec)
+      ? 0.018 * H
+      : isTee
+        ? 0.001 * H
+        : spec.collar === 'band'
+          ? 0.013 * H
+          : spec.collar === 'hood'
+            ? 0.014 * H
+            : 0.008 * H
+    const flare = isCoatTryOnTemplate(spec) ? 1.12 : isTee ? 1.005 : spec.collar === 'band' ? 1.24 : 1.06
     const ribRows = isTee ? 1 : 3
     // 领圈是偏心椭圆（圆心在颈根），滚边必须绕它自己的中心放大，
     // 绕原点放大会把整个领圈往前推。
@@ -880,7 +944,10 @@ function addSleeves(
       const rib = ribbedCuffs && cuffT > 0.85 ? 0.05 * smooth((cuffT - 0.85) / 0.15) : 0
       const points: THREE.Vector3[] = []
       for (let i = 0; i < 22; i++) {
-        const theta = (i / 22) * Math.PI * 2
+        // 左右臂轴的 UV 朝向相差半圈。模板右袖把几何起点旋转 π，
+        // 让照片条纹与左袖一样落在前外侧，同时把接缝藏到袖筒内侧。
+        const phase = isCoatTryOnTemplate(spec) && side === 'R' ? Math.PI : 0
+        const theta = (i / 22) * Math.PI * 2 + phase
         const m = 1 - rib * (0.5 + 0.5 * Math.cos(theta * 24))
         points.push(
           center

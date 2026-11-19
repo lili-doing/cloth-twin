@@ -34,6 +34,7 @@ import {
   DISPLAY_VIEW_LABEL,
   MATERIAL_LABEL,
   PATTERN_LABEL,
+  wearSpec,
   type DisplayView,
   type Garment,
   type GarmentDisplay,
@@ -335,7 +336,7 @@ export default function Listing() {
               <div className="stage-watermark">TWIN</div>
               <TwinCanvas
                 body={body}
-                garments={[item.spec]}
+                garments={[item.garment ? wearSpec(item.garment) : item.spec]}
                 pose="a"
                 autoRotate
                 zoom={1.15}

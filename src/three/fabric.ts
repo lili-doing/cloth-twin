@@ -40,6 +40,7 @@ function loadImageToCanvas(url: string): Promise<HTMLCanvasElement> {
  */
 export async function buildPhotoGirthTexture(
   spec: GarmentSpec,
+  coatTemplate = false,
 ): Promise<THREE.CanvasTexture | null> {
   if (!spec.photoTextureUrl) return null
 
@@ -56,6 +57,8 @@ export async function buildPhotoGirthTexture(
       backCanvas = await loadImageToCanvas(spec.backTextureUrl)
     } catch { /* ignore, fall back to mirrored front */ }
   }
+
+  if (coatTemplate) return buildCoatTemplateTexture(spec, frontCanvas, backCanvas)
 
   // 大纹理尺寸：高 1024，宽 2048（2:1 对应 u∈[0,1] 绕一圈，v∈[0,1] 沿长度）
   const W = 2048
@@ -95,6 +98,103 @@ export async function buildPhotoGirthTexture(
     ctx.drawImage(frontCanvas, 0, 0, rightBackW, H)
     ctx.restore()
   }
+
+  const tex = new THREE.CanvasTexture(out)
+  tex.wrapS = THREE.ClampToEdgeWrapping
+  tex.wrapT = THREE.ClampToEdgeWrapping
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 8
+  return tex
+}
+
+/**
+ * AI 外套试穿模板图集。衣身 UV 的前中线在 u=0/1，因此左右半张照片必须
+ * 分放在衣身区域两端；背面没有照片时用面料色，避免把胸前 Logo 镜像到背后。
+ * 袖片按平铺照中左袖的斜向中心线逐行取图，把三道杠拉直到袖轴方向。
+ */
+function buildCoatTemplateTexture(
+  spec: GarmentSpec,
+  front: HTMLCanvasElement,
+  back: HTMLCanvasElement | null,
+): THREE.CanvasTexture {
+  const W = 2048
+  const H = 1024
+  const bodyW = W * 0.7
+  const sleeveW = W * 0.22
+  const out = document.createElement('canvas')
+  out.width = W
+  out.height = H
+  const ctx = out.getContext('2d')!
+  ctx.fillStyle = spec.color || '#cccccc'
+  ctx.fillRect(0, 0, W, H)
+
+  const fw = front.width
+  const fh = front.height
+  // 躯干照片从原衣领下方开始，避免衣领、内侧标签被拉伸到肩盖和胸前。
+  const cropX = fw * 0.29
+  const cropY = fh * 0.32
+  const cropW = fw * 0.42
+  const cropH = fh * 0.53
+  // 前中线 → 右侧缝，以及左侧缝 → 前中线。
+  ctx.drawImage(front, cropX + cropW / 2, cropY, cropW / 2, cropH, 0, 0, bodyW * 0.25, H)
+  ctx.drawImage(front, cropX, cropY, cropW / 2, cropH, bodyW * 0.75, 0, bodyW * 0.25, H)
+
+  if (back) {
+    // 后中线在衣身 UV 的 u=0.5，左右后片分别落在 [0.25,0.75]。
+    ctx.drawImage(back, cropX, cropY, cropW / 2, cropH, bodyW * 0.25, 0, bodyW * 0.25, H)
+    ctx.drawImage(back, cropX + cropW / 2, cropY, cropW / 2, cropH, bodyW * 0.5, 0, bodyW * 0.25, H)
+  }
+
+  // 将斜放的左袖拉直为矩形袖片；256 行足够保留条纹边缘。
+  const sleeve = document.createElement('canvas')
+  sleeve.width = 512
+  sleeve.height = H
+  const sleeveCtx = sleeve.getContext('2d')!
+  const slices = 256
+  for (let i = 0; i < slices; i++) {
+    const v = i / slices
+    const nextV = (i + 1) / slices
+    const cy = fh * (0.23 + (0.77 - 0.23) * v)
+    const nextCy = fh * (0.23 + (0.77 - 0.23) * nextV)
+    const cx = fw * (0.34 + (0.215 - 0.34) * v)
+    const sw = fw * (0.14 + (0.13 - 0.14) * v)
+    sleeveCtx.drawImage(
+      front,
+      cx - sw / 2,
+      cy,
+      sw,
+      Math.max(1, nextCy - cy + 1),
+      0,
+      v * H,
+      sleeve.width,
+      H / slices + 1,
+    )
+  }
+  // 双袖共用一份袖片；左右圆周朝向差由袖筒几何的 UV 相位校正。
+  ctx.drawImage(sleeve, bodyW, 0, sleeveW, H)
+
+  // 从照片领部区域提取深色面料的平均色，领圈用纯色而不是再次贴整张照片。
+  const pixels = front
+    .getContext('2d')!
+    .getImageData(fw * 0.39, fh * 0.17, fw * 0.22, fh * 0.13).data
+  let red = 0
+  let green = 0
+  let blue = 0
+  let count = 0
+  for (let i = 0; i < pixels.length; i += 4) {
+    const r = pixels[i]
+    const g = pixels[i + 1]
+    const b = pixels[i + 2]
+    if (Math.max(r, g, b) >= 215 || Math.max(r, g, b) - Math.min(r, g, b) < 20) continue
+    red += r
+    green += g
+    blue += b
+    count++
+  }
+  ctx.fillStyle = count
+    ? `rgb(${Math.round(red / count)}, ${Math.round(green / count)}, ${Math.round(blue / count)})`
+    : spec.color || '#cccccc'
+  ctx.fillRect(W * 0.94, 0, W * 0.06, H)
 
   const tex = new THREE.CanvasTexture(out)
   tex.wrapS = THREE.ClampToEdgeWrapping
@@ -393,7 +493,8 @@ export function createFabricMaterial(
   ]
   if (photoTex) {
     // 照片贴图材质按 URL 缓存，避免重复加载（photoTex 对象不是字符串，用 URL 拼 key）
-    keyParts.push('PHOTO:' + (spec.photoTextureUrl ?? spec.color))
+    const template = !!spec.aiModelUrl && spec.category === 'coat'
+    keyParts.push((template ? 'PHOTO_TRYON:' : 'PHOTO:') + (spec.photoTextureUrl ?? spec.color))
   }
   const key = keyParts.join('|')
   const hit = cache.get(key)

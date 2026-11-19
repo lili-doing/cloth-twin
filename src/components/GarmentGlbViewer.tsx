@@ -3,12 +3,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-
-/** 把外部 GLB URL 包进后端代理，绕过 COS CORS */
-function proxyGlbUrl(url: string): string {
-  if (url.startsWith('/') || url.startsWith('data:')) return url
-  return `/api/glb-proxy?url=${encodeURIComponent(url)}`
-}
+import { proxyGlbUrl } from '../lib/glb'
 
 /**
  * 静态 GLB 查看器。用于展示 AI 生成的写实衣物模型（不绑骨架，不做试穿）。

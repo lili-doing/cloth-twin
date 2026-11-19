@@ -12,6 +12,7 @@ import {
   CATEGORY_LABEL,
   LAYER_LABEL,
   layerOf,
+  wearSpec,
   type Garment,
   type GarmentLayer,
 } from '../types'
@@ -126,7 +127,7 @@ export default function TryOn() {
         <div className="stage-watermark">3D</div>
         <TwinCanvas
           body={body}
-          garments={worn.map((g) => g.spec)}
+          garments={worn.map(wearSpec)}
           pose={pose}
           autoRotate={spin}
           zoom={1.2}

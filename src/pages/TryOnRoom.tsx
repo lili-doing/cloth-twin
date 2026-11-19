@@ -20,7 +20,7 @@ import {
   type Row,
   type TryLayer,
 } from '../lib/marketRows'
-import { layerOf, type BodyParams, type GarmentSpec } from '../types'
+import { layerOf, wearSpec, type BodyParams, type Garment, type GarmentSpec } from '../types'
 import { cn, money } from '../lib/utils'
 import type { PoseName } from '../three/viewer'
 
@@ -45,6 +45,9 @@ interface TryItem {
   name: string
   price: number
   spec: GarmentSpec
+  /** AI 写实 GLB 直链，进 3D 场景用真模型 */
+  modelUrl?: string
+  displayModel?: Garment['displayModel']
   /** 集市勾的 / 自己衣橱里的。决定要不要算钱、能不能买 */
   source: 'market' | 'wardrobe'
   photo?: string
@@ -92,6 +95,8 @@ export default function TryOnRoom() {
           name: r.name,
           price: r.price,
           spec: r.spec!,
+          modelUrl: r.modelUrl,
+          displayModel: r.displayModel,
           source: 'market' as const,
         })),
     [marketPick, rows],
@@ -107,6 +112,8 @@ export default function TryOnRoom() {
           name: g.name,
           price: g.price,
           spec: g.spec,
+          modelUrl: g.modelUrl,
+          displayModel: g.displayModel,
           source: 'wardrobe' as const,
           photo: g.photos[0],
         })),
@@ -237,7 +244,7 @@ export default function TryOnRoom() {
 
         <TwinCanvas
           body={body}
-          garments={worn.map((w) => w.spec)}
+          garments={worn.map((w) => wearSpec(w))}
           pose={'a' as PoseName}
           autoRotate={spin}
           zoom={1.3}

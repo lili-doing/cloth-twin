@@ -65,6 +65,9 @@ export interface Row {
   price: number
   originalPrice?: number
   spec?: GarmentSpec
+  /** AI 写实 GLB 直链（仅"我挂售的"衣物有），试穿间用它上真模型 */
+  modelUrl?: string
+  displayModel?: Garment['displayModel']
   cat: Cat6
   archived: boolean
   tryable: boolean
@@ -90,6 +93,8 @@ export function buildMarketRows(garments: Garment[], freeListings: FreeListing[]
       price: g.resalePrice ?? Math.round(g.price * 0.5),
       originalPrice: g.price,
       spec: g.spec,
+      modelUrl: g.modelUrl,
+      displayModel: g.displayModel,
       cat: layerOf(g.category) as Cat6,
       archived: true,
       tryable: true,

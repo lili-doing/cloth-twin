@@ -16,6 +16,7 @@ import { GarmentFlat } from '../components/GarmentFlat'
 import { TwinCanvas } from '../components/TwinCanvas'
 import CircleMarket from '../components/CircleMarket'
 import { Badge, Button, Sheet, inputCls } from '../components/ui'
+import { wearSpec } from '../types'
 import { cn, money } from '../lib/utils'
 
 /**
@@ -284,7 +285,7 @@ export default function Circle() {
       tryOnIds
         .map((id) => garments.find((g) => g.id === id))
         .filter((g): g is NonNullable<typeof g> => !!g)
-        .map((g) => g.spec),
+        .map(wearSpec),
     [tryOnIds, garments],
   )
 

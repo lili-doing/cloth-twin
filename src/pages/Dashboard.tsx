@@ -17,7 +17,7 @@ import { GarmentPicker } from '../components/GarmentPicker'
 import { AiBuddy } from '../components/AiBuddy'
 import { SectionTitle } from '../components/ui'
 import { baseWearGarments } from '../three/basewear'
-import { layerOf, type BodyParams, type Garment, type GarmentLayer, type Outfit } from '../types'
+import { layerOf, wearSpec, type BodyParams, type Garment, type GarmentLayer, type Outfit } from '../types'
 import { cn, hexToHsl, hueDistance, isNeutral, uid } from '../lib/utils'
 import type { PoseName } from '../three/viewer'
 
@@ -250,7 +250,7 @@ export default function Dashboard() {
 
         <TwinCanvas
           body={body}
-          garments={worn.map((g) => g.spec)}
+          garments={worn.map(wearSpec)}
           pose={pose}
           autoRotate={spin}
           zoom={1.3}

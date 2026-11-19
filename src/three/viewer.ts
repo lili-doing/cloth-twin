@@ -1,15 +1,17 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { BodyRig } from './skeleton'
 import { buildMannequin } from './mannequin'
 import { buildRealBody, getCachedBodyTemplate, loadBodyTemplate, type BodyTemplate } from './body'
 import { templateAnchors } from './avatar'
-import { buildGarment, FABRIC_CLEARANCE, girthScale, isTop, LAYER_GAP } from './garment'
+import { buildGarment, FABRIC_CLEARANCE, girthScale, isCoatTryOnTemplate, isTop, LAYER_GAP } from './garment'
 import { buildPhotoGirthTexture, createFabricMaterial, mannequinMaterial } from './fabric'
 import { buildCap, disposeCap, measureHeadFit, wearCap, type HeadFit } from './accessories'
 import { baseWearSpecs } from './basewear'
 import { BASE_FLUTTER, ClothSim, type PhysicsMode } from './cloth'
+import { proxyGlbUrl } from '../lib/glb'
 import type { BodyParams, GarmentSpec } from '../types'
 
 export type PoseName = 'a' | 't' | 'walk' | 'reach'
@@ -72,6 +74,14 @@ export class TwinViewer {
   /** 当前显示的人体：优先写实网格，加载失败/未就绪时退回程序化人台 */
   private body: THREE.SkinnedMesh | null = null
   private bodyToken = 0
+  /** 人体躯干逐高度带的前后表面（世界 z），AI 上衣按它撑深度；换身材/换人体时清空 */
+  private depthCache: {
+    y0: number
+    dy: number
+    bands: number
+    front: Float32Array
+    back: Float32Array
+  } | null = null
   private garments: THREE.SkinnedMesh[] = []
   /** 路径 B：已加载好的照片贴图缓存（photoTextureUrl → girthTexture） */
   private photoTexCache = new Map<string, THREE.Texture>()
@@ -90,6 +100,16 @@ export class TwinViewer {
   private garmentSpecs: GarmentSpec[] = []
   /** 用户当前穿在身上的（外衣 + 基础服饰，按调用方传进来的顺序） */
   private specs: GarmentSpec[] = []
+  /**
+   * aiGlb：GLB 场景缓存（url → 原始 scene，挂载时 clone）。
+   * clone 共享 geometry/material，重建衣物时绝不 dispose 它们，
+   * 只在 viewer.dispose() 时随缓存一起释放。
+   */
+  private gltfCache = new Map<string, Promise<THREE.Group | null>>()
+  /** 本轮重建中 aiGlb 衣物的挂载点；异步加载完成后回填模型 */
+  private aiGroups = new Set<THREE.Group>()
+  /** 加载失败的 aiGlb URL：之后按参数化网格回退 */
+  private aiFailed = new Set<string>()
   /** 调用方没传基础服饰时是否自动补一套。试穿页关掉，其余页面保持默认 */
   private autoBaseWear = true
   private sims: ClothSim[] = []
@@ -190,6 +210,7 @@ export class TwinViewer {
 
   setBody(params: BodyParams) {
     this.clearModel()
+    this.depthCache = null
     // 有模板就按实测比例建骨架：人物的腿长、腰线、头身比都以资产为准，
     // 衣服跟着骨架走。没有模板（首屏第一次）才退回平均人假设。
     const cached = getCachedBodyTemplate()
@@ -228,6 +249,7 @@ export class TwinViewer {
   private useRealBody(template: BodyTemplate) {
     if (!this.rig) return
     const mesh = buildRealBody(this.rig, template)
+    this.depthCache = null
     if (this.body) {
       this.model.remove(this.body)
       this.body.geometry.dispose()
@@ -261,9 +283,27 @@ export class TwinViewer {
     }
     this.garments = []
     this.garmentSpecs = []
+    // aiGlb 挂载点也一并撤下。缓存里的 geometry 是共享的不能 dispose，
+    // 只释放 wrapFlatAiGarment 克隆出来做变形的那些。
+    for (const grp of this.aiGroups) {
+      grp.traverse((o) => {
+        const m = o as THREE.Mesh
+        if (m.isMesh && m.geometry?.userData.aiClone) m.geometry.dispose()
+      })
+      this.model.remove(grp)
+    }
+    this.aiGroups.clear()
     if (!this.rig) return
 
     const list = this.effectiveSpecs()
+    // 平铺 AI 外套缺少可靠肩盖和闭合袖筒。试穿时用带完整肩袖结构的程序化
+    // 外套作为中间模板，并复用原衣照片纹理；衣橱详情仍独立展示原始 GLB。
+    // aiGlb 上衣在身上时把内衣 bra 一并藏掉：AI 领口（V 领/大圆领）直接对着
+    // 皮肤，bra 从领口探出来是一块边缘锐利的白补丁，比露出皮肤难看得多。
+    // briefs 保留——下装无论怎么穿都需要它兜底。
+    const hideBra = list.some((s) => !!s.aiModelUrl && isTop(s.category))
+    const bra = this.body?.children.find((c) => c.name === 'underwear-bra')
+    if (bra) bra.visible = !hideBra
     const bottomLike = (s: GarmentSpec) =>
       s.category === 'pants' || s.category === 'shorts' || s.category === 'skirt'
     const tierOf = (s: GarmentSpec) => (s.isBase ? 0 : 2) + (bottomLike(s) ? 0 : 1)
@@ -275,6 +315,7 @@ export class TwinViewer {
     const outsetOf = new Map<GarmentSpec, number>()
     let prevSurface = -Infinity
     for (const spec of ordered) {
+      if (spec.aiModelUrl && !isCoatTryOnTemplate(spec) && !this.aiFailed.has(spec.aiModelUrl)) continue
       const baseR = girthScale(this.rig, spec) * refR
       const outset =
         prevSurface === -Infinity
@@ -289,6 +330,15 @@ export class TwinViewer {
     const texByUrl = this.photoTexCache
 
     for (const spec of list) {
+      // aiGlb：不建参数化网格，直接挂 AI 写实 GLB（异步加载，失败回退参数化）
+      if (spec.aiModelUrl && !isCoatTryOnTemplate(spec) && !this.aiFailed.has(spec.aiModelUrl)) {
+        const group = new THREE.Group()
+        group.name = 'aiGlb'
+        this.model.add(group)
+        this.aiGroups.add(group)
+        void this.attachAiGarment(group, spec.aiModelUrl, spec)
+        continue
+      }
       const outset = outsetOf.get(spec) ?? 0
       const photoTex = spec.photoTextureUrl ? texByUrl.get(spec.photoTextureUrl) ?? null : null
       const meshes = buildGarment(
@@ -306,10 +356,409 @@ export class TwinViewer {
     }
     this.rebuildCloth()
 
-    // 路径 B：后台异步加载照片贴图，加载完立即重建（不用等下一次 setGarments）
+    // 路径 B：后台异步加载照片贴图，加载完立即重建（不用等下一次 setGarments）。
+    // aiGlb 衣物整件由 GLB 呈现，不再需要照片贴图。
     void this.ensurePhotoTextures(list).then((ready) => {
       if (ready) this.rebuildGarments()
     })
+  }
+
+  /** aiGlb：加载并缓存 GLB，返回原始 scene（调用方 clone 使用）；失败返回 null */
+  private loadAiScene(url: string): Promise<THREE.Group | null> {
+    let p = this.gltfCache.get(url)
+    if (!p) {
+      p = new Promise((resolve) => {
+        new GLTFLoader().load(
+          proxyGlbUrl(url),
+          (gltf) => resolve(gltf.scene),
+          undefined,
+          () => resolve(null),
+        )
+      })
+      this.gltfCache.set(url, p)
+    }
+    return p
+  }
+
+  private async attachAiGarment(group: THREE.Group, url: string, spec: GarmentSpec) {
+    const scene = await this.loadAiScene(url)
+    if (!scene) {
+      // 加载失败：记入失败名单并按参数化重建，保证身上一定有衣服
+      this.aiFailed.add(url)
+      if (this.aiGroups.has(group) && !this.disposed) this.rebuildGarments()
+      return
+    }
+    if (!this.aiGroups.has(group) || this.disposed || !this.rig) return
+    const inst = scene.clone(true)
+    inst.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (mesh.isMesh) mesh.castShadow = true
+    })
+    this.fitAiGarment(inst, spec)
+    group.add(inst)
+  }
+
+  /**
+   * aiGlb 上身对齐。
+   *
+   * AI 生成的衣物 GLB 是"裸衣服"：直立（Y 向上）、下摆落在 y=0、无骨骼、
+   * 比例与档案尺寸无关。对齐分三步：
+   *   1. 纵向按档案衣长（spec.length）缩放，顶边锚在肩线（下装锚在腰线）
+   *   2. 围度在胸线/臀线对应的横截带里实测模型宽深，不够包住人体就放大——
+   *      只放大不缩小，宽松是版型的一部分；AI 重建普遍偏瘦，不放大必然穿模
+   *   3. 水平居中到人体中轴
+   */
+  private fitAiGarment(inst: THREE.Object3D, spec: GarmentSpec) {
+    const rig = this.rig!
+    const lm = rig.lm
+    inst.updateMatrixWorld(true)
+    const box = new THREE.Box3().setFromObject(inst)
+    const size = box.getSize(new THREE.Vector3())
+    const center = box.getCenter(new THREE.Vector3())
+    if (size.y < 1e-4) return
+
+    const isBottom = spec.category === 'pants' || spec.category === 'shorts' || spec.category === 'skirt'
+    const anchorY = isBottom ? lm.waistY + 0.01 * lm.H : lm.shoulderY
+    const desired = Math.max(spec.length / 100, 0.15)
+    const sy = desired / size.y
+
+    // 平铺检测：上装整件的最大深宽比 < 0.17 视为"平铺照片型"重建
+    // （正常 ghost-mannequin 上装在 0.3+，平铺外套只有 0.15 左右）。
+    // 这类模型直接套在身上就是一块平板悬在身前——改走柱面环绕"卷"上去。
+    const topLike = isTop(spec.category)
+    if (topLike) {
+      let maxD = 0
+      for (let f = 0.15; f <= 0.9; f += 0.15) {
+        const m = this.measureAiSlab(inst, box.min.y + f * size.y, Math.max(0.025 * size.y, 0.01))
+        maxD = Math.max(maxD, m.d)
+      }
+      if (maxD < 0.17 * size.y) {
+        this.wrapFlatAiGarment(inst, spec, box, center, anchorY, desired)
+        return
+      }
+    }
+
+    // 围度参照高度：上装取胸线，下装取臀线；换算成"距模型顶边的比例"
+    const zoneY = isBottom ? lm.hipY : lm.chestY
+    const fracTop = Math.min(0.75, Math.max(0, (anchorY - zoneY) / desired))
+    const slabCenter = box.max.y - fracTop * size.y
+    const slabHalf = Math.max(0.025 * size.y, 0.01)
+    const g = this.measureAiSlab(inst, slabCenter, slabHalf)
+    // 下装贴身要求更高，留更大余量；上限防止 AI 模型过扁时横纵向拉伸失真
+    const margin = isBottom ? 1.08 : 1.05
+    const cap = isBottom ? 1.6 : 2.0
+    const targetW = rig.radiusAt(zoneY).rx * 2 * margin
+    const targetD = rig.radiusAt(zoneY).rz * 2 * margin
+    const sx = g.w > 1e-4 ? Math.min(cap, Math.max(1, targetW / g.w)) : 1
+    const sz = g.d > 1e-4 ? Math.min(cap, Math.max(1, targetD / g.d)) : 1
+
+    inst.scale.set(sx, sy, sz)
+    inst.position.set(-center.x * sx, anchorY - box.max.y * sy, -center.z * sz)
+  }
+
+  /**
+   * "薄壳型" aiGlb 的上身贴合：沿深度方向逐顶点充气。
+   *
+   * AI 从商品正面照重建的衣物（外套、衬衫）是前后两片很浅的壳体：正视轮廓、
+   * 袖子走向、下摆形状都是对的，但前后厚度只有几厘米（约为人体深度的三分之一），
+   * 直接套上去整片埋进躯干。早先的柱面重投影虽然补上了厚度，却把袖子和下摆
+   * 一起卷变形了——袖子缩进手臂内侧、下摆外扩成喇叭，穿在身上和衣橱里
+   * 完全是两件衣服。
+   *
+   * 这里保留 x/y 几何原样（正面轮廓 = 衣橱里看到的轮廓），只放大深度：
+   *
+   *     z' = zc + (z − zc)·k(|x|)
+   *
+   * k 在躯干区取到 kMax：前片推到胸前、后片推到背后，围出能包住人体的截面；
+   * 到袖片平滑回落（袖子本来就是围着胳膊的筒，按躯干倍率放大会变成蹼）。
+   * k 只是顶点位置的连续函数——这类 GLB 常被拆成上千个 UV 岛，
+   * 逐岛/逐 mesh 变形会在缝上裂开，位置场不会。
+   */
+  private wrapFlatAiGarment(
+    inst: THREE.Object3D,
+    spec: GarmentSpec,
+    box: THREE.Box3,
+    center: THREE.Vector3,
+    anchorY: number,
+    desired: number,
+  ) {
+    const rig = this.rig!
+    const lm = rig.lm
+    const size = box.getSize(new THREE.Vector3())
+
+    // 衣身半宽（不含袖片）：肩部高度那一层从 x=0 往外的第一簇（衣身）的边界。
+    // 裁片与袖片在这一带是分开的两簇，网格有真实缝隙。
+    const panelHalf = Math.max(
+      0.1,
+      this.measurePanelHalf(inst, box.min.y + 0.86 * size.y, 0.04 * size.y),
+    )
+    const s = desired / size.y
+
+    // 前后壳在胸线处的深度中心与半深（只量中央带，避开袖片）
+    const shell = this.measureShell(inst, box.min.y + 0.45 * size.y, 0.06 * size.y, panelHalf * 0.8)
+    const girth = Math.min(1.45, Math.max(0.95, girthScale(rig, spec)))
+
+    // 逐高度带量一遍前后壳：衣身每一层的厚度比例并不一致（胸前平、下摆鼓），
+    // 用同一个倍率会把某一层撑过头、另一层又不够。按带归一化到"该高度的人体厚度"
+    const bands = 24
+    const step = size.y / bands
+    const frontArr = new Float32Array(bands).fill(-Infinity)
+    const backArr = new Float32Array(bands).fill(Infinity)
+    const tmp = new THREE.Vector3()
+    inst.updateMatrixWorld(true)
+    inst.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh || !mesh.geometry?.attributes?.position) return
+      const pos = mesh.geometry.attributes.position
+      for (let i = 0; i < pos.count; i += 2) {
+        tmp.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
+        if (Math.abs(tmp.x) > panelHalf * 0.8) continue
+        const b = Math.min(bands - 1, Math.max(0, Math.floor((tmp.y - box.min.y) / step)))
+        if (tmp.z > frontArr[b]) frontArr[b] = tmp.z
+        if (tmp.z < backArr[b]) backArr[b] = tmp.z
+      }
+    })
+    for (let i = 1; i < bands; i++) {
+      if (!Number.isFinite(frontArr[i])) {
+        frontArr[i] = frontArr[i - 1]
+        backArr[i] = backArr[i - 1]
+      }
+    }
+    for (let i = bands - 2; i >= 0; i--) {
+      if (!Number.isFinite(frontArr[i])) {
+        frontArr[i] = frontArr[i + 1]
+        backArr[i] = backArr[i + 1]
+      }
+    }
+
+    // 躯干满倍率、袖片不做躯干映射（袖子另外按臂轴径向撑开）
+    const torsoEdge = panelHalf * 0.62
+    const sleeveEdge = panelHalf * 1.05
+    // 手臂轴（肩关节→腕），袖片要按它做径向判断
+    const armAxis = (sign: 1 | -1) => {
+      const o = new THREE.Vector3(sign * lm.armOriginX, lm.armOriginY, -0.033 * lm.H)
+      const d = new THREE.Vector3(sign * 0.208 * lm.H, 0.526 * lm.H, -0.036 * lm.H)
+        .sub(o)
+        .normalize()
+      return { o, d }
+    }
+    const axes: Record<1 | -1, { o: THREE.Vector3; d: THREE.Vector3 }> = {
+      1: armAxis(1),
+      [-1]: armAxis(-1),
+    }
+    const v = new THREE.Vector3()
+    const perp = new THREE.Vector3()
+    const dAxis = new THREE.Vector3()
+    const inv = new THREE.Matrix4()
+    const topY = isTop(spec.category) ? lm.neckY : anchorY
+
+    inst.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh || !mesh.geometry?.attributes?.position) return
+      // 缓存里的 geometry 是共享的，变形只作用于这一份实例
+      const geo = mesh.geometry.clone()
+      geo.userData.aiClone = true
+      inv.copy(mesh.matrixWorld).invert()
+      const pos = geo.attributes.position as THREE.BufferAttribute
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
+        const ax = Math.abs(v.x)
+        const t = ax <= torsoEdge ? 0 : Math.min(1, (ax - torsoEdge) / (sleeveEdge - torsoEdge))
+        const w = t * t * (3 - 2 * t)
+        // 该高度的人体前后半深（换算回照片空间）→ 这一层要撑到多厚
+        const bf = Math.min(bands - 1, Math.max(0, (v.y - box.min.y) / step))
+        const i0 = Math.floor(bf)
+        const i1 = Math.min(bands - 1, i0 + 1)
+        const fr = bf - i0
+        const fz = frontArr[i0] * (1 - fr) + frontArr[i1] * fr
+        const bz = backArr[i0] * (1 - fr) + backArr[i1] * fr
+        const zcL = (fz + bz) / 2
+        const halfL = Math.max((fz - bz) / 2, 0.006)
+        const yBody = topY + (v.y - box.max.y) * s
+        const bd = this.bodyDepthAt(yBody)
+        const need = bd.half * girth + 0.014
+        // 这一层的原始半深往往只有人体的一半（下摆/领口更薄），倍率是精确解，
+        // 上限只防退化带（半深 6mm 时约 29 倍），不能压到 6——压了下摆就会埋进身体
+        const kL = Math.min(40, Math.max(1, need / s / halfL))
+        // 躯干：把这一层的前后壳按比例撑到人体厚度，中心对到人体中轴
+        const zTorso0 = (v.z - zcL) * kL + bd.zc / s
+        // 袖片：保持原样（只去掉整体平移），厚度由下面的臂轴径向撑开负责
+        const zSleeve = v.z - shell.zc
+        let z = zTorso0 * (1 - w) + zSleeve * w
+        const ySurf = Math.min(lm.shoulderY + 0.01, Math.max(lm.hipY - 0.02, yBody))
+        const rx = Math.max(0.05, rig.radiusAt(ySurf).rx)
+        // 门襟/拉链槽在原始模型里是凹进去的，按同一倍率放大后会掉进人体；
+        // 同一层两侧的深度是线性缩放的，也常比人体截面浅；肩部袖片混合区同理。
+        // 所以对"混合后的最终深度"再给一个按人体 4 次超椭圆横截面算出的下限：
+        // 只抬进人体的部分、不动其余，函数在 x/y 上连续，不会碎面。
+        const cxo = Math.min(0.99, Math.abs(s * v.x) / rx)
+        const zSurf = bd.half * Math.pow(1 - Math.pow(cxo, 4), 0.25)
+        const wz = s * z
+        if (wz >= bd.zc) {
+          const lim = bd.zc + zSurf + 0.01
+          if (wz < lim) z = lim / s
+        } else {
+          const lim = bd.zc - zSurf - 0.01
+          if (wz > lim) z = lim / s
+        }
+        v.setZ(z)
+        // 袖筒半径不足时按臂轴往外撑（只放大不缩小）：AI 的重建袖筒普遍比胳膊细，
+        // 不撑开前臂/肘部就会从袖子里穿出来
+        if (w > 1e-3) {
+          const axis = axes[v.x >= 0 ? 1 : -1]
+          const along = dAxis.copy(v).sub(axis.o).dot(axis.d)
+          const tArm = Math.min(1, Math.max(0, along / Math.max(lm.armLen, 1e-3)))
+          perp.copy(v).sub(axis.o).addScaledVector(axis.d, -along)
+          const r = Math.max(perp.length(), 1e-3)
+          const rNeed = 0.033 * lm.H * (1.05 - 0.3 * tArm) + 0.012
+          const m = Math.min(1.8, Math.max(1, rNeed / r))
+          v.addScaledVector(perp, (m - 1) * w)
+        }
+        v.applyMatrix4(inv)
+        pos.setXYZ(i, v.x, v.y, v.z)
+      }
+      pos.needsUpdate = true
+      geo.computeVertexNormals()
+      mesh.geometry = geo
+    })
+
+    inst.scale.setScalar(s)
+    // 领口最高点锚在颈根：外套的领圈就落在脖子上。锚在肩关节会整件往下掉
+    // 半个领高，看起来像从肩膀上滑下来。各层深度已在变形里归到身体中轴
+    inst.position.set(-center.x * s, topY - box.max.y * s, 0)
+  }
+
+  /** 某一高度层里从 x=0 往外第一簇的边界（世界空间），用来分开衣身与袖片 */
+  private measurePanelHalf(root: THREE.Object3D, yCenter: number, half: number) {
+    const xs: number[] = []
+    const v = new THREE.Vector3()
+    root.updateMatrixWorld(true)
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh || !mesh.geometry?.attributes?.position) return
+      const pos = mesh.geometry.attributes.position
+      for (let i = 0; i < pos.count; i += 2) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
+        if (Math.abs(v.y - yCenter) > half) continue
+        xs.push(Math.abs(v.x))
+      }
+    })
+    if (!xs.length) return 0.2
+    xs.sort((a, b) => a - b)
+    for (let i = 1; i < xs.length; i++) if (xs[i] - xs[i - 1] > 0.03) return xs[i - 1]
+    return xs[xs.length - 1]
+  }
+
+  /** 衣身前后壳的深度中心与半深（只在 |x| < xLimit 的中央带取点） */
+  private measureShell(root: THREE.Object3D, yCenter: number, half: number, xLimit: number) {
+    let front = -Infinity
+    let back = Infinity
+    const v = new THREE.Vector3()
+    root.updateMatrixWorld(true)
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh || !mesh.geometry?.attributes?.position) return
+      const pos = mesh.geometry.attributes.position
+      for (let i = 0; i < pos.count; i += 2) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
+        if (Math.abs(v.y - yCenter) > half || Math.abs(v.x) > xLimit) continue
+        if (v.z > front) front = v.z
+        if (v.z < back) back = v.z
+      }
+    })
+    if (!Number.isFinite(front) || !Number.isFinite(back)) return { zc: 0, half: 0.03 }
+    return { zc: (front + back) / 2, half: Math.max(0.008, (front - back) / 2) }
+  }
+
+  /**
+   * 某高度人体躯干的前后表面（世界 z）与半深。
+   *
+   * 骨架的 radiusAt 是"该高度最宽截面"的椭圆近似，肩、髋这些收窄的高度会
+   * 撑出好几厘米空气。AI 上衣每一层都按这里实测的体表撑开，才贴着身体。
+   */
+  private bodyDepthAt(y: number) {
+    const prof = this.bodyDepth()
+    const rig = this.rig
+    if (!prof || !rig) return { zc: 0, half: rig ? rig.radiusAt(y).rz : 0.11 }
+    const lm = rig.lm
+    // 领口以上按肩线、下摆以下按髋线：衣摆是垂着的，不该跟着大腿收缩
+    const yy = Math.min(lm.shoulderY + 0.01, Math.max(lm.hipY - 0.02, y))
+    const f = (yy - prof.y0) / prof.dy
+    const i0 = Math.min(prof.bands - 1, Math.max(0, Math.floor(f)))
+    const i1 = Math.min(prof.bands - 1, i0 + 1)
+    const t = Math.min(1, Math.max(0, f - i0))
+    const front = prof.front[i0] * (1 - t) + prof.front[i1] * t
+    const back = prof.back[i0] * (1 - t) + prof.back[i1] * t
+    return { zc: (front + back) / 2, half: Math.max(0.02, (front - back) / 2) }
+  }
+
+  /** 扫描人体网格，按高度带记录正中央（|x| < 0.1）的前后表面 z */
+  private bodyDepth() {
+    if (this.depthCache) return this.depthCache
+    const body = this.body
+    const rig = this.rig
+    if (!body || !rig) return null
+    const bands = 32
+    const y0 = rig.lm.hipY - 0.06
+    const dy = (rig.lm.shoulderY + 0.02 - y0) / bands
+    const front = new Float32Array(bands).fill(-Infinity)
+    const back = new Float32Array(bands).fill(Infinity)
+    const v = new THREE.Vector3()
+    body.updateMatrixWorld(true)
+    body.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh || !mesh.geometry?.attributes?.position) return
+      if (mesh.name === 'hair' || mesh.name === 'eyes' || mesh.name === 'underwear-bra') return
+      const pos = mesh.geometry.attributes.position
+      for (let i = 0; i < pos.count; i += 2) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
+        if (Math.abs(v.x) > 0.1) continue
+        const b = Math.floor((v.y - y0) / dy)
+        if (b < 0 || b >= bands) continue
+        if (v.z > front[b]) front[b] = v.z
+        if (v.z < back[b]) back[b] = v.z
+      }
+    })
+    for (let i = 0; i < bands; i++) {
+      if (Number.isFinite(front[i])) continue
+      let lo = i - 1
+      let hi = i + 1
+      while (lo >= 0 && !Number.isFinite(front[lo])) lo--
+      while (hi < bands && !Number.isFinite(front[hi])) hi++
+      const a = lo >= 0 ? front[lo] : hi < bands ? front[hi] : 0
+      const b = lo >= 0 ? back[lo] : hi < bands ? back[hi] : 0
+      front[i] = a
+      back[i] = b
+    }
+    this.depthCache = { y0, dy, bands, front, back }
+    return this.depthCache
+  }
+
+  /** 统计 slab 高度带内顶点的 x/z 范围（世界空间），用于估算模型围度 */
+  private measureAiSlab(root: THREE.Object3D, yCenter: number, half: number) {
+    let minX = Infinity
+    let maxX = -Infinity
+    let minZ = Infinity
+    let maxZ = -Infinity
+    const v = new THREE.Vector3()
+    root.updateMatrixWorld(true)
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh || !mesh.geometry?.attributes?.position) return
+      const pos = mesh.geometry.attributes.position
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
+        if (Math.abs(v.y - yCenter) > half) continue
+        if (v.x < minX) minX = v.x
+        if (v.x > maxX) maxX = v.x
+        if (v.z < minZ) minZ = v.z
+        if (v.z > maxZ) maxZ = v.z
+      }
+    })
+    return {
+      w: maxX === -Infinity ? 0 : maxX - minX,
+      d: maxZ === -Infinity ? 0 : maxZ - minZ,
+    }
   }
 
   /**
@@ -319,10 +768,18 @@ export class TwinViewer {
    */
   private async ensurePhotoTextures(list: GarmentSpec[]): Promise<boolean> {
     let changed = false
-    const needed = new Set(list.map((s) => s.photoTextureUrl).filter(Boolean) as string[])
-    for (const url of needed) {
+    const needed = new Map<string, GarmentSpec>()
+    for (const spec of list) {
+      if (!spec.photoTextureUrl || (spec.aiModelUrl && !isCoatTryOnTemplate(spec))) continue
+      needed.set(spec.photoTextureUrl, spec)
+    }
+    for (const [url, spec] of needed) {
       if (this.photoTexCache.has(url)) continue
-      const tex = await buildPhotoGirthTexture({ photoTextureUrl: url } as GarmentSpec)
+      const template = isCoatTryOnTemplate(spec)
+      const tex = await buildPhotoGirthTexture(
+        template ? spec : ({ photoTextureUrl: url } as GarmentSpec),
+        template,
+      )
       if (tex) {
         this.photoTexCache.set(url, tex)
         changed = true
@@ -360,7 +817,21 @@ export class TwinViewer {
             ease: ref ? ref.ease : s.ease,
           }
         })
-    return this.fitBaseSleeves(list)
+    // aiGlb 衣物整件由 GLB 呈现，AI 重建的模型普遍比参数化层"薄"，
+    // 贴在里面的基础层只会从领口/髋侧顶出来——相应地藏掉：
+    //   封裆下装（长裤/短裤）→ 藏基础短裤；半裙下摆开口，仍要短裤打底
+    //   上衣/连衣裙 → 藏基础白 T；领口直接露出皮肤（bra 一并藏，见 rebuildGarments）
+    const hasAiClosedBottom = list.some(
+      (s) => s.aiModelUrl && (s.category === 'pants' || s.category === 'shorts'),
+    )
+    const hasAiTopLike = list.some((s) => !!s.aiModelUrl && isTop(s.category))
+    const filtered = list.filter((s) => {
+      if (!s.isBase) return true
+      if (hasAiClosedBottom && s.category === 'shorts') return false
+      if (hasAiTopLike && s.category === 'tee') return false
+      return true
+    })
+    return this.fitBaseSleeves(filtered)
   }
 
   /**
@@ -556,6 +1027,8 @@ export class TwinViewer {
     }
     this.garments = []
     this.garmentSpecs = []
+    for (const grp of this.aiGroups) this.model.remove(grp)
+    this.aiGroups.clear()
     this.removeCapMesh()
     this.hairMesh = null
     if (this.body) {
@@ -615,6 +1088,26 @@ export class TwinViewer {
     cancelAnimationFrame(this.raf)
     this.observer?.disconnect()
     this.clearModel()
+    // aiGlb 缓存的 geometry/material 在这里统一释放
+    for (const p of this.gltfCache.values()) {
+      void p.then((scene) => {
+        if (!scene) return
+        scene.traverse((o) => {
+          const mesh = o as THREE.Mesh
+          if (!mesh.isMesh) return
+          mesh.geometry?.dispose()
+          const mat = mesh.material as THREE.MeshStandardMaterial | THREE.MeshStandardMaterial[]
+          const list = Array.isArray(mat) ? mat : [mat]
+          for (const m of list) {
+            for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap'] as const) {
+              m[key]?.dispose()
+            }
+            m.dispose()
+          }
+        })
+      })
+    }
+    this.gltfCache.clear()
     this.controls.dispose()
     this.renderer.dispose()
   }

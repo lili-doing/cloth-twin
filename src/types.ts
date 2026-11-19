@@ -75,6 +75,11 @@ export interface GarmentSpec {
    */
   photoTextureUrl?: string
   backTextureUrl?: string | null
+  /**
+   * 运行时字段（不入库）：试穿场景直接加载的 AI 写实 GLB。
+   * TryOn 组装 spec 时从 Garment.modelUrl 注入，让试穿与衣橱详情看到同一件衣服。
+   */
+  aiModelUrl?: string
 }
 
 /**
@@ -168,6 +173,20 @@ export interface Garment {
   displayModel?: 'parametric' | 'photoMesh' | 'aiGlb'
   /** 纯代码伪 3D 模型所需的照片 URL（正面 + 背面可选） */
   photoMeshPhotos?: { front: string; back?: string | null }
+}
+
+/**
+ * 试穿场景的 spec 组装：AI 写实衣物（aiGlb）带上 modelUrl，
+ * 衣橱详情仍展示原始 GLB；试穿时下装等品类可直接挂载，带正面照片的平铺外套
+ * 则使用完整肩袖模板 + 照片纹理适配。参数化衣物原样返回（undefined 不进 JSON）。
+ */
+export function wearSpec(src: {
+  spec: GarmentSpec
+  displayModel?: Garment['displayModel']
+  modelUrl?: string
+}): GarmentSpec {
+  const useAi = src.displayModel === 'aiGlb' || (!src.displayModel && !!src.modelUrl)
+  return { ...src.spec, aiModelUrl: useAi ? src.modelUrl : undefined }
 }
 
 /**
