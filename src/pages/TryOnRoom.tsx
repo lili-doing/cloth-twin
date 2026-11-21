@@ -17,10 +17,11 @@ import {
   LAYER_SHORT,
   buildMarketRows,
   resolveWorn,
-  type Row,
   type TryLayer,
 } from '../lib/marketRows'
 import { layerOf, wearSpec, type BodyParams, type Garment, type GarmentSpec } from '../types'
+import { CATALOG } from '../data/catalog'
+import { TRADED_GARMENT_IDS } from '../data/secondhand'
 import { cn, money } from '../lib/utils'
 import type { PoseName } from '../three/viewer'
 
@@ -74,6 +75,7 @@ export default function TryOnRoom() {
   const navigate = useNavigate()
   const garments = useStore((s) => s.garments)
   const freeListings = useStore((s) => s.freeListings)
+  const soldIds = useStore((s) => s.soldIds)
   const body = useStore((s) => s.body)
   const marketPick = useStore((s) => s.marketPick)
   const setMarketPick = useStore((s) => s.setMarketPick)
@@ -82,31 +84,46 @@ export default function TryOnRoom() {
   const [spin, setSpin] = useState(false)
   const [layer, setLayer] = useState<TryLayer>('top')
 
-  const rows = useMemo(() => buildMarketRows(garments, freeListings), [garments, freeListings])
+  const rows = useMemo(
+    () => buildMarketRows(garments, freeListings, soldIds),
+    [garments, freeListings, soldIds],
+  )
 
-  /** 集市里勾的，按勾选顺序 */
-  const picked = useMemo<TryItem[]>(
-    () =>
-      marketPick
-        .map((id) => rows.find((r) => r.id === id))
-        .filter((r): r is Row => !!r && !!r.spec)
-        .map((r) => ({
+  /** 集市 / 商城勾的，按勾选顺序 */
+  const picked = useMemo<TryItem[]>(() => {
+    const out: TryItem[] = []
+    for (const id of marketPick) {
+      const r = rows.find((x) => x.id === id)
+      if (r && r.spec) {
+        out.push({
           id: r.id,
           name: r.name,
           price: r.price,
-          spec: r.spec!,
+          spec: r.spec,
           modelUrl: r.modelUrl,
           displayModel: r.displayModel,
-          source: 'market' as const,
-        })),
-    [marketPick, rows],
-  )
+          source: 'market',
+        })
+        continue
+      }
+      /*
+       * 商城的一手货不在 marketRows 里——那张表只装二手和自由发布的闲置。
+       * 商城勾选也写进同一个 marketPick，所以这里回落到品牌目录。
+       * 两边的 id 前缀不同（p… / m… / g_…），不会撞。
+       */
+      const p = CATALOG.find((c) => c.id === id)
+      if (p) {
+        out.push({ id: p.id, name: p.name, price: p.price, spec: p.spec, source: 'market' })
+      }
+    }
+    return out
+  }, [marketPick, rows])
 
-  /** 自己衣橱里的（基础贴身层不算，身上本来就穿着） */
+  /** 自己衣橱里的（基础贴身层不算，身上本来就穿着；已经卖掉的也拿不到了） */
   const wardrobe = useMemo<TryItem[]>(
     () =>
       garments
-        .filter((g) => !g.isBase)
+        .filter((g) => !g.isBase && !TRADED_GARMENT_IDS.has(g.id))
         .map((g) => ({
           id: g.id,
           name: g.name,
@@ -195,7 +212,7 @@ export default function TryOnRoom() {
   const rail = grouped[layer]
   const railEmpty = rail.market.length === 0 && rail.mine.length === 0
 
-  /* 两边都空：既没勾集市的，衣橱里也没有可试的 */
+  /* 两边都空：既没勾商城/集市的，衣橱里也没有可试的 */
   if (!picked.length && !wardrobe.length) {
     return (
       <div className="pb-10">
@@ -206,7 +223,7 @@ export default function TryOnRoom() {
           </div>
           <div className="mt-4 text-[14px] font-medium">还没有可试的衣服</div>
           <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted">
-            先去衣橱建一件，或者回集市点卡片右下角的「试穿+」挑几件。
+            先去衣橱建一件，或者到商城、集市点卡片上的「试穿+」挑几件。
           </p>
           <div className="mt-5 flex gap-2">
             <button
@@ -216,10 +233,10 @@ export default function TryOnRoom() {
               去衣橱
             </button>
             <button
-              onClick={() => navigate('/circle?tab=market')}
+              onClick={() => navigate('/shop')}
               className="flex-1 rounded-full bg-accent px-4 py-2.5 text-[12.5px] font-medium text-white active:scale-95"
             >
-              去集市
+              去商城
             </button>
           </div>
         </div>
@@ -290,7 +307,7 @@ export default function TryOnRoom() {
 
             {rail.market.length > 0 && (
               <>
-                <RailLabel icon={<Store size={7} />}>集市</RailLabel>
+                <RailLabel icon={<Store size={7} />}>勾选</RailLabel>
                 {rail.market.map((p) => (
                   <RailCard
                     key={p.id}
@@ -329,7 +346,7 @@ export default function TryOnRoom() {
         <div className="absolute right-2.5 top-[36px] z-20 w-[118px]">
           <div className="rounded-2xl bg-white/88 p-2 shadow-card backdrop-blur-xl">
             <div className="flex items-baseline justify-between">
-              <span className="text-[9px] text-faint">你选的</span>
+              <span className="text-[9px] text-faint">身上</span>
               <span className="tabular text-[9px] text-faint">{worn.length} 件</span>
             </div>
 
@@ -439,7 +456,7 @@ export default function TryOnRoom() {
           {toBuy.length ? `去购买 · ${toBuy.length} 件 ${money(total)}` : '身上没有要买的'}
         </button>
         <p className="mt-2 text-center text-[10px] leading-relaxed text-faint">
-          试穿效果由孪生模型实时渲染，不是实拍。只有集市那几件要付钱，自己衣橱里的直接穿。
+          试穿效果由孪生模型实时渲染，不是实拍。只有勾选的、还没买的要付钱，自己衣橱里的直接穿。
         </p>
       </div>
 
@@ -449,9 +466,9 @@ export default function TryOnRoom() {
           <div className="text-[11.5px] font-medium">试穿间怎么用</div>
           <ul className="mt-2 space-y-2">
             {[
-              ['挑', '左栏有你自己衣橱里的，也有集市里刚勾的，按「上/下/连/外」分层挑'],
+              ['挑', '左栏有你自己衣橱里的，也有商城/集市里勾的，按「上/下/连/外」分层挑'],
               ['换', '点一下穿上，再点一下脱下；同层的会自动换掉，不用先脱'],
-              ['买', '满意了直接去购买。自己衣橱里的不用付钱，只结集市那几件'],
+              ['买', '满意了直接去购买。自己衣橱里的不用付钱，只结还没买的那几件'],
             ].map(([k, v]) => (
               <li key={k} className="flex gap-2.5">
                 <span className="mt-px grid h-4 w-4 shrink-0 place-items-center rounded-md bg-accent-soft text-[9px] font-medium text-accent">
@@ -479,10 +496,10 @@ function RoomHeader({
   hasWardrobe: boolean
 }) {
   const sub = count
-    ? `集市挑了 ${count} 件${hasWardrobe ? ' · 也能混搭自己的衣服' : ''}`
+    ? `试穿清单 ${count} 件${hasWardrobe ? ' · 也能混搭自己的衣服' : ''}`
     : hasWardrobe
       ? '左边是你衣橱里的，点一件就能上身'
-      : '先去集市挑几件，或者回衣橱看看'
+      : '先去商城或集市挑几件，或者回衣橱看看'
   return (
     <header className="flex items-center gap-3 px-4 pt-4">
       <button

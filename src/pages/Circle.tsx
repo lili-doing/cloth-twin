@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Check,
@@ -16,6 +16,8 @@ import { GarmentFlat } from '../components/GarmentFlat'
 import { TwinCanvas } from '../components/TwinCanvas'
 import CircleMarket from '../components/CircleMarket'
 import { Badge, Button, Sheet, inputCls } from '../components/ui'
+import { SECONDHAND } from '../data/secondhand'
+import { usePersistentState } from '../lib/usePersistentState'
 import { wearSpec } from '../types'
 import { cn, money } from '../lib/utils'
 
@@ -75,6 +77,13 @@ type Cat = (typeof CATS)[number]
 
 /* ---------------- 推荐流 ---------------- */
 
+/**
+ * 动态里的衣服全部指向 `SECONDHAND`（别人挂出来的闲置），**不能**指向自己衣橱的档案。
+ *
+ * 原来这五条都引用了 `g_xxx`，等于阿柚、小满发的是我自己的衣服，小满那条
+ * 「风衣挂二手了」正好是我在交易页显示「待寄件」的那件——同一个源头在两个方向都漏。
+ */
+
 type FeedKind = 'look' | 'sale'
 
 interface Post {
@@ -100,8 +109,8 @@ const POSTS: Post[] = [
     hue: 262,
     circle: '上班族通勤',
     at: '2 小时前',
-    text: '条纹衬衫 + 黑直筒，秋天最稳的一套。衬衫下摆别全塞，留一点更松弛。',
-    ids: ['g_shirt_stripe', 'g_pants_black'],
+    text: '亚麻衬衫配西装直筒裤，通勤最稳的一套。衬衫下摆别全塞，留一点更松弛。',
+    ids: ['sh1', 'sh13'],
     likes: 128,
     comments: 12,
   },
@@ -112,12 +121,12 @@ const POSTS: Post[] = [
     hue: 36,
     circle: '东华 · 服装学院',
     at: '3 小时前',
-    text: '风衣挂二手了，穿 3 次，M 码。同校可以面交，档案直通不用重新量。',
-    ids: ['g_trench_khaki'],
+    text: '灯芯绒夹克挂二手了，穿过 5 次，M 码。同校可以面交，档案直通不用重新量。',
+    ids: ['sh3'],
     likes: 41,
     comments: 6,
-    price: 680,
-    original: 1290,
+    price: 450,
+    original: 799,
   },
   {
     id: 'p3',
@@ -126,8 +135,8 @@ const POSTS: Post[] = [
     hue: 168,
     circle: '00 后衣柜',
     at: '5 小时前',
-    text: '奶咖卫衣配直筒牛仔，早八也能穿出门。这套我存了三天，今天终于穿上了。',
-    ids: ['g_hoodie_oat', 'g_denim_blue'],
+    text: '珊瑚粉卫衣配深灰牛仔，早八也能穿出门。这套我存了三天，今天终于穿上了。',
+    ids: ['sh7', 'sh5'],
     likes: 96,
     comments: 9,
   },
@@ -138,8 +147,8 @@ const POSTS: Post[] = [
     hue: 292,
     circle: 'KPOP 同款',
     at: '昨天',
-    text: '把打歌服拆成能日常穿的两件：亮色上衣 + 深色下装，只留一个重点。',
-    ids: ['g_shell_orange_m', 'g_cargo_m'],
+    text: '把打歌服拆成能日常穿的两件：短开衫 + 泡泡袖短裙，只留一个重点。',
+    ids: ['sh2', 'sh4'],
     likes: 233,
     comments: 28,
   },
@@ -150,11 +159,11 @@ const POSTS: Post[] = [
     hue: 200,
     circle: '街头摄影',
     at: '昨天',
-    text: '这条阔腿裤出片率太高了，但我穿短了。¥180 出，档案可查洗护记录。',
-    ids: ['g_pants_wide'],
+    text: '这条针织背心裙出片率太高了，但我穿短了。¥149 出，档案可查洗护记录。',
+    ids: ['sh9'],
     likes: 18,
     comments: 4,
-    price: 180,
+    price: 149,
     original: 399,
   },
 ]
@@ -213,7 +222,7 @@ export default function Circle() {
   const garments = useStore((s) => s.garments)
   const body = useStore((s) => s.body)
   const tryOnIds = useStore((s) => s.tryOnIds)
-  const setTryOn = useStore((s) => s.setTryOn)
+  const setMarketPick = useStore((s) => s.setMarketPick)
 
   /**
    * 当前在哪一栏，存在 URL 上，不放组件状态。
@@ -235,16 +244,21 @@ export default function Circle() {
 
   /* 推荐 */
   const [feedFilter, setFeedFilter] = useState<'全部' | '穿搭' | '出售' | '关注'>('全部')
-  const [liked, setLiked] = useState<string[]>([])
+  const [liked, setLiked] = usePersistentState<string[]>('ct_circle_liked', [])
 
   /* 发现 */
-  /** 发现页两个栏目：动态是交流内容，圈子是找同好 */
-  const [dtab, setDtab] = useState<'moments' | 'circles'>('circles')
+  /**
+   * 两个栏目：动态是交流内容，发现是找同好。
+   *
+   * 默认落在「动态」——进圈子第一眼该看到别人在穿什么，而不是一份名单。
+   * 「发现」这个名字也顺手错开了页头的一级标题「圈子」，不然两级标题同名。
+   */
+  const [dtab, setDtab] = useState<'moments' | 'circles'>('moments')
   const [cat, setCat] = useState<Cat>('全部')
   const [q, setQ] = useState('')
-  const [joined, setJoined] = useState<string[]>(['c1', 'c11'])
+  const [joined, setJoined] = usePersistentState<string[]>('ct_circle_joined', ['c1', 'c11'])
   const [createOpen, setCreateOpen] = useState(false)
-  const [extra, setExtra] = useState<CircleItem[]>([])
+  const [extra, setExtra] = usePersistentState<CircleItem[]>('ct_circle_extra', [])
   const [draft, setDraft] = useState<{ name: string; kind: Kind; desc: string }>({
     name: '',
     kind: '兴趣',
@@ -252,7 +266,12 @@ export default function Circle() {
   })
 
   /* 消息 */
-  const [msgs, setMsgs] = useState(SEED_MSGS)
+  const [msgs, setMsgs] = usePersistentState<Record<string, { me: boolean; text: string }[]>>(
+    'ct_circle_msgs',
+    SEED_MSGS,
+  )
+  /** 会话列表也要能改：读完要把未读清零，不然红点永远挂着 */
+  const [convs, setConvs] = usePersistentState<Conv[]>('ct_circle_convs', CONVS)
   const [openConv, setOpenConv] = useState<Conv | null>(null)
   const [typed, setTyped] = useState('')
   const [groupOpen, setGroupOpen] = useState(false)
@@ -289,10 +308,30 @@ export default function Circle() {
     [tryOnIds, garments],
   )
 
-  /** 抄这套 = 直接把这套穿上，回首页的 3D */
+  /**
+   * 动态里的衣服有两种来源：二手集市（sh*，别人的闲置）和自己衣橱（g_*，历史数据兜底）。
+   * 统一在这里还原成「名字 + spec + 封面」，渲染层就不用管 id 前缀了。
+   */
+  const feedItem = useCallback(
+    (id: string) => {
+      const g = garments.find((x) => x.id === id)
+      if (g) return { id, name: g.name, spec: g.spec, photo: g.photos[0] as string | undefined }
+      const s = SECONDHAND.find((x) => x.id === id)
+      if (s) return { id, name: s.name, spec: s.spec, photo: undefined }
+      return null
+    },
+    [garments],
+  )
+
+  /**
+   * 抄这套 = 把这几件放进试穿清单，先去试穿间上身看看。
+   *
+   * 不能再直接 setTryOn：试穿清单里是别人的闲置，我没有它们的档案，
+   * 塞进 tryOnIds 首页 3D 是穿不上的。走 marketPick 才能和商城、集市共用一套。
+   */
   function copyLook(ids: string[]) {
-    setTryOn(ids)
-    navigate('/')
+    setMarketPick(ids)
+    navigate('/fitting')
   }
 
   function createCircle() {
@@ -315,14 +354,26 @@ export default function Circle() {
 
   function send() {
     if (!typed.trim() || !openConv) return
+    const text = typed.trim()
     setMsgs((prev) => ({
       ...prev,
-      [openConv.id]: [...(prev[openConv.id] ?? []), { me: true, text: typed.trim() }],
+      [openConv.id]: [...(prev[openConv.id] ?? []), { me: true, text }],
     }))
+    // 发完这一条，列表里的「最近一条」和时间也该跟着变，不然退出去还显示旧内容
+    setConvs((prev) =>
+      prev.map((x) => (x.id === openConv.id ? { ...x, last: `我：${text}`, at: '刚刚' } : x)),
+    )
     setTyped('')
   }
 
-  const unreadTotal = CONVS.reduce((n, c) => n + c.unread, 0)
+  /** 点开对话就算读过了：未读清零，红点才会消失 */
+  function openChat(c: Conv) {
+    setOpenConv(c)
+    setTyped('')
+    setConvs((prev) => prev.map((x) => (x.id === c.id ? { ...x, unread: 0 } : x)))
+  }
+
+  const unreadTotal = convs.reduce((n, c) => n + c.unread, 0)
 
   return (
     <div className="pb-6">
@@ -394,7 +445,7 @@ export default function Circle() {
                   dtab === d ? 'bg-surface font-medium text-ink shadow-card' : 'text-muted',
                 )}
               >
-                {d === 'moments' ? '动态' : '圈子'}
+                {d === 'moments' ? '动态' : '发现'}
               </button>
             ))}
           </div>
@@ -453,8 +504,8 @@ export default function Circle() {
           <div className="mt-3 space-y-3 px-4">
             {shownPosts.map((p) => {
               const items = p.ids
-                .map((id) => garments.find((g) => g.id === id))
-                .filter((g): g is NonNullable<typeof g> => !!g)
+                .map((id) => feedItem(id))
+                .filter((x): x is NonNullable<ReturnType<typeof feedItem>> => !!x)
               const on = liked.includes(p.id)
               return (
                 <article key={p.id} className="rounded-2xl bg-surface p-3.5 shadow-card">
@@ -484,9 +535,9 @@ export default function Circle() {
                         key={g.id}
                         className="flex h-[78px] flex-1 items-center justify-center overflow-hidden rounded-xl bg-studio/70"
                       >
-                        {g.photos.length > 0 ? (
+                        {g.photo ? (
                           <img
-                            src={g.photos[0]}
+                            src={g.photo}
                             alt={g.name}
                             loading="lazy"
                             className="h-full w-full object-cover"
@@ -529,7 +580,11 @@ export default function Circle() {
                       </span>
                     </div>
                     <button
-                      onClick={() => (p.kind === 'sale' ? navigate('/shop') : copyLook(p.ids))}
+                      onClick={() =>
+                        p.kind === 'sale'
+                          ? navigate(`/listing/${p.ids[0]}`)
+                          : copyLook(p.ids)
+                      }
                       className="flex items-center gap-1 rounded-full bg-accent-soft px-3 py-1.5 text-[11px] font-medium text-accent active:scale-95"
                     >
                       {p.kind === 'sale' ? (
@@ -730,13 +785,10 @@ export default function Circle() {
           </div>
 
           <div className="mt-2.5 space-y-2">
-            {CONVS.map((c) => (
+            {convs.map((c) => (
               <button
                 key={c.id}
-                onClick={() => {
-                  setOpenConv(c)
-                  setTyped('')
-                }}
+                onClick={() => openChat(c)}
                 className="flex w-full items-center gap-3 rounded-2xl bg-surface p-3 text-left shadow-card active:scale-[0.99]"
               >
                 <span

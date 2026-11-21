@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Camera,
+  Heart,
   Package,
   ScanLine,
   Search,
@@ -12,7 +13,7 @@ import {
 import { useStore } from '../store/useStore'
 import { GarmentFlat } from '../components/GarmentFlat'
 import { Badge, Button, Empty } from '../components/ui'
-import { SECONDHAND, conditionFromScore, type SecondhandItem } from '../data/secondhand'
+import { SECONDHAND, TRADED_GARMENT_IDS, conditionFromScore, type SecondhandItem } from '../data/secondhand'
 import {
   MARKET_CATEGORY_LABEL,
   MARKET_ICON_GRID,
@@ -47,10 +48,14 @@ export default function MarketFeed({
   onTryOn?: (item: MarketItem) => void
 } = {}) {
   const garments = useStore((s) => s.garments)
+  const soldIds = useStore((s) => s.soldIds)
+  const favorites = useStore((s) => s.favorites)
+  const toggleFavorite = useStore((s) => s.toggleFavorite)
 
   const [category, setCategory] = useState<MarketCategory>('all')
   const [q, setQ] = useState('')
   const [freeShipOnly, setFreeShipOnly] = useState(false)
+  const [favOnly, setFavOnly] = useState(false)
   const [sort, setSort] = useState<MarketSort>('default')
   const [sortOpen, setSortOpen] = useState(false)
   const [publishOpen, setPublishOpen] = useState(false)
@@ -78,7 +83,8 @@ export default function MarketFeed({
   /* ---- 商品流：后端挂牌 + SECONDHAND + 我衣橱里已挂售的二手 ---- */
   const items = useMemo(() => {
     const mine = garments
-      .filter((g) => g.listedForResale && g.listingKind !== 'new')
+      // 已经进入交易流程的衣服不再算「我的在售」，否则集市和交易页会各出现一次
+      .filter((g) => g.listedForResale && g.listingKind !== 'new' && !TRADED_GARMENT_IDS.has(g.id))
       .map((g) => ({
         id: g.id,
         name: g.name,
@@ -95,13 +101,13 @@ export default function MarketFeed({
         city: '本校',
         savedCarbon: 0,
       }))
-    return marketItems([...mine, ...remoteBase, ...SECONDHAND])
-  }, [garments, remoteBase])
+    return marketItems([...mine, ...remoteBase, ...SECONDHAND.filter((x) => !soldIds.includes(x.id))])
+  }, [garments, remoteBase, soldIds])
 
-  const shown = useMemo(
-    () => filterMarket(items, { category, q, freeShipOnly, sort }),
-    [items, category, q, freeShipOnly, sort],
-  )
+  const shown = useMemo(() => {
+    const base = filterMarket(items, { category, q, freeShipOnly, sort })
+    return favOnly ? base.filter((x) => favorites.includes(x.id)) : base
+  }, [items, category, q, freeShipOnly, sort, favOnly, favorites])
   const counts = useMemo(() => marketCategoryCounts(items), [items])
 
   /** 分类图标网格用的样例图：每个品类取第一件 */
@@ -216,7 +222,7 @@ export default function MarketFeed({
         </button>
       </div>
 
-      {/* ---- 包邮筛选 ---- */}
+      {/* ---- 包邮 / 心愿单筛选 ---- */}
       <div className="mt-3.5 flex items-center gap-2 px-4">
         <button
           onClick={() => setFreeShipOnly((v) => !v)}
@@ -227,9 +233,22 @@ export default function MarketFeed({
         >
           <Package size={10} /> 包邮
         </button>
-        <span className="text-[10.5px] text-faint">
-          {shown.length} 件 · {category === 'all' ? '全部品类' : MARKET_CATEGORY_LABEL[category]}
-          {counts[category] > 0 && category !== 'all' && `（共 ${counts[category]} 件）`}
+        {/* 心愿单：先收着，等降价或等想清楚——和「试穿清单」不是一回事 */}
+        <button
+          onClick={() => setFavOnly((v) => !v)}
+          className={cn(
+            'flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] transition-all',
+            favOnly ? 'bg-danger text-white' : 'bg-ink/[0.055] text-muted',
+          )}
+        >
+          <Heart size={10} className={favOnly ? 'fill-white' : ''} /> 心愿单
+          {favorites.length > 0 && <span className="tabular">{favorites.length}</span>}
+        </button>
+        <span className="min-w-0 flex-1 truncate text-[10.5px] text-faint">
+          {favOnly && shown.length === 0
+            ? '还没有收藏，点商品详情里的心'
+            : `${shown.length} 件 · ${category === 'all' ? '全部品类' : MARKET_CATEGORY_LABEL[category]}`}
+          {counts[category] > 0 && category !== 'all' && !favOnly && `（共 ${counts[category]} 件）`}
         </span>
       </div>
 
@@ -284,6 +303,10 @@ function MarketCard({
   item: MarketItem
   onTryOn?: (item: MarketItem) => void
 }) {
+  const favorites = useStore((s) => s.favorites)
+  const toggleFavorite = useStore((s) => s.toggleFavorite)
+  const liked = favorites.includes(item.id)
+
   return (
     <div className="relative overflow-hidden rounded-2xl bg-surface shadow-card active:scale-[0.985]">
       {/* 封面 4:5：详情链接只占封面，试穿按钮与它平级 */}
@@ -342,22 +365,36 @@ function MarketCard({
           </span>
           <span className="truncate text-[10px] text-faint">{item.wants} 人想要</span>
         </div>
-
-        <div className="mt-1.5 flex items-center gap-1.5 px-2 pb-2">
-          <span
-            className="grid h-5 w-5 shrink-0 place-items-center rounded-full text-[9px] font-medium text-white"
-            style={{ background: `hsl(${item.seller === '我' ? 268 : (hashHue(item.id) % 360)}, 55%, 58%)` }}
-          >
-            {item.seller[0]}
-          </span>
-          <span className="truncate text-[10px] text-muted">{item.seller}</span>
-          {item.sellerTag !== '个人卖家' && (
-            <span className="shrink-0 rounded bg-[#EAF2FF] px-1 py-0.5 text-[8.5px] font-medium text-[#3B7DD8]">
-              {item.sellerTag}
-            </span>
-          )}
-        </div>
       </Link>
+
+      {/*
+       * 卖家行从 Link 里挪出来了：收藏是个真按钮，
+       * 塞在 a 里面点一下既收藏又跳详情。
+       */}
+      <div className="mt-1.5 flex items-center gap-1.5 px-2 pb-2">
+        <span
+          className="grid h-5 w-5 shrink-0 place-items-center rounded-full text-[9px] font-medium text-white"
+          style={{ background: `hsl(${item.seller === '我' ? 268 : (hashHue(item.id) % 360)}, 55%, 58%)` }}
+        >
+          {item.seller[0]}
+        </span>
+        <span className="truncate text-[10px] text-muted">{item.seller}</span>
+        {item.sellerTag !== '个人卖家' && (
+          <span className="shrink-0 rounded bg-[#EAF2FF] px-1 py-0.5 text-[8.5px] font-medium text-[#3B7DD8]">
+            {item.sellerTag}
+          </span>
+        )}
+        <button
+          onClick={() => toggleFavorite(item.id)}
+          aria-label={liked ? '取消收藏' : '收藏'}
+          className="ml-auto grid h-6 w-6 shrink-0 place-items-center rounded-full active:scale-90"
+        >
+          <Heart
+            size={13}
+            className={liked ? 'fill-danger text-danger' : 'text-faint'}
+          />
+        </button>
+      </div>
     </div>
   )
 }

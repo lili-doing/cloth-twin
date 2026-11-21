@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import {
-
   Check,
   ScanLine,
   Search,
+  Shirt,
   ShoppingCart,
   SlidersHorizontal,
   Sparkles,
@@ -14,20 +14,17 @@ import { useStore } from '../store/useStore'
 import { CategoryBoards } from '../components/CategoryBoards'
 import { GarmentFlat } from '../components/GarmentFlat'
 import { PageHeader } from '../components/Shell'
-import { Card, SectionTitle, Sheet } from '../components/ui'
-import { baseWearGarments } from '../three/basewear'
+import { Card, Sheet } from '../components/ui'
 import {
   CATEGORY_LABEL,
   MATERIAL_LABEL,
-  layerOf,
-  type Garment,
   type GarmentSpec,
   type MaterialKind,
 } from '../types'
 import { CATALOG } from '../data/catalog'
 import { BOARD_LABEL, boardOf, type BoardKey } from '../data/boards'
 import { BANDS, SEASONS, seasonsOf, type Band, type Season } from '../lib/marketRows'
-import { cn, money, uid } from '../lib/utils'
+import { cn, money } from '../lib/utils'
 
 /**
  * 商城只做一件事：买新。
@@ -59,21 +56,45 @@ function countByBoard(items: { spec: GarmentSpec }[]) {
 
 export default function Shop() {
   const navigate = useNavigate()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const garments = useStore((s) => s.garments)
-  const addGarment = useStore((s) => s.addGarment)
   const cart = useStore((s) => s.cart)
 
-  const [board, setBoard] = useState<BoardKey | null>(null)
   /** 右上角「数字档案」说明弹层 */
   const [archiveOpen, setArchiveOpen] = useState(false)
-
-  /* ---- 搜索与筛选 ---- */
-  const [q, setQ] = useState('')
-  const [materials, setMaterials] = useState<MaterialKind[]>([])
-  const [seasons, setSeasons] = useState<Season[]>([])
-  const [band, setBand] = useState<Band | null>(null)
   const [filterOpen, setFilterOpen] = useState(false)
+
+  /*
+   * 浏览状态全部写进 URL。
+   *
+   * 商城最高频的一个动作是「试穿」——点完跳到首页看 3D，看完再回来。
+   * 如果分类、关键词、筛选只活在组件 state 里，这一跳回来就全丢了，
+   * 用户得从头再点一遍。写进 URL 之后浏览器后退能原样恢复，
+   * 顺带让「把筛好的结果发给室友」这种操作成立。
+   */
+  const board = (params.get('board') as BoardKey) || null
+  const materials = (params.get('mat') ?? '').split(',').filter(Boolean) as MaterialKind[]
+  const seasons = (params.get('sea') ?? '').split(',').filter(Boolean) as Season[]
+  const band = (params.get('price') as Band) || null
+
+  /** 关键词单独留一份本地态：受控输入框直接读 URL 会打断中文输入法的组合态 */
+  const [q, setQ] = useState(() => params.get('q') ?? '')
+
+  /** 改一个条件就写回 URL。replace 是必须的，否则每敲一个字都堆一条历史 */
+  function patch(next: Record<string, string | null>) {
+    const p = new URLSearchParams(params)
+    for (const [k, v] of Object.entries(next)) {
+      if (!v) p.delete(k)
+      else p.set(k, v)
+    }
+    setParams(p, { replace: true })
+  }
+
+  const setBoard = (k: BoardKey | null) => patch({ board: k })
+
+  function toggled<T>(list: T[], v: T) {
+    return list.includes(v) ? list.filter((x) => x !== v) : [...list, v]
+  }
 
   const cartCount = cart.reduce((n, c) => n + c.qty, 0)
 
@@ -100,34 +121,48 @@ export default function Shop() {
         blurb: g.display?.headline ?? '未拆封 · 个人转让',
         mine: true,
       }))
-    return [
-      ...mine,
-      ...CATALOG.map((p) => ({
-        id: p.id,
-        name: p.name,
-        brand: p.brand,
-        price: p.price,
-        spec: p.spec,
-        tag: p.tag,
-        blurb: p.blurb,
-        mine: false,
-      })),
-    ]
-  }, [garments])
 
-  const newCounts = useMemo(() => countByBoard(newFeed), [newFeed])
+    /*
+     * 排序只做一件事：衣橱里已经有的品类排前面。
+     *
+     * 买衣服最高频的场景是"换季补件"——我有一柜子上衣，缺的是件外套。
+     * 原来按目录原始顺序排，等于让用户自己从头翻。sort 在 V8 里是稳定的，
+     * 所以同品类内部仍然保持目录顺序，不会每次刷新都换位置。
+     */
+    const owned = new Set(garments.filter((g) => !g.isBase).map((g) => g.category))
+    const brand = CATALOG.map((p) => ({
+      id: p.id,
+      name: p.name,
+      brand: p.brand,
+      price: p.price,
+      spec: p.spec,
+      tag: p.tag,
+      blurb: p.blurb,
+      mine: false,
+    })).sort(
+      (a, b) => Number(owned.has(b.spec.category)) - Number(owned.has(a.spec.category)),
+    )
+
+    // 自己挂的「全新转让」放最后：逛商城的人不是来看自己橱窗的
+    return [...brand, ...mine]
+  }, [garments])
 
   /* ---- 搜索 / 筛选管道。一手的货没有「能不能试穿」这一说，所以只留三组条件 ---- */
   const activeFilters =
     materials.length + seasons.length + (band ? 1 : 0)
   const searching = q.trim() !== '' || activeFilters > 0
 
-  const results = useMemo(() => {
+  /**
+   * 除品类以外的条件全部生效后剩下的货。
+   *
+   * 分成两步是因为品类胶囊上的数字得跟着筛选走：加了「羊毛」之后，
+   * 上衣实际只剩 1 件，胶囊上却还写着 5——点进去只有一件，用户会以为坏了。
+   * 所以先算一份不含品类过滤的集合给胶囊报数，再按品类切出结果。
+   */
+  const scoped = useMemo(() => {
     const kw = q.trim().toLowerCase()
     const priceTest = band ? BANDS.find((b) => b.key === band)?.test : null
     return newFeed.filter((i) => {
-      // 搜的时候品类卡也照样生效，不然点了「上衣」结果没变，看着像坏了
-      if (board && boardOf(i.spec.category) !== board) return false
       if (materials.length && !materials.includes(i.spec.material)) return false
       if (seasons.length && !seasons.some((s) => seasonsOf(i.spec).includes(s))) return false
       if (priceTest && !priceTest(i.price)) return false
@@ -137,98 +172,36 @@ export default function Shop() {
       }`.toLowerCase()
       return hay.includes(kw)
     })
-  }, [newFeed, q, materials, seasons, band, board])
+  }, [newFeed, q, materials, seasons, band])
+
+  const newCounts = useMemo(() => countByBoard(scoped), [scoped])
+
+  const results = useMemo(
+    () => (board ? scoped.filter((i) => boardOf(i.spec.category) === board) : scoped),
+    [scoped, board],
+  )
 
   function resetFilters() {
-    setMaterials([])
-    setSeasons([])
-    setBand(null)
+    patch({ mat: null, sea: null, price: null })
   }
 
   function clearAll() {
     setQ('')
-    resetFilters()
+    patch({ q: null, mat: null, sea: null, price: null, board: null })
   }
 
-  function toggle<T>(list: T[], v: T, set: (n: T[]) => void) {
-    set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v])
-  }
-
-  /** 衣橱里已有的品类，用来算"同款推荐"——买之前先看一眼自己有什么 */
-  const wardrobeCats = useMemo(
-    () => new Set(garments.filter((g) => !g.isBase).map((g) => g.category)),
-    [garments],
-  )
-  const sameStyle = useMemo(
-    () => newFeed.filter((i) => wardrobeCats.has(i.spec.category)),
-    [newFeed, wardrobeCats],
-  )
-  const featured = sameStyle.length ? sameStyle.slice(0, 4) : newFeed.slice(0, 4)
-  const youMayLike = newFeed.filter((i) => !featured.includes(i))
-
-  const shownNew = board ? newFeed.filter((i) => boardOf(i.spec.category) === board) : []
-  const otherNew = board ? newFeed.filter((i) => boardOf(i.spec.category) !== board) : []
-
-  /**
-   * 商城试穿 = 加入档案 + 直接上身。
+  /*
+   * 试穿不再「点一件就跳走」。
    *
-   * 只穿这一件会把身上其它衣服全脱掉（原来就是这样，试完只剩一件，很怪），
-   * 所以按穿着层级替换：同层换掉，跨层保留，基础层跟着走。
+   * 原来的做法是：点试穿 → 把商品写进衣橱（当成已拥有）→ 跳到首页 3D。
+   * 两个毛病：一是试一件就多一条档案，试五件衣橱里凭空多五件；
+   * 二是用户想「这件配那件」时根本做不到，一次只能看一件。
+   *
+   * 现在改成和集市一致的「攒着看」：点一下只是勾进试穿清单，攒够了再一起进试穿间。
+   * 试穿间直接把 spec 丢给 3D 渲染、不入档——买完才算真的拥有。
    */
-  function wearOnly(id: string) {
-    const state = useStore.getState()
-    const pool = [...baseWearGarments(state.body), ...state.garments]
-    const target = pool.find((g) => g.id === id)
-    if (!target) {
-      state.setTryOn([id])
-      return
-    }
-    const layer = layerOf(target.category)
-    const evict = (l: string) =>
-      layer === 'onepiece'
-        ? l === 'top' || l === 'bottom' || l === 'onepiece'
-        : layer === 'outer'
-          ? l === 'outer'
-          : l === 'onepiece' || l === layer
-    const keep = state.tryOnIds.filter((x) => {
-      const g = pool.find((p) => p.id === x)
-      return g ? !evict(layerOf(g.category)) : false
-    })
-    state.setTryOn([...keep, id])
-  }
-
-  function tryOn(spec: GarmentSpec, name: string, brand: string, price: number) {
-    const mine = garments.find((g) => g.name === name)
-    if (mine) {
-      wearOnly(mine.id)
-      navigate('/')
-      return
-    }
-    const now = new Date().toISOString()
-    const g: Garment = {
-      id: uid(),
-      name,
-      category: spec.category,
-      brand,
-      sizeLabel: 'M',
-      tagCode: `CT-${uid().slice(0, 6).toUpperCase()}`,
-      spec,
-      price,
-      purchasedAt: now,
-      createdAt: now,
-      photos: [],
-      healthScore: 100,
-      issues: [],
-      careLog: [{ id: uid(), at: now, kind: 'inspect', note: '从商城试穿加入档案', by: '商城' }],
-      washCount: 0,
-      wearCount: 0,
-      listedForResale: false,
-      archived: true,
-    }
-    addGarment(g)
-    wearOnly(g.id)
-    navigate('/')
-  }
+  const marketPick = useStore((s) => s.marketPick)
+  const toggleMarketPick = useStore((s) => s.toggleMarketPick)
 
   return (
     <div className="pb-6">
@@ -276,13 +249,19 @@ export default function Shop() {
           />
           <input
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              setQ(e.target.value)
+              patch({ q: e.target.value || null })
+            }}
             placeholder="搜品牌、品类、面料（比如「羊毛」「衬衫」）"
             className="h-10 w-full rounded-full border border-line bg-surface pl-9 pr-9 text-[12.5px] outline-none placeholder:text-faint focus:border-accent/40"
           />
           {q && (
             <button
-              onClick={() => setQ('')}
+              onClick={() => {
+                setQ('')
+                patch({ q: null })
+              }}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-faint"
               aria-label="清空搜索"
             >
@@ -306,8 +285,19 @@ export default function Shop() {
           {activeFilters > 0 && <span className="tabular">{activeFilters}</span>}
         </button>
 
+        {(searching || board) && (
+          <button
+            onClick={clearAll}
+            className="shrink-0 rounded-full px-2 py-1 text-[10.5px] text-accent"
+          >
+            清空
+          </button>
+        )}
+
+        {/* 件数就报在这一行。网格上方不再单起一个标题——那行标题除了说"有几件"没有别的信息，
+            却要吃掉 50px，正好是半排商品的高度 */}
         <span className="ml-auto shrink-0 text-[10.5px] text-faint">
-          {searching ? `${results.length} 件` : `${newFeed.length} 件在售`}
+          {board ? `${BOARD_LABEL[board]} · ${results.length} 件` : `${results.length} 件`}
         </span>
       </div>
 
@@ -315,17 +305,20 @@ export default function Shop() {
       {activeFilters > 0 && (
         <div className="no-scrollbar mt-2 flex gap-1.5 overflow-x-auto px-4">
           {materials.map((m) => (
-            <FilterChip key={m} onClear={() => toggle(materials, m, setMaterials)}>
+            <FilterChip
+              key={m}
+              onClear={() => patch({ mat: toggled(materials, m).join(',') || null })}
+            >
               {MATERIAL_LABEL[m]}
             </FilterChip>
           ))}
           {seasons.map((s) => (
-            <FilterChip key={s} onClear={() => toggle(seasons, s, setSeasons)}>
+            <FilterChip key={s} onClear={() => patch({ sea: toggled(seasons, s).join(',') || null })}>
               {SEASONS.find((x) => x.key === s)?.label}
             </FilterChip>
           ))}
           {band && (
-            <FilterChip onClear={() => setBand(null)}>
+            <FilterChip onClear={() => patch({ price: null })}>
               {BANDS.find((b) => b.key === band)?.label}
             </FilterChip>
           )}
@@ -344,108 +337,30 @@ export default function Shop() {
           {/* 原来这里横着一条「出厂即带数字档案 · 申请接入」，已挪到页头右上角图标 */}
 
           {/*
-           * 一旦开始搜或筛，就不再摆「同款推荐 / 猜你喜欢」那些编排好的版块——
-           * 用户已经在明确地找一个东西了，再塞推荐只会挡路。
+           * 一套网格走到底。
+           *
+           * 原来这里按「搜索 / 选了品类 / 默认」分成三段，默认段又切成
+           * 「同款推荐」+「猜你喜欢」两块——同一件事说两遍，用户还得先判断
+           * 这两块到底差在哪。现在只有一段：筛什么显示什么，什么都没选就是全部。
            */}
-          {searching ? (
-            <div className="mt-5">
-              <SectionTitle
-                title={`找到 ${results.length} 件`}
-                desc={q.trim() ? `关键词「${q.trim()}」` : '按你选的条件筛出来的'}
-                action={
-                  <button onClick={clearAll} className="text-[10.5px] text-accent">
-                    清空
-                  </button>
-                }
-              />
-              {results.length > 0 ? (
-                <div className="grid grid-cols-2 gap-3">
-                  {results.map((item) => (
-                    <NewCard
-                      key={item.id}
-                      item={item}
-                      onTry={() => tryOn(item.spec, item.name, item.brand, item.price)}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="rounded-2xl border border-dashed border-line py-12 text-center text-[11.5px] text-faint">
-                  没搜到。换个词，或者把筛选条件清掉。
-                </div>
-              )}
+          {results.length > 0 ? (
+            <div className="mt-3.5 grid grid-cols-2 gap-3">
+              {results.map((item) => (
+                <NewCard key={item.id} item={item} />
+              ))}
             </div>
-          ) : board ? (
-            <>
-              <div className="mt-5">
-                <SectionTitle
-                  title={`${BOARD_LABEL[board]} · ${shownNew.length} 件`}
-                  desc="点开看橱窗，能先试穿再决定"
-                  action={
-                    <button onClick={() => setBoard(null)} className="text-[10.5px] text-accent">
-                      看全部
-                    </button>
-                  }
-                />
-                <div className="grid grid-cols-2 gap-3">
-                  {shownNew.map((item) => (
-                    <NewCard
-                      key={item.id}
-                      item={item}
-                      onTry={() => tryOn(item.spec, item.name, item.brand, item.price)}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              {otherNew.length > 0 && (
-                <div className="mt-5">
-                  <SectionTitle title="猜你喜欢" desc="其它板块里值得看的" />
-                  <div className="grid grid-cols-2 gap-3">
-                    {otherNew.slice(0, 4).map((item) => (
-                      <NewCard
-                        key={item.id}
-                        item={item}
-                        onTry={() => tryOn(item.spec, item.name, item.brand, item.price)}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
           ) : (
-            <>
-              <div className="mt-5">
-                <SectionTitle title="同款推荐" desc="和你衣橱里同品类，换季补件不用瞎逛" />
-                <div className="grid grid-cols-2 gap-3">
-                  {featured.map((item) => (
-                    <NewCard
-                      key={item.id}
-                      item={item}
-                      onTry={() => tryOn(item.spec, item.name, item.brand, item.price)}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <div className="mt-5">
-                <SectionTitle title="猜你喜欢" desc="按你的尺码与常买品类排的" />
-                <div className="grid grid-cols-2 gap-3">
-                  {youMayLike.slice(0, 6).map((item) => (
-                    <NewCard
-                      key={item.id}
-                      item={item}
-                      onTry={() => tryOn(item.spec, item.name, item.brand, item.price)}
-                    />
-                  ))}
-                </div>
-              </div>
-            </>
+            <div className="mt-4 rounded-2xl border border-dashed border-line py-12 text-center text-[11.5px] text-faint">
+              没找到。换个词，或者把条件清掉。
+            </div>
           )}
 
-          <div className="mt-5 rounded-3xl bg-studio/70 px-4 py-3.5 text-[10.5px] leading-relaxed text-muted">
-            <strong className="font-medium text-ink">广告位</strong> · 服饰品牌可在此投放同款推荐，
-            点击后跳转品牌官方链接。平台按点击结算，不对用户收取费用。
-          </div>
+          {/* 广告位只在默认视图露一行。筛选结果页出现它没有意义，还会挡在商品正下方 */}
+          {!searching && !board && (
+            <div className="mt-5 text-center text-[9.5px] text-faint">
+              广告位 · 服饰品牌可投放入驻，按点击结算
+            </div>
+          )}
       </div>
 
       {/* ---- 筛选面板 ---- */}
@@ -477,7 +392,7 @@ export default function Shop() {
               <Pick
                 key={m}
                 on={materials.includes(m)}
-                onClick={() => toggle(materials, m, setMaterials)}
+                onClick={() => patch({ mat: toggled(materials, m).join(',') || null })}
               >
                 {MATERIAL_LABEL[m]}
               </Pick>
@@ -489,7 +404,7 @@ export default function Shop() {
               <Pick
                 key={s.key}
                 on={seasons.includes(s.key)}
-                onClick={() => toggle(seasons, s.key, setSeasons)}
+                onClick={() => patch({ sea: toggled(seasons, s.key).join(',') || null })}
               >
                 {s.label}
               </Pick>
@@ -501,7 +416,7 @@ export default function Shop() {
               <Pick
                 key={b.key}
                 on={band === b.key}
-                onClick={() => setBand(band === b.key ? null : b.key)}
+                onClick={() => patch({ price: band === b.key ? null : b.key })}
               >
                 ¥{b.label}
               </Pick>
@@ -544,6 +459,28 @@ export default function Shop() {
           </div>
         </div>
       </Sheet>
+
+      {/*
+       * 勾了才浮出来。
+       *
+       * 试穿是「攒着看」的动作——挑好几件一起上身，比一件一件跳走顺得多。
+       * 和集市共用同一个清单（marketPick），所以集市勾的二手和商城勾的一手
+       * 能混在一起搭：拿自己有的配他这件，本来就是搭配的常态。
+       */}
+      {marketPick.length > 0 && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-[100px] z-30 flex justify-center">
+          <button
+            onClick={() => navigate('/fitting')}
+            className="pointer-events-auto flex h-[46px] items-center gap-1.5 rounded-full bg-ink px-4 text-white shadow-float active:scale-95"
+          >
+            <Shirt size={15} />
+            <span className="text-[12.5px] font-medium">去试穿间</span>
+            <span className="grid h-[18px] min-w-[18px] place-items-center rounded-full bg-accent px-1 text-[10px] font-medium">
+              {marketPick.length}
+            </span>
+          </button>
+        </div>
+      )}
     </div>
   )
 }
@@ -603,18 +540,39 @@ function Pick({
  * - 运营标签从文字行挪到图上角标：它是装饰，不该占正文的位置
  * - 标题收成一行：两行标题会把同一排卡片的图片顶得高低不齐
  */
-function NewCard({
-  item,
-  onTry,
-}: {
-  item: NewItem
-  onTry: () => void
-}) {
+function NewCard({ item }: { item: NewItem }) {
+  const addToCart = useStore((s) => s.addToCart)
+  const picked = useStore((s) => s.marketPick.includes(item.id))
+  const toggleMarketPick = useStore((s) => s.toggleMarketPick)
+  const [added, setAdded] = useState(false)
+
+  /** 卡片上直接加购：想买的人不该被迫先点进详情页 */
+  function add() {
+    addToCart({
+      id: item.id,
+      name: item.name,
+      brand: item.brand,
+      price: item.price,
+      spec: item.spec,
+      tryable: true,
+    })
+    setAdded(true)
+    window.setTimeout(() => setAdded(false), 1400)
+  }
+
   return (
     <Card padded={false} className="overflow-hidden">
       <Link to={`/listing/${item.id}`} className="block">
-        <div className="relative flex h-[132px] items-center justify-center bg-studio/60">
-          <GarmentFlat spec={item.spec} size={92} />
+        <div className="relative flex h-[132px] items-center justify-center bg-studio">
+          {/*
+           * 白色单品放在浅紫底上几乎看不见（第一件就是白 T），
+           * 所以给平铺图加一层很淡的投影，让它从背景上"浮"起来。
+           */}
+          <GarmentFlat
+            spec={item.spec}
+            size={92}
+            className="drop-shadow-[0_2px_7px_rgba(23,21,31,0.13)]"
+          />
           {item.tag && (
             <span className="absolute left-2 top-2 rounded-full bg-white/85 px-2 py-0.5 text-[9px] font-medium text-ink backdrop-blur">
               {item.tag}
@@ -634,14 +592,32 @@ function NewCard({
           </div>
         </div>
       </Link>
-      <div className="flex items-center justify-between gap-1.5 px-3 pb-3 pt-2">
+      <div className="flex items-center gap-1.5 px-3 pb-3 pt-2">
         <span className="tabular text-[14px] font-semibold">{money(item.price)}</span>
-        <button
-          onClick={onTry}
-          className="flex shrink-0 items-center gap-1 rounded-full bg-accent-soft px-2.5 py-1 text-[10.5px] font-medium text-accent active:scale-[0.98]"
-        >
-          <Sparkles size={11} /> 试穿
-        </button>
+        <div className="ml-auto flex items-center gap-1">
+          <button
+            onClick={add}
+            aria-label={added ? '已加入购物车' : '加入购物车'}
+            className={cn(
+              'grid h-7 w-7 shrink-0 place-items-center rounded-full transition-colors active:scale-95',
+              added ? 'bg-mint text-white' : 'bg-ink/[0.06] text-ink',
+            )}
+          >
+            {added ? <Check size={12} /> : <ShoppingCart size={12} />}
+          </button>
+          <button
+            onClick={() => toggleMarketPick(item.id)}
+            aria-pressed={picked}
+            aria-label={picked ? '从试穿清单移除' : '加入试穿清单'}
+            className={cn(
+              'flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[10.5px] font-medium transition-colors active:scale-[0.98]',
+              picked ? 'bg-accent text-white' : 'bg-accent-soft text-accent',
+            )}
+          >
+            {picked ? <Check size={11} /> : <Sparkles size={11} />}
+            {picked ? '已选' : '试穿+'}
+          </button>
+        </div>
       </div>
     </Card>
   )

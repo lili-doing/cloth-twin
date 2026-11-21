@@ -9,6 +9,13 @@ import type { GarmentSpec } from '../types'
  *
  * 唯一会被写回本地的是"某件衣物已挂售"这个标记，它挂在 Garment.listedForResale
  * 上（见 store），因为那本来就是衣物档案的一部分。
+ *
+ * ⚠️ 选品原则：**这里的衣服必须和衣橱里的不重名。**
+ *
+ * 衣橱是「我拥有的」，这里是「别人在卖的」。两边出现同一件"灰调格纹羊毛半裙"，
+ * 用户进试穿间会看到两条一模一样的裙子（一条自己的、一条别人的），
+ * 分不清哪件要付钱。原来 sh6/sh7/sh8 就和 seed 完全重名，已全部换掉。
+ * 同样也避开了商城 catalog 的 12 件。
  */
 
 export type ConditionLevel = 'new' | 'p99' | 'p95' | 'p90' | 'p80'
@@ -42,6 +49,16 @@ export function conditionFromScore(score: number, wearCount = 0): ConditionLevel
   if (score >= 85) return 'p95'
   if (score >= 75) return 'p90'
   return 'p80'
+}
+
+/**
+ * 成色反推健康分——结算建档时用。
+ *
+ * 和 conditionFromScore 是一对：买一件「9 成新」的衣服，新档案的健康分
+ * 该落在 p90 对应的区间里，不能一律写 96（那样买来的旧衣一进衣橱就是「几乎全新」）。
+ */
+export function scoreFromCondition(c: ConditionLevel): number {
+  return { new: 100, p99: 94, p95: 88, p90: 80, p80: 70 }[c]
 }
 
 export interface SecondhandItem {
@@ -86,14 +103,14 @@ const s = (p: Partial<GarmentSpec> & Pick<GarmentSpec, 'category'>): GarmentSpec
 export const SECONDHAND: SecondhandItem[] = [
   {
     id: 'sh1',
-    name: '米白亚麻衬衫',
+    name: '亚麻无领短袖衫',
     brand: 'COS',
     price: 320,
     originalPrice: 890,
     condition: 'p99',
     size: 'S',
     wornCount: 2,
-    spec: s({ category: 'shirt', color: '#F0EBDF', material: 'silk', length: 72, sleeve: 58, collar: 'band' }),
+    spec: s({ category: 'shirt', color: '#DCD3C0', length: 70, sleeve: 24, collar: 'band', ease: 10 }),
     verified: true,
     fromArchive: true,
     seller: '林一',
@@ -102,14 +119,14 @@ export const SECONDHAND: SecondhandItem[] = [
   },
   {
     id: 'sh2',
-    name: '秋冬针织开衫',
+    name: '粗针麻花开衫',
     brand: 'UNIQLO U',
     price: 180,
     originalPrice: 399,
     condition: 'p95',
     size: 'M',
     wornCount: 5,
-    spec: s({ category: 'sweater', color: '#D9CBB4', pattern: 'knit', material: 'wool', length: 64, sleeve: 56, ease: 10 }),
+    spec: s({ category: 'sweater', color: '#C4B7A6', pattern: 'knit', material: 'wool', length: 64, sleeve: 56, ease: 10 }),
     verified: true,
     fromArchive: false,
     seller: '阿岚',
@@ -118,30 +135,30 @@ export const SECONDHAND: SecondhandItem[] = [
   },
   {
     id: 'sh3',
-    name: '驼色长款风衣',
-    brand: 'ZARA',
+    name: '棕色灯芯绒夹克',
+    brand: 'Dickies',
     price: 450,
     originalPrice: 799,
     condition: 'p99',
     size: 'M',
     wornCount: 0,
-    spec: s({ category: 'coat', color: '#C4A98A', material: 'blend', length: 96, sleeve: 60, ease: 14, collar: 'v' }),
+    spec: s({ category: 'coat', color: '#7A5C42', length: 70, sleeve: 60, ease: 14, collar: 'shirt' }),
     verified: true,
     fromArchive: true,
-    seller: '林一',
+    seller: '老陈',
     city: '上海',
     savedCarbon: 9.2,
   },
   {
     id: 'sh4',
-    name: '碎花连衣裙',
+    name: '方领泡泡袖短裙',
     brand: 'MANGO',
     price: 128,
     originalPrice: 359,
     condition: 'p90',
     size: 'S',
     wornCount: 10,
-    spec: s({ category: 'dress', color: '#C9B8D8', pattern: 'dot', length: 108, waist: 70, hem: 168, sleeve: 20 }),
+    spec: s({ category: 'dress', color: '#E4C9C0', length: 96, waist: 70, hem: 158, sleeve: 26 }),
     verified: false,
     fromArchive: false,
     seller: '小满',
@@ -150,14 +167,14 @@ export const SECONDHAND: SecondhandItem[] = [
   },
   {
     id: 'sh5',
-    name: '501 直筒牛仔裤',
+    name: '深灰锥形牛仔裤',
     brand: "Levi's",
     price: 199,
     originalPrice: 699,
     condition: 'p90',
     size: '30',
     wornCount: 12,
-    spec: s({ category: 'pants', color: '#4A6B8A', pattern: 'denim', material: 'denim', length: 102, waist: 80, hip: 102 }),
+    spec: s({ category: 'pants', color: '#4C4E55', pattern: 'denim', material: 'denim', length: 100, waist: 78, hip: 100 }),
     verified: true,
     fromArchive: false,
     seller: '周野',
@@ -166,14 +183,14 @@ export const SECONDHAND: SecondhandItem[] = [
   },
   {
     id: 'sh6',
-    name: '灰调格纹羊毛半裙',
+    name: '缎面开衩长裙',
     brand: 'Massimo Dutti',
     price: 260,
     originalPrice: 590,
     condition: 'p95',
     size: 'M',
     wornCount: 4,
-    spec: s({ category: 'skirt', color: '#8C8578', pattern: 'check', material: 'wool', length: 58, waist: 70, hem: 168, pleats: 14 }),
+    spec: s({ category: 'skirt', color: '#2E2B33', material: 'polyester', length: 84, waist: 70, hem: 96, ease: 4 }),
     verified: true,
     fromArchive: true,
     seller: '林一',
@@ -182,14 +199,14 @@ export const SECONDHAND: SecondhandItem[] = [
   },
   {
     id: 'sh7',
-    name: '燕麦色落肩卫衣',
+    name: '珊瑚粉连帽卫衣',
     brand: 'Champion',
     price: 220,
     originalPrice: 399,
     condition: 'p95',
     size: 'L',
     wornCount: 7,
-    spec: s({ category: 'hoodie', color: '#D9CBB4', material: 'blend', length: 72, sleeve: 62, ease: 16, collar: 'hood' }),
+    spec: s({ category: 'hoodie', color: '#D98C7A', material: 'blend', length: 68, sleeve: 60, ease: 14, collar: 'hood' }),
     verified: false,
     fromArchive: false,
     seller: '阿岚',
@@ -198,14 +215,14 @@ export const SECONDHAND: SecondhandItem[] = [
   },
   {
     id: 'sh8',
-    name: '重磅纯棉圆领 T 恤',
+    name: '落肩纯色短袖',
     brand: 'Uniqlo U',
     price: 59,
-    originalPrice: 99,
+    originalPrice: 129,
     condition: 'p80',
     size: 'M',
     wornCount: 21,
-    spec: s({ category: 'tee', color: '#F2EFE9', length: 68, sleeve: 22 }),
+    spec: s({ category: 'tee', color: '#9AA7B4', length: 70, sleeve: 24, ease: 10 }),
     verified: false,
     fromArchive: true,
     seller: '林一',
@@ -220,14 +237,14 @@ export const SECONDHAND: SecondhandItem[] = [
    */
   {
     id: 'sh9',
-    name: '黑色缎面吊带裙',
-    brand: 'ZARA',
+    name: '针织背心裙',
+    brand: 'COS',
     price: 149,
     originalPrice: 399,
     condition: 'p95',
     size: 'S',
     wornCount: 3,
-    spec: s({ category: 'dress', color: '#232228', material: 'silk', length: 96, waist: 66, hem: 148, sleeve: 4, collar: 'v' }),
+    spec: s({ category: 'dress', color: '#3F4A42', pattern: 'knit', material: 'blend', length: 104, waist: 66, hem: 140, sleeve: 4, collar: 'v' }),
     verified: true,
     fromArchive: true,
     seller: '苏禾',
@@ -236,14 +253,14 @@ export const SECONDHAND: SecondhandItem[] = [
   },
   {
     id: 'sh10',
-    name: '法式方领碎花长裙',
-    brand: 'ONLY',
+    name: '棉麻衬衫裙',
+    brand: 'MUJI',
     price: 168,
     originalPrice: 459,
     condition: 'p90',
     size: 'M',
     wornCount: 6,
-    spec: s({ category: 'dress', color: '#E8DDE8', pattern: 'floral', length: 116, waist: 72, hem: 182, sleeve: 18, collar: 'v' }),
+    spec: s({ category: 'dress', color: '#DDD6C4', length: 110, waist: 72, hem: 168, sleeve: 56, collar: 'shirt' }),
     verified: false,
     fromArchive: false,
     seller: '周周',
@@ -252,14 +269,14 @@ export const SECONDHAND: SecondhandItem[] = [
   },
   {
     id: 'sh11',
-    name: '黑色廓形西装外套',
-    brand: 'MO&Co.',
+    name: '短款牛仔外套',
+    brand: "Levi's",
     price: 380,
     originalPrice: 1290,
     condition: 'p99',
     size: 'M',
     wornCount: 1,
-    spec: s({ category: 'coat', color: '#2B2A30', material: 'blend', length: 74, sleeve: 58, ease: 16, collar: 'v' }),
+    spec: s({ category: 'coat', color: '#4A5F7A', pattern: 'denim', material: 'denim', length: 62, sleeve: 58, ease: 12, collar: 'shirt' }),
     verified: true,
     fromArchive: true,
     seller: '林一',
@@ -268,14 +285,14 @@ export const SECONDHAND: SecondhandItem[] = [
   },
   {
     id: 'sh12',
-    name: '卡其工装夹克',
-    brand: 'Carhartt WIP',
+    name: '灰绿冲锋衣',
+    brand: 'The North Face',
     price: 420,
     originalPrice: 899,
     condition: 'p90',
     size: 'L',
     wornCount: 9,
-    spec: s({ category: 'coat', color: '#B9A583', material: 'cotton', length: 70, sleeve: 61, ease: 18, collar: 'v' }),
+    spec: s({ category: 'coat', color: '#5C6B5E', material: 'polyester', length: 74, sleeve: 61, ease: 18, collar: 'hood' }),
     verified: true,
     fromArchive: true,
     seller: '老陈',
@@ -284,14 +301,14 @@ export const SECONDHAND: SecondhandItem[] = [
   },
   {
     id: 'sh13',
-    name: '米白高腰阔腿裤',
-    brand: 'COS',
+    name: '浅灰西装直筒裤',
+    brand: 'ZARA',
     price: 210,
     originalPrice: 690,
     condition: 'p95',
     size: 'M',
     wornCount: 4,
-    spec: s({ category: 'pants', color: '#EDE8DF', material: 'blend', length: 104, waist: 72, hip: 104 }),
+    spec: s({ category: 'pants', color: '#8A8A90', material: 'blend', length: 102, waist: 72, hip: 100, ease: 6 }),
     verified: true,
     fromArchive: true,
     seller: '苏禾',
@@ -309,6 +326,9 @@ export const SECONDHAND: SecondhandItem[] = [
  *
  * 真实场景里它们来自后端挂牌表；放本地是为了让这个板块在演示时不是空的。
  * 用户自己挂售超过 30 天的衣物也会被合并进来（见 lib/resale.ts）。
+ *
+ * 名字同样避开衣橱与上面的 SECONDHAND——否则同一件衣服会在
+ * 「集市在售」「卖不动的」「我的衣橱」三个列表里各出现一次。
  */
 export interface DormantSeedItem {
   id: string
@@ -329,37 +349,37 @@ export interface DormantSeedItem {
 export const DORMANT_SEED: DormantSeedItem[] = [
   {
     id: 'd1',
-    name: '燕麦色落肩卫衣',
+    name: '军绿连帽卫衣',
     brand: 'Champion',
     price: 220,
     originalPrice: 399,
     condition: 'p95',
     days: 68,
-    spec: s({ category: 'hoodie', color: '#D9CBB4', material: 'blend', length: 72, sleeve: 62, ease: 16, collar: 'hood' }),
+    spec: s({ category: 'hoodie', color: '#4E5C46', material: 'blend', length: 72, sleeve: 62, ease: 16, collar: 'hood' }),
     hasOnBody: false,
     viewCount: 2,
   },
   {
     id: 'd2',
-    name: '灰调格纹羊毛半裙',
+    name: '米白斜纹 A 字裙',
     brand: 'Massimo Dutti',
     price: 260,
     originalPrice: 590,
     condition: 'p95',
     days: 45,
-    spec: s({ category: 'skirt', color: '#8C8578', pattern: 'check', material: 'wool', length: 58, waist: 70, hem: 168, pleats: 14 }),
+    spec: s({ category: 'skirt', color: '#E0D8C8', material: 'wool', length: 62, waist: 70, hem: 160, ease: 6 }),
     hasOnBody: true,
     viewCount: 4,
   },
   {
     id: 'd3',
-    name: '501 直筒牛仔裤',
+    name: '深蓝修身牛仔裤',
     brand: "Levi's",
     price: 199,
     originalPrice: 699,
     condition: 'p90',
     days: 92,
-    spec: s({ category: 'pants', color: '#4A6B8A', pattern: 'denim', material: 'denim', length: 102, waist: 80, hip: 102 }),
+    spec: s({ category: 'pants', color: '#2F3E52', pattern: 'denim', material: 'denim', length: 102, waist: 78, hip: 98 }),
     hasOnBody: false,
     viewCount: 3,
   },
@@ -421,16 +441,25 @@ export interface Trade {
 
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
 
+/**
+ * 交易记录。
+ *
+ * ⚠️ 带 garmentId 的条目，名字/品牌/规格必须和 seed 里那件衣服**逐字对齐**。
+ * 原来 t1 写的是 `g_silk_shirt`、t2 写的是 `g_trench`，而衣橱里真实的 id 是
+ * `g_shirt_silk` / `g_trench_khaki`——两个都指向不存在的档案，点"看档案"会 404。
+ * t2 连名字都是另编的（"驼色长款风衣" vs 实际的"卡其色中长风衣"）。
+ * 这里已经按 seed 的实际数据改正。
+ */
 export const TRADES: Trade[] = [
   {
     id: 't1',
     code: 'CT-S-88214',
-    garmentId: 'g_silk_shirt',
+    garmentId: 'g_shirt_silk',
     name: '米白真丝衬衫',
     brand: 'ICICLE',
     size: 'S',
     condition: 'p99',
-    spec: s({ category: 'shirt', color: '#EDE6D8', material: 'silk', length: 70, sleeve: 57, collar: 'band' }),
+    spec: s({ category: 'shirt', color: '#EDE6D8', material: 'silk', length: 70, sleeve: 57, collar: 'shirt', ease: 7 }),
     price: 780,
     net: 726,
     stage: 'inspecting',
@@ -442,14 +471,14 @@ export const TRADES: Trade[] = [
   {
     id: 't2',
     code: 'CT-S-88190',
-    garmentId: 'g_trench',
-    name: '驼色长款风衣',
-    brand: 'ZARA',
+    garmentId: 'g_trench_khaki',
+    name: '卡其色中长风衣',
+    brand: '太平鸟',
     size: 'M',
-    condition: 'new',
-    spec: s({ category: 'coat', color: '#C4A98A', material: 'blend', length: 96, sleeve: 60, ease: 14 }),
-    price: 450,
-    net: 419,
+    condition: 'p95',
+    spec: s({ category: 'coat', color: '#B89F72', material: 'blend', length: 104, chest: 112, shoulder: 45, sleeve: 58, ease: 14, collar: 'band' }),
+    price: 620,
+    net: 577,
     stage: 'ordered',
     createdAt: hoursAgo(30),
     dueInHours: 18,
@@ -459,6 +488,7 @@ export const TRADES: Trade[] = [
   {
     id: 't3',
     code: 'CT-S-88102',
+    garmentId: 'g_skirt_check',
     name: '灰调格纹羊毛半裙',
     brand: 'Massimo Dutti',
     size: 'M',
@@ -473,6 +503,7 @@ export const TRADES: Trade[] = [
   {
     id: 't4',
     code: 'CT-S-87940',
+    garmentId: 'g_tee_white',
     name: '重磅纯棉圆领 T 恤',
     brand: 'Uniqlo U',
     size: 'M',
@@ -485,3 +516,14 @@ export const TRADES: Trade[] = [
     note: '已打款至微信零钱',
   },
 ]
+
+/**
+ * 已经进入交易流程（含已成交）的衣物 id。
+ *
+ * 「一个源头」的收口点：衣橱档案只留一份，但一件衣服一旦挂在交易里，
+ * 就不能再出现在「待回收」推荐里、也不该继续算作集市里的「我的在售」，
+ * 否则同一件衣服会在交易页和回收页/集市各出现一次。
+ */
+export const TRADED_GARMENT_IDS: ReadonlySet<string> = new Set(
+  TRADES.map((t) => t.garmentId).filter((x): x is string => Boolean(x)),
+)

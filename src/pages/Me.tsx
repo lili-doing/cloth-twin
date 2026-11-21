@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Building2,
@@ -8,7 +8,6 @@ import {
   Gift,
   HeartHandshake,
   Layers,
-  Package,
   Receipt,
   Recycle,
   ScanFace,
@@ -19,6 +18,7 @@ import {
 import { useStore } from '../store/useStore'
 import { Badge, Card, ListRow, SectionTitle } from '../components/ui'
 import { ai } from '../services/ai'
+import { buildCarbonLedger } from '../lib/carbon'
 import { cn } from '../lib/utils'
 
 /** 按业务线分组：洗护订单 vs 二手交易不再混在一串里，
@@ -28,7 +28,6 @@ const GROUPS = [
     title: '洗护',
     items: [
       { to: '/care', label: '洗护服务', desc: '服务价目 · 拍照识别 → 估价下单', icon: WashingMachine },
-      { to: '/orders', label: '洗护订单', desc: '取件、洗护、送回全链路', icon: Package },
     ],
   },
   {
@@ -37,12 +36,13 @@ const GROUPS = [
       /*
        * 「卖闲置」原来指到 /shop?tab=sell，那个地址要先加载商城、再由商城
        * 转去 /publish——绕一层，还会闪一下商城页。直接指终点。
-       * 「二手交易」改名「我的交易」：它查的是自己卖出去的单，叫"交易"会让人
-       * 以为是去逛集市。
+       *
+       * 「我的订单」「我的交易」「平台回收」原来是三个并列入口，
+       * 点进去都是列表、还得退出来才能看另一条线。现在合成「我的交易」一页四 tab：
+       * 洗护 / 购物 / 挂售 / 交易——一个入口进得去，一条 tab 切得开。
        */
       { to: '/publish', label: '发布闲置', desc: '拍照、定价、挂到橱窗', icon: Recycle },
-      { to: '/trades', label: '我的交易', desc: '卖出订单的查验、发货与打款', icon: Receipt },
-      { to: '/resale', label: '平台回收', desc: '验真寄售、资金托管', icon: Truck },
+      { to: '/deals', label: '我的交易', desc: '洗护、购物、挂售、成交都在这', icon: Receipt },
     ],
   },
   {
@@ -78,7 +78,9 @@ export default function Me() {
   const garments = useStore((s) => s.garments)
   const orders = useStore((s) => s.orders)
   const pending = orders.filter((o) => !['done', 'cancelled'].includes(o.status)).length
-  const carbon = garments.reduce((s, g) => s + g.wearCount * 0.21, 0)
+  const donations = useStore((s) => s.donations)
+  // 和「碳足迹账单」页用同一份计算，避免两处口径对不上
+  const ledger = useMemo(() => buildCarbonLedger(garments, donations), [garments, donations])
 
   return (
     <div className="pb-6">
@@ -108,18 +110,36 @@ export default function Me() {
 
       <div className="mt-4 grid grid-cols-3 gap-2 px-4">
         {[
-          { label: '在档衣物', value: garments.length, unit: '件' },
-          { label: '进行中订单', value: pending, unit: '单' },
-          { label: '延长减碳', value: carbon.toFixed(1), unit: 'kg' },
-        ].map((s) => (
-          <div key={s.label} className="rounded-3xl bg-surface py-3.5 text-center shadow-card">
-            <div className="tabular text-[21px] font-semibold leading-none">
-              {s.value}
-              <span className="ml-0.5 text-[10.5px] font-normal text-faint">{s.unit}</span>
+          { label: '在档衣物', value: String(garments.length), unit: '件' },
+          { label: '进行中订单', value: String(pending), unit: '单' },
+          { label: '累计减碳', value: ledger.total.toFixed(1), unit: 'kg', to: '/carbon' },
+        ].map((s) => {
+          const inner = (
+            <>
+              <div className="tabular text-[21px] font-semibold leading-none">
+                {s.value}
+                <span className="ml-0.5 text-[10.5px] font-normal text-faint">{s.unit}</span>
+              </div>
+              <div className="mt-1.5 flex items-center justify-center gap-0.5 text-[10.5px] text-faint">
+                {s.label}
+                {s.to && <ChevronRight size={10} className="text-mint" />}
+              </div>
+            </>
+          )
+          return s.to ? (
+            <button
+              key={s.label}
+              onClick={() => navigate(s.to!)}
+              className="rounded-3xl bg-mint-soft py-3.5 text-center shadow-card active:scale-[0.98]"
+            >
+              {inner}
+            </button>
+          ) : (
+            <div key={s.label} className="rounded-3xl bg-surface py-3.5 text-center shadow-card">
+              {inner}
             </div>
-            <div className="mt-1.5 text-[10.5px] text-faint">{s.label}</div>
-          </div>
-        ))}
+          )
+        })}
       </div>
 
       {/*
@@ -146,7 +166,7 @@ export default function Me() {
                     className="py-3.5"
                     right={
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {item.to === '/orders' && pending > 0 && (
+                        {item.to === '/deals' && pending > 0 && (
                           <Badge tone="danger">{pending}</Badge>
                         )}
                         <ChevronRight size={15} className="text-faint" />

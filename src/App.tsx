@@ -1,5 +1,7 @@
+import { useEffect } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { Shell } from './components/Shell'
+import { useStore } from './store/useStore'
 import Dashboard from './pages/Dashboard'
 import Me from './pages/Me'
 import BodyPage from './pages/Body'
@@ -14,10 +16,9 @@ import Care from './pages/Care'
 import CareHome from './pages/CareHome'
 import CareServices from './pages/CareServices'
 import MarketPublish from './pages/market/MarketPublish'
-import Orders from './pages/Orders'
-import Resale from './pages/Resale'
 import SellWizard from './pages/SellWizard'
-import Trades from './pages/Trades'
+import Deals from './pages/Deals'
+import Carbon from './pages/Carbon'
 import Listing from './pages/Listing'
 import Cart from './pages/Cart'
 import Checkout from './pages/Checkout'
@@ -38,6 +39,25 @@ const TEST_PHOTOS = [
 ]
 
 export default function App() {
+  const ready = useStore((s) => s.ready)
+  const setReady = useStore((s) => s.setReady)
+
+  /**
+   * 等 IndexedDB 把衣橱、购物车、试穿清单读回来再渲染。
+   *
+   * 不等的话，首屏会先按种子态画一遍：购物车显示「空的」、衣橱显示默认 34 件，
+   * 几十毫秒后再被真实数据覆盖——慢盘上就是一次可见的闪烁。
+   * 但也不能无限等：隐私模式下 IndexedDB 打不开，onRehydrateStorage 不会回调，
+   * 所以 1.5 秒后强制放行，宁可闪一下也不能白屏。
+   */
+  useEffect(() => {
+    if (ready) return
+    const t = window.setTimeout(() => setReady(true), 1500)
+    return () => window.clearTimeout(t)
+  }, [ready, setReady])
+
+  if (!ready) return <div className="app-bg min-h-full" />
+
   return (
     <Routes>
       <Route
@@ -81,8 +101,8 @@ export default function App() {
         <Route path="care/quote" element={<Care />} />
         <Route path="care/services" element={<CareServices />} />
         {/* 旧链接兼容：洗护订单统一收口到 /orders */}
-        <Route path="care/orders" element={<Navigate to="/orders" replace />} />
-        <Route path="care/orders/:id" element={<Navigate to="/orders" replace />} />
+        <Route path="care/orders" element={<Navigate to="/deals?tab=care" replace />} />
+        <Route path="care/orders/:id" element={<Navigate to="/deals?tab=care" replace />} />
 
         <Route path="charity/items" element={<CharityItems />} />
         <Route path="charity/records" element={<CharityRecords />} />
@@ -92,10 +112,13 @@ export default function App() {
         <Route path="publish" element={<MarketPublish />} />
         <Route path="market" element={<Navigate to="/circle?tab=market" replace />} />
         <Route path="market/publish" element={<Navigate to="/publish" replace />} />
-        <Route path="orders" element={<Orders />} />
-        <Route path="resale" element={<Resale />} />
+        <Route path="deals" element={<Deals />} />
+        <Route path="carbon" element={<Carbon />} />
+        {/* 三个旧入口都收进 /deals，链接不用全站改，书签也不会 404 */}
+        <Route path="orders" element={<Navigate to="/deals?tab=care" replace />} />
+        <Route path="resale" element={<Navigate to="/deals?tab=resale" replace />} />
         <Route path="resale/sell" element={<SellWizard />} />
-        <Route path="trades" element={<Trades />} />
+        <Route path="trades" element={<Navigate to="/deals?tab=trades" replace />} />
         <Route path="listing/:id" element={<Listing />} />
         {/* 集市交易闭环：加购 → 购物车 → 确认订单 → 支付成功 */}
         <Route path="cart" element={<Cart />} />

@@ -100,7 +100,7 @@ export default function CareServices() {
           <p className="truncate text-[10.5px] text-faint">按件计价 · 先估价 · 再下单</p>
         </div>
         <button
-          onClick={() => navigate('/orders')}
+          onClick={() => navigate('/deals?tab=care')}
           className="flex shrink-0 items-center gap-1 rounded-full bg-[#FF6A00] px-2.5 py-1.5 text-[10.5px] font-medium text-white"
         >
           <Receipt size={11} />

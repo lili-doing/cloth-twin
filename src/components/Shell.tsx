@@ -22,6 +22,27 @@ const TABS = [
 /** 运营类页面用更宽的画框，表格才放得下 */
 const WIDE = ['/admin', '/agent']
 
+/**
+ * 二级页面归哪个一级入口。
+ *
+ * NavLink 只按路径前缀匹配，`/listing/p1`、`/cart`、`/resale` 这些都不在
+ * 五个 tab 的前缀下，结果底部五个图标全灰——用户在商品页、回收页会不知道自己站在哪。
+ */
+const BELONGS: Record<string, string> = {
+  '/listing': '/shop',
+  '/cart': '/shop',
+  '/checkout': '/shop',
+  // 订单 / 交易 / 回收 已经合并成「我的交易」一页
+  '/deals': '/me',
+  '/carbon': '/me',
+  '/resale': '/me',
+  '/trades': '/me',
+  '/orders': '/me',
+  '/charity': '/me',
+  '/care': '/wardrobe',
+  '/fitting': '/shop',
+}
+
 /** 这几个页面自己没有头部，由外壳统一提供。洗护估价自带分步头部，不在这里 */
 const HEADERS: Record<string, { title: string; desc: string }> = {
   '/outfits': { title: '智能搭配', desc: '色相、图案与成色共同决定的组合' },
@@ -37,6 +58,10 @@ export function Shell() {
   const pending = orders.filter((o) => !['done', 'cancelled'].includes(o.status)).length
   const wide = WIDE.includes(location.pathname)
   const shellHeader = HEADERS[location.pathname]
+  /** 当前所在的二级页属于哪个 tab（没有就是 undefined） */
+  const owner = Object.entries(BELONGS).find(([prefix]) =>
+    location.pathname.startsWith(prefix),
+  )?.[1]
 
   /**
    * 切页面时把内容区滚回顶部。
@@ -85,17 +110,19 @@ export function Shell() {
                   end={tab.end}
                   className="relative flex flex-1 flex-col items-center gap-1 py-1.5"
                 >
-                  {({ isActive }) => (
+                  {({ isActive }) => {
+                    const on = isActive || owner === tab.to
+                    return (
                     <>
                       <Icon
                         size={21}
-                        strokeWidth={isActive ? 2.1 : 1.7}
-                        className={isActive ? 'text-ink' : 'text-faint'}
+                        strokeWidth={on ? 2.1 : 1.7}
+                        className={on ? 'text-ink' : 'text-faint'}
                       />
                       <span
                         className={cn(
                           'text-[10.5px]',
-                          isActive ? 'font-medium text-ink' : 'text-faint',
+                          on ? 'font-medium text-ink' : 'text-faint',
                         )}
                       >
                         {tab.label}
@@ -106,7 +133,8 @@ export function Shell() {
                         </span>
                       )}
                     </>
-                  )}
+                    )
+                  }}
                 </NavLink>
               )
             })}

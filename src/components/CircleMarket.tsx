@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
   Check,
+  Heart,
   Plus,
   Search,
   ShoppingCart,
@@ -42,9 +43,11 @@ export default function CircleMarket() {
   const [params, setParams] = useSearchParams()
   const garments = useStore((s) => s.garments)
   const freeListings = useStore((s) => s.freeListings)
+  const soldIds = useStore((s) => s.soldIds)
   const cart = useStore((s) => s.cart)
   const marketPick = useStore((s) => s.marketPick)
   const toggleMarketPick = useStore((s) => s.toggleMarketPick)
+  const favorites = useStore((s) => s.favorites)
 
   const [q, setQ] = useState('')
   /**
@@ -66,6 +69,8 @@ export default function CircleMarket() {
   const [seasons, setSeasons] = useState<Season[]>([])
   const [band, setBand] = useState<Band | null>(null)
   const [tryableOnly, setTryableOnly] = useState(false)
+  /** 只看心愿单里的——和「可试穿」并列，都是逛的时候才用得上的筛选 */
+  const [favOnly, setFavOnly] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
   const [publishOpen, setPublishOpen] = useState(false)
 
@@ -76,7 +81,10 @@ export default function CircleMarket() {
    * 看到的全是没见过的货。自己的那几件收进「我的橱窗」，
    * 用筛选栏左边的胶囊切过去看。
    */
-  const allRows = useMemo(() => buildMarketRows(garments, freeListings), [garments, freeListings])
+  const allRows = useMemo(
+    () => buildMarketRows(garments, freeListings, soldIds),
+    [garments, freeListings, soldIds],
+  )
 
   /** 别人的 / 我的，两个视图共用一套筛选管道 */
   const rows = useMemo(
@@ -100,25 +108,27 @@ export default function CircleMarket() {
     return rows.filter((r) => {
       if (cat && r.cat !== cat) return false
       if (tryableOnly && !r.tryable) return false
+      if (favOnly && !favorites.includes(r.id)) return false
       if (materials.length && (!r.material || !materials.includes(r.material))) return false
       if (seasons.length && !seasons.some((s) => r.seasons.includes(s))) return false
       if (priceTest && !priceTest(r.price)) return false
       if (!kw) return true
       return `${r.name}${r.brand}${r.seller}${r.city}`.toLowerCase().includes(kw)
     })
-  }, [rows, q, cat, tryableOnly, materials, seasons, band])
+  }, [rows, q, cat, tryableOnly, favOnly, favorites, materials, seasons, band])
 
   const myCount = allRows.filter((r) => r.seller === '我').length
   const cartCount = cart.reduce((n, c) => n + c.qty, 0)
 
   const activeFilters =
-    materials.length + seasons.length + (band ? 1 : 0) + (tryableOnly ? 1 : 0)
+    materials.length + seasons.length + (band ? 1 : 0) + (tryableOnly ? 1 : 0) + (favOnly ? 1 : 0)
 
   function resetFilters() {
     setMaterials([])
     setSeasons([])
     setBand(null)
     setTryableOnly(false)
+    setFavOnly(false)
   }
 
   function toggle<T>(list: T[], v: T, set: (n: T[]) => void) {
@@ -168,16 +178,18 @@ export default function CircleMarket() {
           {activeFilters > 0 && <span className="tabular">{activeFilters}</span>}
         </button>
 
-        <button
-          onClick={() => setScope(scope === 'mine' ? 'all' : 'mine')}
-          className={cn(
-            'flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[11.5px] transition-all',
-            scope === 'mine' ? 'bg-ink text-white' : 'bg-ink/[0.055] text-muted active:scale-95',
-          )}
-        >
-          我的橱窗
-          <span className="tabular opacity-70">{myCount}</span>
-        </button>
+        {myCount > 0 && (
+          <button
+            onClick={() => setScope(scope === 'mine' ? 'all' : 'mine')}
+            className={cn(
+              'flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[11.5px] transition-all',
+              scope === 'mine' ? 'bg-ink text-white' : 'bg-ink/[0.055] text-muted active:scale-95',
+            )}
+          >
+            我的橱窗
+            <span className="tabular opacity-70">{myCount}</span>
+          </button>
+        )}
 
         <span className="ml-auto shrink-0 text-[10.5px] text-faint">{shown.length} 件</span>
 
@@ -238,6 +250,7 @@ export default function CircleMarket() {
             <Chip onClear={() => setBand(null)}>{BANDS.find((b) => b.key === band)?.label}</Chip>
           )}
           {tryableOnly && <Chip onClear={() => setTryableOnly(false)}>可试穿</Chip>}
+          {favOnly && <Chip onClear={() => setFavOnly(false)}>心愿单</Chip>}
         </div>
       )}
 
@@ -263,6 +276,23 @@ export default function CircleMarket() {
             </button>
           )
         })}
+
+        {/* 心愿单和六个品类并排：逛集市时最常用的两种收窄方式，不值得藏进筛选面板 */}
+        <button
+          onClick={() => setFavOnly(!favOnly)}
+          className={cn(
+            'flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1.5 transition-all active:scale-[0.97]',
+            favOnly ? 'border-danger bg-danger/10 text-danger' : 'border-line bg-surface text-ink',
+          )}
+        >
+          <Heart size={11} className={favOnly ? 'fill-danger' : 'text-faint'} />
+          <span className="text-[11.5px] font-medium leading-none">心愿单</span>
+          {favorites.length > 0 && (
+            <span className={cn('tabular text-[9.5px] leading-none', favOnly ? 'text-danger/70' : 'text-faint')}>
+              {favorites.length}
+            </span>
+          )}
+        </button>
       </div>
 
       {/*
@@ -393,6 +423,12 @@ export default function CircleMarket() {
               只看可试穿
             </Pick>
           </FilterGroup>
+
+          <FilterGroup label="收藏">
+            <Pick on={favOnly} onClick={() => setFavOnly(!favOnly)}>
+              只看心愿单{favorites.length > 0 ? `（${favorites.length}）` : ''}
+            </Pick>
+          </FilterGroup>
         </div>
       </Sheet>
 
@@ -517,6 +553,9 @@ function MarketCard({
    * - 「穿过 N 次」并入副行：新旧和穿过次数本来就是同一维度
    */
   const meta = [row.brand, row.condition, row.size].filter(Boolean).join(' · ')
+  const favorites = useStore((s) => s.favorites)
+  const toggleFavorite = useStore((s) => s.toggleFavorite)
+  const liked = favorites.includes(row.id)
 
   return (
     <div className="overflow-hidden rounded-2xl bg-surface shadow-card">
@@ -537,7 +576,7 @@ function MarketCard({
         </div>
       </Link>
 
-      <div className="flex items-center justify-between gap-1.5 px-2.5 pb-2.5 pt-1.5">
+      <div className="flex items-center justify-between gap-1 px-2.5 pb-2.5 pt-1.5">
         <div className="flex min-w-0 items-baseline gap-1">
           <span className="tabular text-[13.5px] font-semibold text-ink">{money(row.price)}</span>
           {row.originalPrice && row.originalPrice > row.price && (
@@ -547,23 +586,34 @@ function MarketCard({
           )}
         </div>
 
-        {row.tryable && (
+        <div className="flex shrink-0 items-center gap-1">
+          {/* 收藏是「先记着」，试穿是「想上身」，两件事分开放 */}
           <button
-            onClick={onPick}
-            className={cn(
-              'flex shrink-0 items-center gap-0.5 rounded-full px-2 py-1 text-[9.5px] font-medium transition-colors active:scale-95',
-              picked ? 'bg-accent text-white' : 'bg-accent-soft text-accent',
-            )}
+            onClick={() => toggleFavorite(row.id)}
+            aria-label={liked ? '取消收藏' : '收藏'}
+            className="grid h-6 w-6 place-items-center rounded-full active:scale-90"
           >
-            {picked ? (
-              <>
-                <Check size={9} /> 已选
-              </>
-            ) : (
-              '试穿+'
-            )}
+            <Heart size={13} className={liked ? 'fill-danger text-danger' : 'text-faint'} />
           </button>
-        )}
+
+          {row.tryable && (
+            <button
+              onClick={onPick}
+              className={cn(
+                'flex shrink-0 items-center gap-0.5 rounded-full px-2 py-1 text-[9.5px] font-medium transition-colors active:scale-95',
+                picked ? 'bg-accent text-white' : 'bg-accent-soft text-accent',
+              )}
+            >
+              {picked ? (
+                <>
+                  <Check size={9} /> 已选
+                </>
+              ) : (
+                '试穿+'
+              )}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   )

@@ -395,22 +395,35 @@ export function Sheet({
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center pb-0 sm:pb-[22px]">
       <div className="veil-in absolute inset-0 bg-ink/35 backdrop-blur-[2px]" onClick={onClose} />
-      <div className="sheet-in relative max-h-[88vh] w-full max-w-[440px] overflow-y-auto rounded-t-[30px] bg-surface px-5 pb-7 pt-3 shadow-float no-scrollbar sm:rounded-b-[34px]">
-        <div className="mx-auto mb-4 h-1.5 w-10 rounded-full bg-line" />
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <div>
-            <div className="text-[16px] font-semibold tracking-tight">{title}</div>
-            {desc && <div className="mt-1 text-[11.5px] leading-relaxed text-muted">{desc}</div>}
+      {/*
+       * 拆成「滚动区 + 固定 footer」两段。
+       *
+       * 原来 footer 是接在 children 后面的，内容一长（比如洗护订单的流转记录）
+       * 底部按钮就被推到看不见的地方——用户以为这一屏到底就结束了，
+       * 实际上「看档案 / 挂到橱窗」都在下面。固定住之后不用滚也能看见。
+       */}
+      <div className="sheet-in relative flex max-h-[88vh] w-full max-w-[440px] flex-col overflow-hidden rounded-t-[30px] bg-surface shadow-float sm:rounded-b-[34px]">
+        <div className={cn('no-scrollbar flex-1 overflow-y-auto px-5 pt-3', footer ? 'pb-4' : 'pb-7')}>
+          <div className="mx-auto mb-4 h-1.5 w-10 rounded-full bg-line" />
+          <div className="mb-4 flex items-start justify-between gap-3">
+            <div>
+              <div className="text-[16px] font-semibold tracking-tight">{title}</div>
+              {desc && <div className="mt-1 text-[11.5px] leading-relaxed text-muted">{desc}</div>}
+            </div>
+            <button
+              onClick={onClose}
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ink/[0.055] text-muted"
+            >
+              <X size={15} />
+            </button>
           </div>
-          <button
-            onClick={onClose}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ink/[0.055] text-muted"
-          >
-            <X size={15} />
-          </button>
+          {children}
         </div>
-        {children}
-        {footer && <div className="mt-5">{footer}</div>}
+        {footer && (
+          <div className="shrink-0 border-t border-line/70 bg-surface px-5 pb-7 pt-3">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   )

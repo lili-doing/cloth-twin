@@ -279,7 +279,7 @@ export default function SellWizard() {
           </Card>
 
           <div className="mt-4 space-y-2">
-            <Button className="w-full" size="lg" icon={<Truck size={15} />} onClick={() => navigate('/trades')}>
+            <Button className="w-full" size="lg" icon={<Truck size={15} />} onClick={() => navigate('/deals?tab=trades')}>
               查看交易进度
             </Button>
             <Button
@@ -326,7 +326,7 @@ export default function SellWizard() {
         back={false}
         right={
           <button
-            onClick={() => navigate('/resale')}
+            onClick={() => navigate('/deals?tab=resale')}
             className="grid h-9 w-9 place-items-center rounded-full bg-surface text-ink shadow-card"
             aria-label="退出"
           >

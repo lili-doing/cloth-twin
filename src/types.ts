@@ -143,6 +143,14 @@ export interface Garment {
   careLog: CareEvent[]
   washCount: number
   wearCount: number
+  /**
+   * 最后一次穿着的日期。
+   *
+   * 只为了回答"今天穿过没有"——同一天点两次打卡不应该算两次，
+   * 否则误触会把穿着次数和健康分刷得离谱。旧档案没有这个字段，
+   * 按"从没穿过"处理即可。
+   */
+  lastWornAt?: string
   listedForResale: boolean
   /**
    * 挂售类型：全新转让走「买·一手」，穿用过的走「买·二手」。

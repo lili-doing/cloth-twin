@@ -22,12 +22,14 @@ import { Card } from '../components/ui'
 import {
   CARE_SERVICES,
   CARE_SERVICE_META,
+  CATEGORY_BASE,
   PICKUP_FEE,
+  WASH_METHOD_META,
   careEstimate,
   recommendedMethod,
   type CareService,
 } from '../data/care'
-import { STATUS_LABEL, type OrderStatus } from '../types'
+import { STATUS_LABEL, type Category, type MaterialKind, type OrderStatus } from '../types'
 import { money } from '../lib/utils'
 
 const SERVICE_ICON = {
@@ -37,9 +39,9 @@ const SERVICE_ICON = {
 } as const
 
 const SERVICE_TINT: Record<CareService, { bg: string; fg: string; tag: string }> = {
-  wash: { bg: '#E8F4FF', fg: '#3B7DD8', tag: '最常下单' },
-  care: { bg: '#FFF4E6', fg: '#FF6A00', tag: '进阶养护' },
-  repair: { bg: '#F0E6FF', fg: '#7B4FDB', tag: '专业修补' },
+  wash: { bg: '#EFEDFE', fg: '#6C5CE7', tag: '最常下单' },
+  care: { bg: '#E6F8F2', fg: '#0FB98A', tag: '进阶养护' },
+  repair: { bg: '#FDF2E3', fg: '#E8930C', tag: '专业修补' },
 }
 
 /**
@@ -90,6 +92,28 @@ export default function CareHome() {
   const activeCount = remoteActive ?? running.length
   const latest = running[0]
 
+  /*
+   * 从商品详情页的「以后怎么洗」跳过来时，把那件衣服带回来。
+   *
+   * 用户点的是「这件以后怎么洗」，不是「我要洗衣服」。如果落地只看到一张
+   * 价目表、还要自己重新找衣服，就等于把上下文丢了。这里只做承接和解释，
+   * 不提供「现在下单」——衣服还没买，谈不上洗。
+   */
+  const ctxName = params.get('n')
+  const ctxMaterial = params.get('m') as MaterialKind | null
+  const ctxCategory = params.get('c') as Category | null
+  const fromListing =
+    ctxName && ctxMaterial && ctxCategory
+      ? { name: ctxName, material: ctxMaterial, category: ctxCategory }
+      : null
+  const ctxWash = fromListing
+    ? (() => {
+        const m = recommendedMethod(fromListing.material)
+        const meta = WASH_METHOD_META[m]
+        return `${meta.label} · 单次约 ${money(Math.round(CATEGORY_BASE[fromListing.category] * meta.factor))}`
+      })()
+    : ''
+
   /** 价目摘要用「T 恤 / 棉 / 九五新」作统一参照，和服务说明页口径一致 */
   const priceOf = (s: CareService) =>
     careEstimate({
@@ -110,13 +134,13 @@ export default function CareHome() {
         back
         right={
           <button
-            onClick={() => navigate('/orders')}
+            onClick={() => navigate('/deals?tab=care')}
             className="relative flex shrink-0 items-center gap-1 rounded-full bg-surface px-3 py-2 text-[10.5px] font-medium text-ink shadow-card"
           >
             <Receipt size={12} />
             我的订单
             {activeCount > 0 && (
-              <span className="grid h-4 min-w-4 place-items-center rounded-full bg-[#FF6A00] px-1 text-[9px] text-white">
+              <span className="grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[9px] text-white">
                 {activeCount}
               </span>
             )}
@@ -126,31 +150,59 @@ export default function CareHome() {
 
       <div className="px-4">
         {/* ---- 主行动：一个入口，不再三选一 ---- */}
-        <div className="rounded-3xl bg-gradient-to-br from-[#FFE600] to-[#FFC400] p-4 text-[#17151F] shadow-float">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium">
+        {/*
+         * 这张卡原来是亮黄底（#FFE600→#FFC400）+ 黑字 + 橙色价格，
+         * 一进洗护就像换了个 App。全站是紫白体系，主行动改用 accent 渐变、
+         * 白字、白底紫字按钮，突出感靠对比度和阴影拿，不靠撞色。
+         */}
+        <div className="rounded-3xl bg-gradient-to-br from-accent to-[#8B7BF0] p-4 text-white shadow-float">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-white/85">
             <Sparkles size={13} /> ClothTwin 洗护
           </div>
           <h2 className="mt-2 text-[19px] font-semibold leading-snug tracking-tight">
             拍照识别，先估价再洗
           </h2>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-[#17151F]/75">
+          <p className="mt-1.5 text-[11px] leading-relaxed text-white/80">
             AI 读出面料与瑕疵，给出价格区间；选好工艺提交订单，上门取件到送回全程可查。
           </p>
           <button
             onClick={() => navigate('/care/quote')}
-            className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-full bg-[#17151F] py-3 text-[12.5px] font-semibold text-white active:scale-[0.99]"
+            className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-full bg-white py-3 text-[12.5px] font-semibold text-accent active:scale-[0.99]"
           >
             <Camera size={14} /> 立即预约洗护 <ArrowRight size={13} />
           </button>
-          <p className="mt-2 text-center text-[9.5px] text-[#17151F]/60">
+          <p className="mt-2 text-center text-[9.5px] text-white/65">
             已含上门取送与分拣消毒 {money(PICKUP_FEE)} · 3 步完成
           </p>
         </div>
 
+        {/* ---- 从商品页带过来的上下文：告诉他这件以后怎么洗，而不是让他重新找 ---- */}
+        {fromListing && (
+          <div className="mt-3 flex items-start gap-2.5 rounded-2xl bg-surface px-4 py-3 shadow-card">
+            <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent">
+              <Sparkles size={12} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[11.5px] font-medium">
+                你刚看的是「{fromListing.name}」
+              </div>
+              <p className="mt-0.5 text-[10px] leading-relaxed text-faint">
+                {ctxWash}。等收到货、穿过之后再拿来洗，档案会跟着这件衣服走。
+              </p>
+            </div>
+            <button
+              onClick={() => navigate(-1)}
+              className="shrink-0 text-[10px] text-accent"
+            >
+              回商品
+            </button>
+          </div>
+        )}
+
         {/* ---- 进行中订单：下单后回来就能追进度 ---- */}
         {latest && (
           <button
-            onClick={() => navigate('/orders')}
+            onClick={() => navigate('/deals?tab=care')}
             className="mt-3 flex w-full items-center gap-3 rounded-2xl bg-surface px-4 py-3.5 text-left shadow-card active:scale-[0.99]"
           >
             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">
@@ -219,7 +271,7 @@ export default function CareHome() {
                   </span>
                 </span>
                 <span className="shrink-0 text-right">
-                  <span className="tabular block text-[16px] font-semibold text-[#FF6A00]">
+                  <span className="tabular block text-[16px] font-semibold text-accent">
                     {money(price.lo)}
                   </span>
                   <span className="block text-[9px] text-faint">起</span>
@@ -266,7 +318,7 @@ export default function CareHome() {
         {/* ---- 没有在洗的单子时，给一个明确的订单入口 ---- */}
         {!latest && (
           <button
-            onClick={() => navigate('/orders')}
+            onClick={() => navigate('/deals?tab=care')}
             className="mt-3 flex w-full items-center gap-3 rounded-2xl bg-surface px-4 py-3.5 text-left shadow-card active:scale-[0.99]"
           >
             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-paper text-muted">

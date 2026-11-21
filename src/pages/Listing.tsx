@@ -27,6 +27,7 @@ import { GarmentFlat } from '../components/GarmentFlat'
 import { TwinCanvas } from '../components/TwinCanvas'
 import { Badge, Button, Card, Empty, Sheet } from '../components/ui'
 import { CATALOG } from '../data/catalog'
+import { CATEGORY_BASE, WASH_METHOD_META, methodAvailable, recommendedMethod } from '../data/care'
 import { CONDITION_LABEL, SECONDHAND, conditionFromScore } from '../data/secondhand'
 import type { FreeListing } from '../data/freeListings'
 import {
@@ -34,6 +35,7 @@ import {
   DISPLAY_VIEW_LABEL,
   MATERIAL_LABEL,
   PATTERN_LABEL,
+  layerOf,
   wearSpec,
   type DisplayView,
   type Garment,
@@ -72,7 +74,12 @@ interface Showcase {
 
 const DEFAULT_VIEWS: DisplayView[] = ['flat', 'onbody', 'detail']
 
-function resolveShowcase(id: string | undefined, garments: Garment[]): Showcase | null {
+function resolveShowcase(
+  id: string | undefined,
+  garments: Garment[],
+  /** 集市里已售出的孤品：卖掉之后详情页就不该再卖一遍 */
+  soldIds: string[] = [],
+): Showcase | null {
   if (!id) return null
 
   // 1) 我自己挂售的。
@@ -103,7 +110,7 @@ function resolveShowcase(id: string | undefined, garments: Garment[]): Showcase 
   }
 
   // 2) 市集里的二手
-  const market = SECONDHAND.find((x) => x.id === id)
+  const market = SECONDHAND.find((x) => x.id === id && !soldIds.includes(x.id))
   if (market) {
     return {
       kind: 'market',
@@ -238,10 +245,15 @@ export default function Listing() {
   const location = useLocation()
   const garments = useStore((s) => s.garments)
   const freeListings = useStore((s) => s.freeListings)
+  const soldIds = useStore((s) => s.soldIds)
   const body = useStore((s) => s.body)
   const updateGarment = useStore((s) => s.updateGarment)
+  const sizeProfile = useStore((s) => s.sizeProfile)
 
-  const item = useMemo(() => resolveShowcase(id, garments), [id, garments])
+  const item = useMemo(
+    () => resolveShowcase(id, garments, soldIds),
+    [id, garments, soldIds],
+  )
   /** 自由发布的闲置没有档案，走单独一页 */
   const freeItem = freeListings.find((f) => f.id === id) ?? null
   const [view, setView] = useState<DisplayView | null>(null)
@@ -251,11 +263,17 @@ export default function Listing() {
   if (freeItem) return <FreeListingDetail item={freeItem} />
 
   if (!item) {
+    // 集市里确实存在、只是被买走了 → 说「卖掉了」；压根没这个 id → 说「不存在」
+    const sold = SECONDHAND.some((x) => x.id === id)
     return (
       <div className="px-4 pt-10">
         <Empty
-          title="这件商品不存在"
-          desc="可能已经下架，或者链接失效了。"
+          title={sold ? '这件商品已经卖掉了' : '这件商品不存在'}
+          desc={
+            sold
+              ? '集市里的衣服一件只有一件，卖掉就下架了。去看看别的。'
+              : '可能链接失效了，或者卖家已经撤下。'
+          }
           action={<Button size="sm" onClick={() => navigate('/shop')}>回商城</Button>}
         />
       </div>
@@ -265,6 +283,18 @@ export default function Listing() {
   const active = view ?? item.cover
   const isOwner = item.kind === 'mine'
 
+  /**
+   * 这件以后怎么洗。
+   *
+   * 普通电商到「加入购物车」就结束了，衣服买回家怎么养全靠用户自己猜。
+   * 这里的面料是结构化的，洗护工艺表也是现成的——顺手把结论告诉用户，
+   * 羊毛不能机洗、真丝只能干洗，这种事在付款前说比洗坏了再扯皮有用。
+   */
+  const washMethod = recommendedMethod(item.spec.material)
+  const washMeta = WASH_METHOD_META[washMethod]
+  const washPrice = Math.round(CATEGORY_BASE[item.spec.category] * washMeta.factor)
+  const washWarning = methodAvailable(item.spec.material, 'machine').reason
+
   /** 集市/商城的商品都走同一套底栏，只是「我的橱窗」不卖给自己 */
   const buyTarget: BuyTarget = {
     id: item.id,
@@ -272,7 +302,14 @@ export default function Listing() {
     brand: item.brand,
     price: item.price,
     spec: item.spec,
-    tryable: item.kind !== 'brand',
+    /*
+     * 品牌一手货也能试穿。
+     *
+     * 原来这里写的是 `item.kind !== 'brand'`——但商城卡片上就有试穿按钮，
+     * 详情页的「上身」视图也在用孪生模型实时渲染，说它不能试穿是自相矛盾的。
+     * 只有自由发布的杂货（没有 spec、走不到 3D）才真的不能试。
+     */
+    tryable: true,
     seller: item.seller ?? '品牌官方旗舰店',
     city: item.city,
   }
@@ -397,7 +434,11 @@ export default function Listing() {
                 active === v ? 'bg-ink text-white' : 'bg-ink/[0.055] text-muted',
               )}
             >
-              {DISPLAY_VIEW_LABEL[v]}
+              {/*
+               * 这一页的「上身图」就是试穿：孪生模型按你的体型把这件衣服渲染出来。
+               * 叫「试穿」用户才点得下去——「上身图」听着只是又一张商品图。
+               */}
+              {v === 'onbody' ? '试穿' : DISPLAY_VIEW_LABEL[v]}
             </button>
           ))}
         </div>
@@ -424,6 +465,12 @@ export default function Listing() {
           <h1 className="mt-2 text-[16px] font-semibold leading-snug tracking-tight">{item.name}</h1>
           <p className="mt-1 text-[11.5px] text-muted">
             {item.brand} · {item.size} 码
+            {/* 尺码档案对上就直接标出来，省得每次自己去比 */}
+            {sizeProfile[layerOf(item.spec.category)] === item.size && (
+              <span className="ml-1.5 rounded bg-mint-soft px-1 py-0.5 text-[9px] text-mint">
+                你的码
+              </span>
+            )}
             {item.wornCount !== undefined && ` · 穿过 ${item.wornCount} 次`}
             {item.kind === 'brand' && ` · ${CATEGORY_LABEL[item.spec.category]}`}
           </p>
@@ -473,6 +520,27 @@ export default function Listing() {
                 <span className="text-[10.5px]">{v}</span>
               </div>
             ))}
+          </div>
+
+          {/* 参数下面接一行洗护。买之前先知道这件难不难养，比买回去洗坏了再问强 */}
+          <div className="mt-3 border-t border-line pt-2.5">
+            <button
+              onClick={() =>
+                navigate(
+                  `/care?from=listing&n=${encodeURIComponent(item.name)}&m=${item.spec.material}&c=${item.spec.category}`,
+                )
+              }
+              className="flex w-full items-center gap-1.5 text-left"
+            >
+              <span className="text-[10.5px] text-faint">以后怎么洗</span>
+              <span className="ml-auto text-[10.5px] text-accent">
+                {washMeta.label} · 约 {money(washPrice)}
+              </span>
+              <ChevronRight size={11} className="shrink-0 text-accent/60" />
+            </button>
+            {washWarning && (
+              <p className="mt-1.5 text-[9.5px] leading-relaxed text-warn">{washWarning}</p>
+            )}
           </div>
         </Card>
 
@@ -545,7 +613,7 @@ export default function Listing() {
               size="lg"
               className="flex-1"
               icon={<Package size={14} />}
-              onClick={() => navigate('/trades')}
+              onClick={() => navigate('/deals?tab=trades')}
             >
               看交易
             </Button>
@@ -602,7 +670,13 @@ interface BuyTarget {
 function MarketActionBar({ target, onChat }: { target: BuyTarget; onChat: () => void }) {
   const navigate = useNavigate()
   const addToCart = useStore((s) => s.addToCart)
-  const [liked, setLiked] = useState(false)
+  /*
+   * 收藏原来是个本地 useState——刷新就没了，换个商品再回来也没了。
+   * 现在进 store 持久化，集市列表的「心愿单」筛选和「我的」里的入口读的是同一份。
+   */
+  const favorites = useStore((s) => s.favorites)
+  const toggleFavorite = useStore((s) => s.toggleFavorite)
+  const liked = favorites.includes(target.id)
   const [added, setAdded] = useState(false)
 
   function add() {
@@ -615,6 +689,8 @@ function MarketActionBar({ target, onChat }: { target: BuyTarget; onChat: () => 
       glyph: target.glyph,
       tone: target.tone,
       tryable: target.tryable,
+      // 集市里的二手一件只有一件，只有品牌一手货（CATALOG 里有的）才谈得上买多件
+      unique: !CATALOG.some((p) => p.id === target.id),
     })
     setAdded(true)
     window.setTimeout(() => setAdded(false), 1500)
@@ -623,8 +699,8 @@ function MarketActionBar({ target, onChat }: { target: BuyTarget; onChat: () => 
   return (
     <div className="flex items-center gap-2">
       <button
-        onClick={() => setLiked((v) => !v)}
-        aria-label="收藏"
+        onClick={() => toggleFavorite(target.id)}
+        aria-label={liked ? '取消收藏' : '收藏'}
         className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-ink/[0.055] active:scale-95"
       >
         <Heart size={17} className={liked ? 'fill-danger text-danger' : 'text-muted'} />

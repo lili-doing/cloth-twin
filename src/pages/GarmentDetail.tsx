@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   BadgeCheck,
+  Check,
   CircleAlert,
   Plus,
   Shirt,
@@ -17,7 +18,7 @@ import { PhotoMeshViewer } from '../components/PhotoMeshViewer'
 import { Timeline } from '../components/Timeline'
 import { Badge, Button, Card, Empty, Field, HealthRing, SectionTitle, inputCls } from '../components/ui'
 import { CATEGORY_LABEL, MATERIAL_LABEL, PATTERN_LABEL, layerOf, type IssueKind } from '../types'
-import { dateTime, daysAgo, hemLandmark, money, uid } from '../lib/utils'
+import { dateTime, daysAgo, hemLandmark, isSameDay, money, uid } from '../lib/utils'
 
 const ISSUE_LABEL: Record<IssueKind, string> = {
   stain: '污渍',
@@ -34,6 +35,7 @@ export default function GarmentDetail() {
   const body = useStore((s) => s.body)
   const addIssue = useStore((s) => s.addIssue)
   const updateGarment = useStore((s) => s.updateGarment)
+  const wearGarment = useStore((s) => s.wearGarment)
 
   const [showIssue, setShowIssue] = useState(false)
   const [issue, setIssue] = useState<{ kind: IssueKind; region: string; severity: 1 | 2 | 3 }>({
@@ -51,6 +53,8 @@ export default function GarmentDetail() {
   }
 
   const spec = garment.spec
+  const wornToday =
+    !!garment.lastWornAt && isSameDay(new Date(garment.lastWornAt), new Date())
   const isBottom = layerOf(spec.category) === 'bottom'
   const fit = isBottom ? spec.waist - body.waist : spec.chest - body.chest
   // 展示模型优先级：displayModel 显式指定 > 有 modelUrl 用 AI > 有 photoMeshPhotos 用伪 3D > 参数化
@@ -143,7 +147,7 @@ export default function GarmentDetail() {
           <Badge tone="neutral">{garment.tagCode}</Badge>
         </div>
 
-        <div className="mt-5 grid grid-cols-3 gap-2">
+        <div className="mt-5 grid grid-cols-2 gap-2">
           <Button size="sm" icon={<WashingMachine size={13} />} onClick={() => navigate(`/care/quote?g=${garment.id}`)}>
             洗护
           </Button>
@@ -159,6 +163,16 @@ export default function GarmentDetail() {
           </Button>
           <Button size="sm" variant="outline" icon={<Sparkles size={13} />} onClick={() => { useStore.getState().setTryOn([garment.id]); navigate('/try-on') }}>
             试穿
+          </Button>
+          {/* 单件打卡：穿着次数 +1、健康分 -2，一天只记一次 */}
+          <Button
+            size="sm"
+            variant={wornToday ? 'soft' : 'outline'}
+            icon={wornToday ? <Check size={13} /> : <Shirt size={13} />}
+            onClick={() => wearGarment(garment.id)}
+            disabled={wornToday}
+          >
+            {wornToday ? '今天已穿' : '今天穿了'}
           </Button>
         </div>
 

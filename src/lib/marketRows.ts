@@ -1,4 +1,4 @@
-import { SECONDHAND, conditionFromScore } from '../data/secondhand'
+import { SECONDHAND, TRADED_GARMENT_IDS, conditionFromScore } from '../data/secondhand'
 import { marketItems, CONDITION_SHORT } from '../data/market'
 import { layerOf, type Garment, type GarmentSpec, type MaterialKind } from '../types'
 import type { FreeListing } from '../data/freeListings'
@@ -83,9 +83,21 @@ export interface Row {
   material?: MaterialKind
 }
 
-export function buildMarketRows(garments: Garment[], freeListings: FreeListing[]): Row[] {
+export function buildMarketRows(
+  garments: Garment[],
+  freeListings: FreeListing[],
+  /** 集市里已经卖掉的商品 id：孤品，卖掉就不该再出现 */
+  soldIds: string[] = [],
+): Row[] {
   const mine: Row[] = garments
-    .filter((g) => g.listedForResale)
+    // 已进交易流程（含已成交）的不再算「我的橱窗」在售，状态统一由交易页表达
+    // 全新转让归商城的「我的全新转让」，不混进二手集市——和 MarketFeed 一个口径
+    .filter(
+      (g) =>
+        g.listedForResale &&
+        g.listingKind !== 'new' &&
+        !TRADED_GARMENT_IDS.has(g.id),
+    )
     .map((g) => ({
       id: g.id,
       name: g.name,
@@ -108,7 +120,9 @@ export function buildMarketRows(garments: Garment[], freeListings: FreeListing[]
       material: g.spec.material,
     }))
 
-  const fromMarket: Row[] = marketItems(SECONDHAND).map((it) => ({
+  const fromMarket: Row[] = marketItems(
+    SECONDHAND.filter((x) => !soldIds.includes(x.id)),
+  ).map((it) => ({
     id: it.id,
     name: it.name,
     brand: it.brand,

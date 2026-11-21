@@ -75,7 +75,7 @@ export default function Dashboard() {
   const setTryOn = useStore((s) => s.setTryOn)
   const outfits = useStore((s) => s.outfits)
   const addOutfit = useStore((s) => s.addOutfit)
-  const updateGarment = useStore((s) => s.updateGarment)
+  const wearGarment = useStore((s) => s.wearGarment)
 
   const [pose] = useState<PoseName>('a')
   const [spin, setSpin] = useState(false)
@@ -178,10 +178,12 @@ export default function Dashboard() {
     const ids = tryOnIds.filter((id) => !id.startsWith('base-'))
     if (!ids.length) return
 
-    ids.forEach((id) => {
-      const g = garments.find((x) => x.id === id)
-      if (g) updateGarment(id, { wearCount: g.wearCount + 1 })
-    })
+    /*
+     * 整套穿着和单件打卡走同一条路径：次数 +1、健康分 -2、写 wear 日志。
+     * 之前这里直接 updateGarment 加次数，不记 lastWornAt，
+     * 结果刚穿过的衣服在衣橱里还显示「今天穿了」，两处口径对不上。
+     */
+    ids.forEach((id) => wearGarment(id))
 
     const key = [...ids].sort().join('|')
     const exists = outfits.some((o) => [...o.garmentIds].sort().join('|') === key)

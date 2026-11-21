@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Check, Minus, Plus, ShoppingCart, Trash2 } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { GarmentFlat } from '../components/GarmentFlat'
+import { CATALOG } from '../data/catalog'
+import { SECONDHAND } from '../data/secondhand'
 import { cn, money } from '../lib/utils'
 
 /**
@@ -15,6 +17,7 @@ import { cn, money } from '../lib/utils'
 export default function Cart() {
   const navigate = useNavigate()
   const cart = useStore((s) => s.cart)
+  const garments = useStore((s) => s.garments)
   const setCartQty = useStore((s) => s.setCartQty)
   const removeFromCart = useStore((s) => s.removeFromCart)
   const clearCart = useStore((s) => s.clearCart)
@@ -28,7 +31,26 @@ export default function Cart() {
    */
   const [off, setOff] = useState<string[]>([])
 
-  const picked = useMemo(() => cart.filter((c) => !off.includes(c.id)), [cart, off])
+  /**
+   * 购物车存的是「加购那一刻」的快照，商品改名或改价之后，老条目会一直显示旧值。
+   * 这里按 id 回查一次当前数据（商城 / 二手 / 衣橱三处同源），查得到就用当前的。
+   */
+  const liveCart = useMemo(
+    () =>
+      cart.map((c) => {
+        const p = CATALOG.find((x) => x.id === c.id)
+        const s = SECONDHAND.find((x) => x.id === c.id)
+        const g = garments.find((x) => x.id === c.id)
+        const name = p?.name ?? s?.name ?? g?.name
+        const price =
+          p?.price ?? s?.price ?? (g ? g.resalePrice ?? Math.round(g.price * 0.5) : undefined)
+        if (name === undefined && price === undefined) return c
+        return { ...c, name: name ?? c.name, price: price ?? c.price }
+      }),
+    [cart, garments],
+  )
+
+  const picked = useMemo(() => liveCart.filter((c) => !off.includes(c.id)), [liveCart, off])
   const total = picked.reduce((n, c) => n + c.price * c.qty, 0)
   const count = picked.reduce((n, c) => n + c.qty, 0)
   const allOn = cart.length > 0 && off.length === 0
@@ -78,7 +100,7 @@ export default function Cart() {
       />
 
       <div className="mt-3 space-y-2.5 px-4">
-        {cart.map((c) => {
+        {liveCart.map((c) => {
           const on = !off.includes(c.id)
           return (
             <div key={c.id} className="flex gap-2.5 rounded-2xl bg-surface p-2.5 shadow-card">
@@ -118,23 +140,30 @@ export default function Cart() {
                 <div className="mt-1.5 flex items-end justify-between">
                   <span className="tabular text-[13.5px] font-semibold">{money(c.price)}</span>
 
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      onClick={() => setCartQty(c.id, c.qty - 1)}
-                      aria-label="减一件"
-                      className="grid h-6 w-6 place-items-center rounded-full bg-ink/[0.055] text-muted active:scale-95"
-                    >
-                      <Minus size={11} />
-                    </button>
-                    <span className="tabular w-4 text-center text-[12px]">{c.qty}</span>
-                    <button
-                      onClick={() => setCartQty(c.id, c.qty + 1)}
-                      aria-label="加一件"
-                      className="grid h-6 w-6 place-items-center rounded-full bg-ink/[0.055] text-muted active:scale-95"
-                    >
-                      <Plus size={11} />
-                    </button>
-                  </div>
+                  {c.unique ? (
+                    // 集市二手是孤品，数量只能是 1，给个加号等于骗人
+                    <span className="rounded-full bg-ink/[0.055] px-2 py-0.5 text-[9.5px] text-muted">
+                      仅此一件
+                    </span>
+                  ) : (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => setCartQty(c.id, c.qty - 1)}
+                        aria-label="减一件"
+                        className="grid h-6 w-6 place-items-center rounded-full bg-ink/[0.055] text-muted active:scale-95"
+                      >
+                        <Minus size={11} />
+                      </button>
+                      <span className="tabular w-4 text-center text-[12px]">{c.qty}</span>
+                      <button
+                        onClick={() => setCartQty(c.id, c.qty + 1)}
+                        aria-label="加一件"
+                        className="grid h-6 w-6 place-items-center rounded-full bg-ink/[0.055] text-muted active:scale-95"
+                      >
+                        <Plus size={11} />
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 

@@ -69,7 +69,7 @@ export function MarketPublishSheet({
       key: 'recycle',
       title: '平台回收',
       desc: '不想自己聊价 · 平台验真、寄售、资金托管',
-      to: '/resale',
+      to: '/deals?tab=resale',
       icon: (
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#E6F7F1] text-[#0FB98A]">
           <Recycle size={19} strokeWidth={1.9} />

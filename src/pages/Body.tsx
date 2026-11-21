@@ -36,10 +36,15 @@ function sizeFromChest(chest: number) {
   return 'XL'
 }
 
+/** 常穿尺码可选项。和上面的胸围反推是两条路：一个按数据算，一个按你实际买惯的码 */
+const SIZES = ['XS', 'S', 'M', 'L', 'XL']
+
 export default function BodyPage() {
   const body = useStore((s) => s.body)
   const updateBody = useStore((s) => s.updateBody)
   const resetBody = useStore((s) => s.resetBody)
+  const sizeProfile = useStore((s) => s.sizeProfile)
+  const setSizeProfile = useStore((s) => s.setSizeProfile)
 
   const [pose, setPose] = useState<PoseName>('a')
   const [spin, setSpin] = useState(false)
@@ -190,6 +195,40 @@ export default function BodyPage() {
             unit="%"
             onChange={(v) => updateBody({ build: v / 100 })}
           />
+        </div>
+
+        {/* ---- 常穿尺码：填一次，试穿/集市/结算/发布全部自动带出 ---- */}
+        <SectionTitle title="常穿尺码" desc="填一次就够了，买衣服和发布闲置都自动带出" />
+        <div className="space-y-1.5">
+          {(
+            [
+              { k: 'top' as const, label: '上衣' },
+              { k: 'bottom' as const, label: '下装' },
+              { k: 'onepiece' as const, label: '连衣裙' },
+              { k: 'outer' as const, label: '外套' },
+            ]
+          ).map((row) => (
+            <div key={row.k} className="flex items-center gap-2">
+              <span className="w-[42px] shrink-0 text-[11px] text-muted">{row.label}</span>
+              <div className="flex flex-1 gap-1">
+                {SIZES.map((s) => {
+                  const on = sizeProfile[row.k] === s
+                  return (
+                    <button
+                      key={s}
+                      onClick={() => setSizeProfile({ [row.k]: s })}
+                      className={cn(
+                        'flex-1 rounded-full py-1.5 text-[11px] transition-colors',
+                        on ? 'bg-ink font-medium text-white' : 'bg-ink/[0.055] text-muted',
+                      )}
+                    >
+                      {s}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
         </div>
 
         <div className="my-6 h-px bg-line" />

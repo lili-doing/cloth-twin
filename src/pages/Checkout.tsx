@@ -15,6 +15,8 @@ import { useStore, type Address, type CartItem } from '../store/useStore'
 import { GarmentFlat } from '../components/GarmentFlat'
 import { Button, Sheet, inputCls } from '../components/ui'
 import { buildMarketRows, rowToCartItem } from '../lib/marketRows'
+import { SECONDHAND, scoreFromCondition } from '../data/secondhand'
+import { CATALOG } from '../data/catalog'
 import { layerOf, type Garment } from '../types'
 import { cn, money, uid } from '../lib/utils'
 
@@ -50,11 +52,15 @@ export default function Checkout() {
 
   const cart = useStore((s) => s.cart)
   const garments = useStore((s) => s.garments)
+  const sizeProfile = useStore((s) => s.sizeProfile)
   const freeListings = useStore((s) => s.freeListings)
+  const soldIds = useStore((s) => s.soldIds)
   const address = useStore((s) => s.address)
   const setAddress = useStore((s) => s.setAddress)
   const removeFromCart = useStore((s) => s.removeFromCart)
   const addGarment = useStore((s) => s.addGarment)
+  const markSold = useStore((s) => s.markSold)
+  const createPurchase = useStore((s) => s.createPurchase)
 
   const buyIds = useMemo(
     () =>
@@ -70,18 +76,39 @@ export default function Checkout() {
   /** 直接购买 → 从集市行还原；否则走购物车 */
   const items = useMemo<CartItem[]>(() => {
     if (!buyIds.length) return cart
-    const rows = buildMarketRows(garments, freeListings)
-    return buyIds
-      .map((id) => rows.find((r) => r.id === id))
-      .filter((r): r is NonNullable<typeof r> => !!r)
-      .map((r) => ({ ...rowToCartItem(r), qty: 1 }))
-  }, [buyIds, cart, garments, freeListings])
+    const rows = buildMarketRows(garments, freeListings, soldIds)
+    const out: CartItem[] = []
+    for (const id of buyIds) {
+      const r = rows.find((x) => x.id === id)
+      if (r) {
+        out.push({ ...rowToCartItem(r), qty: 1 })
+        continue
+      }
+      /*
+       * 品牌一手货不在集市行里（buildMarketRows 只归一集市和自由发布），
+       * 少了这一步，商城商品点「立即购买」会落到一个空结算页。
+       */
+      const p = CATALOG.find((c) => c.id === id)
+      if (p) {
+        out.push({
+          id: p.id,
+          name: p.name,
+          brand: p.brand,
+          price: p.price,
+          spec: p.spec,
+          tryable: true,
+          qty: 1,
+        })
+      }
+    }
+    return out
+  }, [buyIds, cart, garments, freeListings, soldIds])
 
   const [pay, setPay] = useState<PayKind>('wechat')
   const [addrOpen, setAddrOpen] = useState(false)
   const [payOpen, setPayOpen] = useState(false)
   const [paying, setPaying] = useState(false)
-  const [done, setDone] = useState<string | null>(null)
+  const [done, setDone] = useState<{ code: string; total: number; count: number } | null>(null)
 
   const total = items.reduce((n, c) => n + c.price * c.qty, 0)
   const count = items.reduce((n, c) => n + c.qty, 0)
@@ -89,48 +116,79 @@ export default function Checkout() {
   /**
    * 付款成功 = 衣服真的归你了。
    *
-   * 买下来的衣服要进衣橱，不然「试穿间里试过、买完却找不到」——
-   * 用户会以为钱白花了。同 id 已经在衣橱里的不重复建档。
+   * 三件事必须一起做完，缺一件都会让「试穿 → 买 → 洗护 → 卖」这条链断掉：
+   *   1. 建档：买下来的衣服进衣橱，不然「试穿间里试过、买完却找不到」
+   *   2. 落单：写一笔购物订单，不然「我的 → 订单」里没有这一笔
+   *   3. 下架：集市里这件标记售出，不然同一件能被买第二次
    */
   function settle() {
     setPaying(true)
     const now = new Date().toISOString()
+
     items.forEach((c) => {
       if (!c.spec) return
-      if (useStore.getState().garments.some((g) => g.id === c.id)) return
+      // 集市里的二手：尺码、成色都要从原商品上取，不能一律写 M / 96
+      const src = SECONDHAND.find((x) => x.id === c.id)
+      const own = garments.find((x) => x.id === c.id)
+      /*
+       * 尺码优先级：集市那件商品自己标的码 > 我已有档案里的码 > 尺码档案里按品类存的默认码。
+       * 原来一律兜底 'M'，买一件 L 码的外套进衣橱就变成 M，之后挂售、洗护全跟着错。
+       */
+      const layer = layerOf(c.spec.category)
       const g: Garment = {
-        id: c.id,
+        // 买回来的衣服不能沿用集市商品的 id，否则和 SECONDHAND 里那条撞号
+        id: uid('g'),
         name: c.name,
         category: c.spec.category,
         brand: c.brand || '集市闲置',
-        sizeLabel: 'M',
-        tagCode: `CT-${uid().slice(0, 6).toUpperCase()}`,
+        sizeLabel: src?.size ?? own?.sizeLabel ?? sizeProfile[layer] ?? 'M',
+        tagCode: `CT-${uid().slice(-6).toUpperCase()}`,
         spec: c.spec,
         price: c.price,
         purchasedAt: now,
         createdAt: now,
         photos: [],
-        healthScore: 96,
+        healthScore: src ? scoreFromCondition(src.condition) : 96,
         issues: [],
         careLog: [
           { id: uid(), at: now, kind: 'inspect', note: '从集市买入，档案已过户', by: '集市' },
         ],
         washCount: 0,
-        wearCount: 0,
+        wearCount: src?.wornCount ?? 0,
         listedForResale: false,
         archived: true,
       }
       addGarment(g)
     })
 
+    // 集市里的东西是孤品，付完就下架
+    const sold = items.filter((c) => SECONDHAND.some((x) => x.id === c.id)).map((c) => c.id)
+    if (sold.length) markSold(sold)
+
     if (fromCart || !buyIds.length) items.forEach((c) => removeFromCart(c.id))
 
-    const code = `CT${new Date().toISOString().slice(2, 10).replace(/-/g, '')}${Math.floor(
-      Math.random() * 9000 + 1000,
-    )}`
+    const order = createPurchase({
+      items: items.map((c) => ({
+        id: c.id,
+        name: c.name,
+        brand: c.brand,
+        price: c.price,
+        qty: c.qty,
+        spec: c.spec,
+      })),
+      total,
+      address: `${address.name} ${address.phone} · ${address.region} ${address.detail}`,
+    })
+
     setPaying(false)
     setPayOpen(false)
-    setDone(code)
+    /*
+     * 成功页要读快照，不能读 items。
+     *
+     * 付完之后集市那件被标记售出，`items` 会重新计算成空数组——
+     * 结果成功页上「实付 ¥0 / 0 件」，看着像没付钱。
+     */
+    setDone({ code: order.code, total, count })
   }
 
   /* ---------------- 支付成功 ---------------- */
@@ -149,15 +207,15 @@ export default function Checkout() {
           <div className="mt-5 rounded-2xl bg-surface p-4 text-left shadow-card">
             <div className="flex items-center justify-between text-[11.5px]">
               <span className="text-faint">订单号</span>
-              <span className="tabular">{done}</span>
+              <span className="tabular">{done.code}</span>
             </div>
             <div className="mt-2 flex items-center justify-between text-[11.5px]">
               <span className="text-faint">实付</span>
-              <span className="tabular font-semibold text-accent">{money(total)}</span>
+              <span className="tabular font-semibold text-accent">{money(done.total)}</span>
             </div>
             <div className="mt-2 flex items-center justify-between text-[11.5px]">
               <span className="text-faint">件数</span>
-              <span>{count} 件</span>
+              <span>{done.count} 件</span>
             </div>
             <div className="mt-2 flex items-center justify-between text-[11.5px]">
               <span className="text-faint">收货</span>
@@ -178,6 +236,9 @@ export default function Checkout() {
             <Button size="lg" className="w-full" onClick={() => navigate('/wardrobe')}>
               去衣橱看看
             </Button>
+            <Button variant="soft" className="w-full" onClick={() => navigate('/deals?tab=buy')}>
+              看这笔订单
+            </Button>
             <button
               onClick={() => navigate('/circle?tab=market')}
               className="w-full py-2 text-[12px] text-muted"
@@ -197,13 +258,21 @@ export default function Checkout() {
         <Head onBack={() => navigate(-1)} />
         <div className="mt-20 px-8 text-center">
           <div className="text-[14px] font-medium">没有要结算的东西</div>
-          <p className="mt-1.5 text-[11.5px] text-muted">回集市挑几件再来。</p>
-          <button
-            onClick={() => navigate('/circle?tab=market')}
-            className="mt-5 rounded-full bg-accent px-5 py-2.5 text-[12.5px] font-medium text-white"
-          >
-            去集市
-          </button>
+          <p className="mt-1.5 text-[11.5px] text-muted">去商城或集市挑几件再来。</p>
+          <div className="mt-5 flex justify-center gap-2">
+            <button
+              onClick={() => navigate('/shop')}
+              className="rounded-full bg-accent px-5 py-2.5 text-[12.5px] font-medium text-white"
+            >
+              去商城
+            </button>
+            <button
+              onClick={() => navigate('/circle?tab=market')}
+              className="rounded-full bg-accent-soft px-5 py-2.5 text-[12.5px] font-medium text-accent"
+            >
+              去集市
+            </button>
+          </div>
         </div>
       </div>
     )
@@ -239,7 +308,10 @@ export default function Checkout() {
       {/* ---- 商品 ---- */}
       <div className="mx-4 mt-2.5 rounded-2xl bg-surface p-3.5 shadow-card">
         <div className="flex items-center justify-between">
-          <span className="text-[11.5px] font-medium">集市闲置 · {count} 件</span>
+          <span className="text-[11.5px] font-medium">
+            {items.every((c) => CATALOG.some((p) => p.id === c.id)) ? '品牌直供' : '集市闲置'} ·{' '}
+            {count} 件
+          </span>
           <span className="flex items-center gap-1 text-[9.5px] text-mint">
             <Truck size={10} /> 包邮
           </span>

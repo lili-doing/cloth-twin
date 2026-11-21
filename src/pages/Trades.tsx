@@ -20,6 +20,7 @@ import { Badge, Button, Card, Empty, Sheet, Tabs } from '../components/ui'
 import { useStore } from '../store/useStore'
 import {
   CONDITION_LABEL,
+  TRADED_GARMENT_IDS,
   TRADE_FLOW,
   TRADE_STAGE_LABEL,
   TRADES,
@@ -27,6 +28,7 @@ import {
   type TradeStage,
 } from '../data/secondhand'
 import { myTrades } from '../lib/resale'
+import { buildCarbonLedger } from '../lib/carbon'
 import { resale } from '../lib/api'
 import { remote, remoteEnabled } from '../lib/remote'
 import { cn, dateTime, money } from '../lib/utils'
@@ -61,12 +63,18 @@ const ACTION: Partial<Record<TradeStage, { label: string; hint: string }>> = {
   done: { label: '再卖一件', hint: '这笔已结算' },
 }
 
-export default function Trades() {
+export default function Trades({ embedded = false }: { embedded?: boolean } = {}) {
   const navigate = useNavigate()
   const location = useLocation()
   /** 从商品详情「我想要」跳过来时带的一句反馈，只读一次 */
   const wanted = (location.state as { wanted?: string; remote?: boolean } | null)?.wanted
   const garments = useStore((s) => s.garments)
+  const donations = useStore((s) => s.donations)
+  /*
+   * 原来这里写死 '23.4 kg'——一个永远不动的数字。
+   * 现在和「碳足迹账单」共用同一份计算：成交一笔、捐一件、多穿一次都会变。
+   */
+  const ledger = useMemo(() => buildCarbonLedger(garments, donations), [garments, donations])
   const [filter, setFilter] = useState<Filter>('active')
   const [openId, setOpenId] = useState<string | null>(null)
   /** 服务端交易台账：VITE_USE_API=false 时保持空数组，完全不发起请求 */
@@ -82,9 +90,10 @@ export default function Trades() {
 
   /** 真实挂牌的衣物排在最前面，演示数据补在后面 */
   const all = useMemo(() => {
-    const mine = myTrades(garments)
-    const mineIds = new Set(mine.map((t) => t.garmentId))
-    return [...mine, ...TRADES.filter((t) => !t.garmentId || !mineIds.has(t.garmentId))]
+    // 同一件衣服只留一条：交易台账里的真实阶段（待寄出/核验中/结算中）比
+    // 衣橱派生的「已挂牌」更靠后，所以以 TRADES 为准，剔掉 mine 里重复的那条。
+    const mine = myTrades(garments).filter((t) => !t.garmentId || !TRADED_GARMENT_IDS.has(t.garmentId))
+    return [...TRADES, ...mine]
   }, [garments])
 
   const list = useMemo(() => {
@@ -100,11 +109,13 @@ export default function Trades() {
 
   return (
     <div className="pb-6">
-      <PageHeader
-        title="二手交易"
-        desc={`${activeCount} 笔进行中 · 累计到手 ${money(settled)}`}
-        back
-      />
+      {!embedded && (
+        <PageHeader
+          title="二手交易"
+          desc={`${activeCount} 笔进行中 · 累计到手 ${money(settled)}`}
+          back
+        />
+      )}
 
       <div className="px-4">
         {/* 从「我想要」过来的即时反馈 */}
@@ -125,7 +136,7 @@ export default function Trades() {
           {[
             { t: '进行中', v: String(activeCount), icon: Clock },
             { t: '累计到手', v: money(settled), icon: Receipt },
-            { t: '累计减碳', v: '23.4 kg', icon: Leaf },
+            { t: '累计减碳', v: `${ledger.total.toFixed(1)} kg`, icon: Leaf },
           ].map((x) => (
             <div key={x.t} className="rounded-2xl bg-surface p-3 shadow-card">
               <x.icon size={13} className="text-faint" />

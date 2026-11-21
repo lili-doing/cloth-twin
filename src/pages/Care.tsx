@@ -213,7 +213,7 @@ export default function Care() {
       pickupWindow: '明天 18:00–20:00',
       method: WASH_METHOD_META[method].label,
     })
-    navigate('/orders')
+    navigate('/deals?tab=care')
   }
 
   /* 服务弹窗里的起价：用推荐工艺 + 档案成色算，跟用户看到的一致 */

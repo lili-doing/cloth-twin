@@ -16,6 +16,12 @@ export function GarmentCard({
   compact?: boolean
   active?: boolean
   onClick?: () => void
+  /**
+   * 卡片底部的操作区。
+   *
+   * 它必须渲染在跳转区之外——底部经常放「今天穿了」「预约」这类真按钮，
+   * 塞进 <a> 里就成了 a 套 button，点一下既触发动作又跳走详情。
+   */
   footer?: React.ReactNode
   /**
    * 一键挂橱窗。放在卡片外层而不是卡片内部，是为了避免
@@ -23,7 +29,7 @@ export function GarmentCard({
    */
   onResell?: () => void
 }) {
-  const body = (
+  const inner = (
     <>
       <div
         className={cn(
@@ -62,31 +68,27 @@ export function GarmentCard({
             {garment.listedForResale && <Badge tone="accent">挂售中</Badge>}
           </div>
         )}
-        {footer}
       </div>
     </>
   )
 
-  const cls = cn(
-    'block w-full rounded-2xl border bg-surface p-3 text-left transition-all',
+  const cardCls = cn(
+    'w-full rounded-2xl border bg-surface p-3 text-left transition-all',
     active ? 'border-ink shadow-card' : 'border-line hover:border-ink/25 hover:shadow-card',
   )
 
-  if (onClick) {
-    return (
-      <div className="relative">
-        <button onClick={onClick} className={cls}>
-          {body}
-        </button>
-        {onResell && <ResellButton onClick={onResell} />}
-      </div>
-    )
-  }
   return (
-    <div className="relative">
-      <Link to={`/wardrobe/${garment.id}`} className={cls}>
-        {body}
-      </Link>
+    <div className={cn('relative', cardCls)}>
+      {onClick ? (
+        <button onClick={onClick} className="block w-full text-left">
+          {inner}
+        </button>
+      ) : (
+        <Link to={`/wardrobe/${garment.id}`} className="block">
+          {inner}
+        </Link>
+      )}
+      {footer && <div className="mt-2.5">{footer}</div>}
       {onResell && <ResellButton onClick={onResell} />}
     </div>
   )

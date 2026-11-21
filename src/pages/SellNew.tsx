@@ -168,7 +168,7 @@ export default function SellNew() {
     }
     addGarment(garment)
     // 上架即进交易：卖家关心的不是"挂出去了"，而是"什么时候成交、钱什么时候到"
-    navigate('/trades')
+    navigate('/deals?tab=trades')
   }
 
   const canNext =

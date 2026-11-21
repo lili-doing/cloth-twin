@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Droplets, Plus, Search, WashingMachine } from 'lucide-react'
+import { Check, Droplets, Plus, Search, Shirt, WashingMachine } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { GarmentCard } from '../components/GarmentCard'
 import { PageHeader } from '../components/Shell'
 import { Badge, Button, Empty, inputCls } from '../components/ui'
 import { layerOf, type Garment, type GarmentLayer } from '../types'
-import { cn, money } from '../lib/utils'
+import { cn, isSameDay, money } from '../lib/utils'
 
 type Tab = 'clothes' | 'care'
 type Filter = 'all' | GarmentLayer
@@ -127,6 +127,7 @@ export default function Wardrobe() {
                   <GarmentCard
                     key={g.id}
                     garment={g}
+                    footer={<WearButton garment={g} />}
                     onResell={
                       g.listedForResale || g.isBase
                         ? undefined
@@ -167,7 +168,7 @@ export default function Wardrobe() {
                   <WashingMachine size={12} /> 服务价目
                 </Link>
                 <Link
-                  to="/orders"
+                  to="/deals?tab=care"
                   className="flex flex-1 items-center justify-center gap-1 rounded-full bg-studio py-2 text-[10.5px] font-medium text-muted"
                 >
                   我的洗护订单
@@ -206,6 +207,46 @@ export default function Wardrobe() {
         )}
       </div>
     </div>
+  )
+}
+
+/**
+ * 单件「今天穿了」打卡。
+ *
+ * 这是整个数据闭环的入口：穿着次数 +1、健康分 -2、护理日志多一条 wear，
+ * 于是「该洗了」的排序、闲置预警、二手成色反推全都有了真实依据。
+ * 之前只有试穿间的「今天穿这套」能加次数，单件衣服永远停在建档时的 0。
+ */
+function WearButton({ garment }: { garment: Garment }) {
+  const wearGarment = useStore((s) => s.wearGarment)
+  const wornToday =
+    !!garment.lastWornAt && isSameDay(new Date(garment.lastWornAt), new Date())
+
+  return (
+    <button
+      onClick={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        wearGarment(garment.id)
+      }}
+      disabled={wornToday}
+      className={cn(
+        'flex w-full items-center justify-center gap-1 rounded-full py-1.5 text-[10.5px] font-medium transition-all',
+        wornToday
+          ? 'bg-mint-soft text-mint'
+          : 'bg-ink/[0.055] text-muted active:scale-95',
+      )}
+    >
+      {wornToday ? (
+        <>
+          <Check size={11} /> 今天已穿
+        </>
+      ) : (
+        <>
+          <Shirt size={11} /> 今天穿了
+        </>
+      )}
+    </button>
   )
 }
 

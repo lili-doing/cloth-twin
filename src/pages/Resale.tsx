@@ -14,8 +14,9 @@ import {
 import { useStore } from '../store/useStore'
 import { GarmentFlat } from '../components/GarmentFlat'
 import { Badge, Button, Card, SectionTitle } from '../components/ui'
-import { CONDITION_LABEL, TRADES, conditionFromScore } from '../data/secondhand'
-import { roughQuote } from '../lib/resale'
+import { CONDITION_LABEL, TRADED_GARMENT_IDS, TRADES, conditionFromScore } from '../data/secondhand'
+import { DORMANT_DAYS, dormantListings, myTrades, roughQuote } from '../lib/resale'
+import { buildCarbonLedger } from '../lib/carbon'
 import { cn, money } from '../lib/utils'
 
 /**
@@ -29,23 +30,46 @@ import { cn, money } from '../lib/utils'
  * 挂牌流程拆到分步向导里，避免把拍照、填表、定价、上架全塞进一个长页面。
  */
 
-export default function Resale() {
+export default function Resale({ embedded = false }: { embedded?: boolean } = {}) {
   const navigate = useNavigate()
   const garments = useStore((s) => s.garments)
+  const donations = useStore((s) => s.donations)
+  // 和「碳足迹账单」同一份计算，这一页只做摘要
+  const ledger = useMemo(() => buildCarbonLedger(garments, donations), [garments, donations])
 
-  const listed = useMemo(() => garments.filter((g) => g.listedForResale), [garments])
+  // 已在交易流程里的衣服不算「在售」，否则同一件会在回收页和交易页各出现一次
+  const listed = useMemo(
+    () => garments.filter((g) => g.listedForResale && !TRADED_GARMENT_IDS.has(g.id)),
+    [garments],
+  )
   const sellable = useMemo(
     () =>
       garments
-        .filter((g) => !g.isBase && !g.listedForResale)
+        // 已经在交易流程里（含已成交）的衣服不再进「待回收」，避免同一件被卖两次
+        .filter((g) => !g.isBase && !g.listedForResale && !TRADED_GARMENT_IDS.has(g.id))
         .map((g) => ({ g, est: roughQuote(g.price, g.purchasedAt, g.healthScore) }))
         .sort((a, b) => b.est - a.est),
     [garments],
   )
 
   const potential = sellable.reduce((s, x) => s + x.est, 0)
-  const activeTrades = TRADES.filter((t) => !['done', 'cancelled'].includes(t.stage))
-  const settled = TRADES.filter((t) => t.stage === 'done').reduce((s, t) => s + t.net, 0)
+  // 和「二手交易」页用同一份台账：交易记录 + 衣橱里真实挂牌的那几件，
+  // 否则这一页说「3 笔进行中」、点进去却看到 4 笔。
+  const allTrades = useMemo(
+    () => [...TRADES, ...myTrades(garments).filter((t) => !t.garmentId || !TRADED_GARMENT_IDS.has(t.garmentId))],
+    [garments],
+  )
+  const activeTrades = allTrades.filter((t) => !['done', 'cancelled'].includes(t.stage))
+  const settled = allTrades.filter((t) => t.stage === 'done').reduce((s, t) => s + t.net, 0)
+
+  /** 挂了很久还没成交的：演示数据 + 真实挂牌超过 30 天的，已在交易里的剔掉 */
+  const dormant = useMemo(
+    () =>
+      dormantListings(garments).filter(
+        (d) => !d.garmentId || !TRADED_GARMENT_IDS.has(d.garmentId),
+      ),
+    [garments],
+  )
 
   return (
     <div className="pb-6">
@@ -136,10 +160,20 @@ export default function Resale() {
         <div className="mt-5">
           <SectionTitle
             title="我的在售"
-            desc={listed.length ? `${listed.length} 件正在挂牌` : '还没有挂售的衣物'}
+            desc={
+              listed.length
+                ? `${listed.length} 件正在挂牌`
+                : activeTrades.length
+                  ? '挂出去的都进交易流程了'
+                  : '还没有挂售的衣物'
+            }
             action={
               listed.length > 0 ? (
-                <button onClick={() => navigate('/trades')} className="flex items-center gap-0.5 text-[11px] text-accent">
+                <button onClick={() => navigate('/deals?tab=trades')} className="flex items-center gap-0.5 text-[11px] text-accent">
+                  看交易 <ArrowRight size={11} />
+                </button>
+              ) : activeTrades.length > 0 ? (
+                <button onClick={() => navigate('/deals?tab=trades')} className="flex items-center gap-0.5 text-[11px] text-accent">
                   看交易 <ArrowRight size={11} />
                 </button>
               ) : undefined
@@ -147,7 +181,11 @@ export default function Resale() {
           />
           {listed.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-line bg-surface/60 px-4 py-6 text-center">
-              <p className="text-[11.5px] text-faint">从上面「开始回收」挑一件，30 秒挂出第一件</p>
+              <p className="text-[11.5px] text-faint">
+                {activeTrades.length
+                  ? '没有新挂出的衣物；已卖出的都在「二手交易」里跟进度'
+                  : '从上面「开始回收」挑一件，30 秒挂出第一件'}
+              </p>
             </div>
           ) : (
             <div className="grid grid-cols-3 gap-2">
@@ -167,6 +205,70 @@ export default function Resale() {
             </div>
           )}
         </div>
+
+        {/* ---- 挂太久了 ---- */}
+        {dormant.length > 0 && (
+          <div className="mt-5">
+            <SectionTitle
+              title="挂太久了"
+              desc={`超过 ${DORMANT_DAYS} 天没成交，先看是图的问题还是价的问题`}
+            />
+            <div className="space-y-2">
+              {dormant.slice(0, 3).map((d) => {
+                const tip = d.suggestions[0]
+                return (
+                  <div key={d.id} className="rounded-2xl bg-surface p-3 shadow-card">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-[54px] w-[44px] shrink-0 items-center justify-center rounded-xl bg-studio/60">
+                        <GarmentFlat spec={d.spec} size={32} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[12px] font-medium">{d.name}</div>
+                        <div className="mt-0.5 text-[9.5px] text-faint">
+                          挂了 {d.days} 天 · 浏览 {d.views} · 收藏 {d.favorites}
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <div className="tabular text-[12.5px] font-semibold">{money(d.price)}</div>
+                        <div className="text-[9px] text-faint line-through">
+                          {money(d.originalPrice)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {tip && (
+                      <div className="mt-2 rounded-xl bg-studio/70 px-3 py-2">
+                        <div className="flex items-center gap-1 text-[10.5px] font-medium text-ink/80">
+                          {tip.kind === 'price' ? (
+                            <TrendingDown size={10} className="text-warn" />
+                          ) : (
+                            <Sparkles size={10} className="text-accent" />
+                          )}
+                          {tip.title}
+                        </div>
+                        <p className="mt-0.5 text-[9.5px] leading-relaxed text-muted">{tip.detail}</p>
+                        {tip.suggestedPrice && (
+                          <div className="mt-1 text-[9.5px] text-accent">
+                            建议降到 {money(tip.suggestedPrice)}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {d.garmentId && (
+                      <button
+                        onClick={() => navigate(`/listing/${d.garmentId}`)}
+                        className="mt-2 flex w-full items-center justify-center gap-1 rounded-full bg-accent-soft py-1.5 text-[10.5px] font-medium text-accent active:scale-[0.98]"
+                      >
+                        去改挂牌 <ArrowRight size={10} />
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
 
         {/* ---- 估价口径说明 ---- */}
         <Card className="mt-5">
@@ -193,16 +295,28 @@ export default function Resale() {
           </div>
         </Card>
 
-        {/* ---- 环保账 ---- */}
+        {/* ---- 环保账：数字接真实账单，不再是一句口号 ---- */}
         <Card className="mt-3 bg-mint-soft">
           <div className="flex items-center gap-1.5 text-[12px] font-medium text-mint">
             <Leaf size={13} /> 环保账
           </div>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-mint/85">
-            一件棉质 T 恤多穿 9 个月，约减少 5–8 kg CO₂e。
-            平台的回收与转售链路，本质是把「丢弃」变成「继续穿」——
+          <div className="mt-1.5 flex items-end gap-1">
+            <span className="tabular text-[22px] font-semibold leading-none text-mint">
+              {ledger.total.toFixed(1)}
+            </span>
+            <span className="mb-0.5 text-[10px] text-mint/70">kg CO₂e 累计少排</span>
+          </div>
+          <p className="mt-1.5 text-[10.5px] leading-relaxed text-mint/85">
+            相当于少开车 {ledger.carKm} km，或让 {ledger.trees.toFixed(1)} 棵树吸收一年。
+            一件棉质 T 恤多穿 9 个月约减少 2–3 kg CO₂e——把「丢弃」变成「继续穿」，
             这也是档案存在的意义。
           </p>
+          <button
+            onClick={() => navigate('/carbon')}
+            className="mt-2 flex items-center gap-0.5 text-[10.5px] font-medium text-mint"
+          >
+            看碳足迹账单 <ArrowRight size={10} />
+          </button>
         </Card>
       </div>
     </div>

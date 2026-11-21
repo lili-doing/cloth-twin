@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { idbStorage } from '../lib/db'
-import { uid } from '../lib/utils'
+import { isSameDay, uid } from '../lib/utils'
 import { DEFAULT_BODY, seedAgents, seedGarments, seedOrders, seedOutfits } from '../data/seed'
 import { FREE_LISTINGS, type FreeListing } from '../data/freeListings'
 import { BASE_BOTTOM_ID, BASE_TOP_ID } from '../three/basewear'
@@ -32,6 +32,11 @@ export interface CartItem {
   tone?: string
   /** 有档案才能试穿，结算页要据此显示 */
   tryable: boolean
+  /**
+   * 孤品：集市里的二手一件只有一件，不能加数量。
+   * 商城的品牌一手货才是可多件的。
+   */
+  unique?: boolean
 }
 
 export interface Address {
@@ -80,6 +85,54 @@ export interface DonationRecord {
   status: 'pending' | 'picked' | 'done'
 }
 
+/**
+ * 购物订单。
+ *
+ * 和洗护订单（Order）是两件事：洗护是「把衣服交给平台」，购物是「把衣服买回来」。
+ * 之前结算页只建档、不落单，买完在「我的 → 订单」里找不到这一笔，
+ * 「试穿 → 买 → 洗护 → 卖」这条链就断在「买」和「洗护」之间。
+ */
+export interface PurchaseItem {
+  id: string
+  name: string
+  brand: string
+  price: number
+  qty: number
+  spec?: GarmentSpec
+}
+
+export interface PurchaseOrder {
+  id: string
+  code: string
+  items: PurchaseItem[]
+  total: number
+  address: string
+  createdAt: string
+  status: 'paid' | 'shipping' | 'done'
+}
+
+/**
+ * 常穿尺码档案。
+ *
+ * 试穿间靠体型参数算松量，但「买哪一件」这件事还是要一个 M/L 的答案：
+ * 集市详情要提示"你常穿 M，这件也是 M"、结算建档要带出默认码、
+ * 发布闲置要预填。这些地方各问一遍，用户就得填四遍。
+ * 按穿着层级存四档——外套普遍比上衣大一码，用一个数字反而错。
+ */
+export interface SizeProfile {
+  top: string
+  bottom: string
+  onepiece: string
+  outer: string
+}
+
+const DEFAULT_SIZE_PROFILE: SizeProfile = {
+  top: 'M',
+  bottom: 'M',
+  onepiece: 'M',
+  outer: 'L',
+}
+
 interface AppState {
   ready: boolean
   body: BodyParams
@@ -99,6 +152,19 @@ interface AppState {
   marketPick: string[]
   /** 公益捐赠记录 */
   donations: DonationRecord[]
+  /** 购物订单 */
+  purchases: PurchaseOrder[]
+  /**
+   * 集市里已经卖掉的商品 id。
+   *
+   * SECONDHAND 是静态数据，不改它；买过之后记在这里，
+   * 列表、详情、试穿清单都按这个集合过滤——否则同一件能被买第二次。
+   */
+  soldIds: string[]
+  /** 心愿单：集市里点过心的商品 id，和「试穿清单」是两回事 */
+  favorites: string[]
+  /** 常穿尺码，试穿/结算/发布时自动带出 */
+  sizeProfile: SizeProfile
 
   setReady: (v: boolean) => void
   updateBody: (patch: Partial<BodyParams>) => void
@@ -106,6 +172,8 @@ interface AppState {
 
   addGarment: (g: Garment) => void
   updateGarment: (id: string, patch: Partial<Garment>) => void
+  /** 单件打卡「今天穿了」：穿着次数 +1、健康分 -2、写一条护理日志 */
+  wearGarment: (id: string) => void
   addIssue: (garmentId: string, issue: GarmentIssue) => void
   addCareEvent: (garmentId: string, event: CareEvent) => void
   removeGarment: (id: string) => void
@@ -132,6 +200,15 @@ interface AppState {
 
   addDonation: (d: Omit<DonationRecord, 'id' | 'at' | 'status'>) => DonationRecord
 
+  /** 结算成功：落一笔购物订单 */
+  createPurchase: (input: Omit<PurchaseOrder, 'id' | 'code' | 'createdAt' | 'status'>) => PurchaseOrder
+  /** 集市商品售出：记下来，列表和详情都不再展示，试穿清单同步剔除 */
+  markSold: (ids: string[]) => void
+
+  /** 心愿单：先记着，等降价或等想清楚，和「试穿清单」的语义分开 */
+  toggleFavorite: (id: string) => void
+  setSizeProfile: (patch: Partial<SizeProfile>) => void
+
   resetAll: () => void
 }
 
@@ -154,6 +231,10 @@ export const useStore = create<AppState>()(
       address: DEFAULT_ADDRESS,
       marketPick: [],
       donations: [],
+      purchases: [],
+      soldIds: [],
+      favorites: [],
+      sizeProfile: DEFAULT_SIZE_PROFILE,
 
       setReady: (v) => set({ ready: v }),
       updateBody: (patch) => set((s) => ({ body: { ...s.body, ...patch } })),
@@ -163,6 +244,37 @@ export const useStore = create<AppState>()(
       updateGarment: (id, patch) =>
         set((s) => ({
           garments: s.garments.map((g) => (g.id === id ? { ...g, ...patch } : g)),
+        })),
+      wearGarment: (id) =>
+        set((s) => ({
+          garments: s.garments.map((g) => {
+            if (g.id !== id) return g
+            const now = new Date()
+            // 一天只记一次：换两身衣服不等于穿了两次，也防手抖连点把数据刷爆
+            if (g.lastWornAt && isSameDay(new Date(g.lastWornAt), now)) return g
+            return {
+              ...g,
+              wearCount: g.wearCount + 1,
+              lastWornAt: now.toISOString(),
+              /*
+               * 每穿一次掉 2 分，30 分保底。
+               * 这跟 addIssue 那套「按瑕疵严重度反推」不是同一套算法——
+               * 穿着是自然损耗，不该把用户填的瑕疵记录算丢，
+               * 所以这里是减，不是重算。洗护完成会把分补回来，形成闭环。
+               */
+              healthScore: Math.max(30, g.healthScore - 2),
+              careLog: [
+                {
+                  id: uid('c'),
+                  at: now.toISOString(),
+                  kind: 'wear' as const,
+                  note: '今天穿了这一件',
+                  by: '我',
+                },
+                ...g.careLog,
+              ],
+            }
+          }),
         })),
       addIssue: (garmentId, issue) =>
         set((s) => ({
@@ -261,13 +373,23 @@ export const useStore = create<AppState>()(
                 ? {
                     ...g,
                     washCount: order.service === 'wash' ? g.washCount + 1 : g.washCount,
-                    healthScore: Math.min(100, g.healthScore + (order.service === 'repair' ? 12 : 4)),
+                    /*
+                     * 「洗完归位」：洗过就是干净的，健康分至少回到 96，
+                     * 这样它才会从衣橱的「该洗了」里消失、重新变成可穿状态。
+                     * 之前只 +4，一件 62 分的衣服洗完才 66，仍然挂在「该洗了」下面，
+                     * 用户会觉得"我明明洗了它怎么还说脏"。
+                     * 修补不能凭空把分补满（破损是结构问题），所以走 +12。
+                     */
+                    healthScore:
+                      order.service === 'repair'
+                        ? Math.min(100, g.healthScore + 12)
+                        : Math.min(100, Math.max(g.healthScore + 4, 96)),
                     careLog: [
                       {
                         id: uid('c'),
                         at: new Date().toISOString(),
                         kind: order.service === 'repair' ? 'repair' : 'wash',
-                        note: `${order.service === 'repair' ? '修补' : '洗护'}完成，健康分已更新`,
+                        note: `${order.service === 'repair' ? '修补' : '洗护'}完成，已归位可穿，健康分已更新`,
                         by: agent?.name ?? '系统',
                       },
                       ...g.careLog,
@@ -293,6 +415,8 @@ export const useStore = create<AppState>()(
         set((s) => {
           const hit = s.cart.find((c) => c.id === item.id)
           if (hit) {
+            // 孤品（集市二手）加过就加过了，数量只能是一
+            if (hit.unique) return s
             return {
               cart: s.cart.map((c) => (c.id === item.id ? { ...c, qty: c.qty + qty } : c)),
             }
@@ -329,6 +453,38 @@ export const useStore = create<AppState>()(
         return rec
       },
 
+      createPurchase: (input) => {
+        const order: PurchaseOrder = {
+          ...input,
+          id: uid('po'),
+          code: `CTB${new Date().toISOString().slice(2, 10).replace(/-/g, '')}${Math.floor(
+            Math.random() * 9000 + 1000,
+          )}`,
+          createdAt: new Date().toISOString(),
+          status: 'paid',
+        }
+        set((s) => ({ purchases: [order, ...s.purchases] }))
+        return order
+      },
+
+      markSold: (ids) =>
+        set((s) => ({
+          soldIds: Array.from(new Set([...s.soldIds, ...ids])),
+          // 卖掉的商品不该还躺在试穿清单里，否则浮条数字和试穿间件数对不上
+          marketPick: s.marketPick.filter((x) => !ids.includes(x)),
+          // 心愿单同理：卖掉了就别再提示「降价了」
+          favorites: s.favorites.filter((x) => !ids.includes(x)),
+        })),
+
+      toggleFavorite: (id) =>
+        set((s) => ({
+          favorites: s.favorites.includes(id)
+            ? s.favorites.filter((x) => x !== id)
+            : [...s.favorites, id],
+        })),
+      setSizeProfile: (patch) =>
+        set((s) => ({ sizeProfile: { ...s.sizeProfile, ...patch } })),
+
       resetAll: () =>
         set({
           body: DEFAULT_BODY,
@@ -342,11 +498,15 @@ export const useStore = create<AppState>()(
           cart: [],
           address: DEFAULT_ADDRESS,
           marketPick: [],
+          purchases: [],
+          soldIds: [],
+          favorites: [],
+          sizeProfile: DEFAULT_SIZE_PROFILE,
         }),
     }),
     {
       name: 'clothtwin-v1',
-      version: 7,
+      version: 8,
       storage: createJSONStorage(() => idbStorage),
       // v2：新增连衣裙/外套品类，把对应种子衣物合并进已有档案（按 id 查重）
       // v3：引入分层渲染，基础贴身服饰成为可穿脱的衣橱条目，老档案补上
@@ -408,6 +568,33 @@ export const useStore = create<AppState>()(
           const missing = seedGarments().filter((g) => v7Ids.has(g.id) && !have.has(g.id))
           next = { ...next, garments: [...list, ...missing] }
         }
+        if (version < 8) {
+          // v8：给「法式碎花茶歇裙」补一条在售记录。
+          // 原来挂售的两件都进了交易流程（见 data/secondhand.ts 的 TRADES），
+          // 「我的橱窗」和回收页的「在售」会同时归零，所以留一件真正在挂牌的。
+          // 判据同 v6：resalePrice 有值说明用户自己动过价或下过架，不再强行上架。
+          next = {
+            ...next,
+            garments: (next.garments ?? []).map((g) => {
+              if (g.id === 'g_dress_floral' && g.resalePrice === undefined && !g.listedForResale) {
+                return {
+                  ...g,
+                  listedForResale: true,
+                  listingKind: 'used' as const,
+                  listedAt: new Date(Date.now() - 12 * 86400_000).toISOString(),
+                  resalePrice: 168,
+                }
+              }
+              // v6 只补了 listedForResale 和 resalePrice，漏了 listedAt。
+              // 没有 listedAt 的挂牌在 myTrades() 和 dormantListings() 里都会被跳过，
+              // 表现就是「显示在售、但交易台账和挂太久检测都看不见它」。
+              if (g.listedForResale && !g.listedAt) {
+                return { ...g, listedAt: new Date(Date.now() - 45 * 86400_000).toISOString() }
+              }
+              return g
+            }),
+          }
+        }
         return next
       },
       partialize: (s) => ({
@@ -420,11 +607,19 @@ export const useStore = create<AppState>()(
         activeAgentId: s.activeAgentId,
         // 集市里自由发布的闲置，不存的话刷新就没了
         freeListings: s.freeListings,
+        // 试穿清单同理：在商城/集市勾了三件，一刷新就清空太难受了
+        marketPick: s.marketPick,
         // 购物车和地址要留住，刷新后还能接着结算
         cart: s.cart,
         address: s.address,
+        // 购物订单和「已售出」的商品，丢了会出现买过的衣服又回到集市
+        purchases: s.purchases,
+        soldIds: s.soldIds,
         // 捐赠记录是用户自己产生的东西，丢了等于白捐
         donations: s.donations,
+        // 心愿单和常穿尺码：一次填好、到处带出，刷新丢了就白填
+        favorites: s.favorites,
+        sizeProfile: s.sizeProfile,
       }),
       onRehydrateStorage: () => (state) => {
         state?.setReady(true)
