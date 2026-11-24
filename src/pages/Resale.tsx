@@ -1,7 +1,8 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
+  Check,
   ChevronRight,
   Leaf,
   Package,
@@ -34,6 +35,14 @@ export default function Resale({ embedded = false }: { embedded?: boolean } = {}
   const navigate = useNavigate()
   const garments = useStore((s) => s.garments)
   const donations = useStore((s) => s.donations)
+  const updateGarment = useStore((s) => s.updateGarment)
+  /**
+   * 刚降过价的：记下「实际应用的那个价」。
+   *
+   * 不能存个 id 就完事——降价之后建议价会按新价再算一遍（150 → 135），
+   * 确认文案如果读 suggestions，就会显示一个从没被应用过的数字。
+   */
+  const [dropped, setDropped] = useState<Record<string, number>>({})
   // 和「碳足迹账单」同一份计算，这一页只做摘要
   const ledger = useMemo(() => buildCarbonLedger(garments, donations), [garments, donations])
 
@@ -65,11 +74,27 @@ export default function Resale({ embedded = false }: { embedded?: boolean } = {}
   /** 挂了很久还没成交的：演示数据 + 真实挂牌超过 30 天的，已在交易里的剔掉 */
   const dormant = useMemo(
     () =>
-      dormantListings(garments).filter(
-        (d) => !d.garmentId || !TRADED_GARMENT_IDS.has(d.garmentId),
-      ),
+      dormantListings(garments)
+        .filter((d) => !d.garmentId || !TRADED_GARMENT_IDS.has(d.garmentId))
+        /*
+         * 自己挂的排前面：演示数据没有档案、点不动，只有真实挂牌的能一键降价。
+         * 原来按 seed 顺序排，自己的那件永远排在演示数据后面，被 slice(0,3) 截掉，
+         * 于是「挂太久了」里全是没法操作的三张卡。
+         */
+        .sort((a, b) => Number(!!b.garmentId) - Number(!!a.garmentId) || b.days - a.days),
     [garments],
   )
+
+  /*
+   * 「挂太久了」里已经单独立卡说明的那几件，不再回到「我的在售」里重复一次。
+   * 一页上同一件衣服出现两次，用户会以为挂了两遍。
+   */
+  const dormantGarmentIds = useMemo(() => {
+    const out = new Set<string>()
+    for (const d of dormant) if (d.garmentId) out.add(d.garmentId)
+    return out
+  }, [dormant])
+  const freshListed = listed.filter((g) => !dormantGarmentIds.has(g.id))
 
   return (
     <div className="pb-6">
@@ -138,7 +163,7 @@ export default function Resale({ embedded = false }: { embedded?: boolean } = {}
                 >
                   <div className="relative flex h-[104px] items-center justify-center rounded-xl bg-studio/60">
                     <GarmentFlat spec={g.spec} size={56} />
-                    <span className="absolute left-1.5 top-1.5 rounded-full bg-white/85 px-1.5 py-0.5 text-[8.5px] text-ink">
+                    <span className="absolute left-1.5 top-1.5 rounded-full bg-white/85 px-1.5 py-0.5 text-[9.5px] text-ink">
                       {CONDITION_LABEL[conditionFromScore(g.healthScore, g.wearCount)]}
                     </span>
                   </div>
@@ -161,11 +186,13 @@ export default function Resale({ embedded = false }: { embedded?: boolean } = {}
           <SectionTitle
             title="我的在售"
             desc={
-              listed.length
-                ? `${listed.length} 件正在挂牌`
-                : activeTrades.length
-                  ? '挂出去的都进交易流程了'
-                  : '还没有挂售的衣物'
+              freshListed.length
+                ? `${freshListed.length} 件正在挂牌`
+                : dormantGarmentIds.size
+                  ? '挂出去的都在上面「挂太久了」里'
+                  : activeTrades.length
+                    ? '挂出去的都进交易流程了'
+                    : '还没有挂售的衣物'
             }
             action={
               listed.length > 0 ? (
@@ -179,17 +206,19 @@ export default function Resale({ embedded = false }: { embedded?: boolean } = {}
               ) : undefined
             }
           />
-          {listed.length === 0 ? (
+          {freshListed.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-line bg-surface/60 px-4 py-6 text-center">
               <p className="text-[11.5px] text-faint">
-                {activeTrades.length
-                  ? '没有新挂出的衣物；已卖出的都在「二手交易」里跟进度'
-                  : '从上面「开始回收」挑一件，30 秒挂出第一件'}
+                {dormantGarmentIds.size
+                  ? '没有新挂出的；挂久了的都在上面，先调价或换主图'
+                  : activeTrades.length
+                    ? '没有新挂出的衣物；已卖出的都在「二手交易」里跟进度'
+                    : '从上面「开始回收」挑一件，30 秒挂出第一件'}
               </p>
             </div>
           ) : (
             <div className="grid grid-cols-3 gap-2">
-              {listed.slice(0, 6).map((g) => (
+              {freshListed.slice(0, 6).map((g) => (
                 <Link
                   key={g.id}
                   to={`/listing/${g.id}`}
@@ -216,6 +245,11 @@ export default function Resale({ embedded = false }: { embedded?: boolean } = {}
             <div className="space-y-2">
               {dormant.slice(0, 3).map((d) => {
                 const tip = d.suggestions[0]
+                /*
+                 * 建议有好几条（换主图 / 降价 / 换个时间上架），第一条不一定是降价。
+                 * 一键降价要的是「带价格的建议」，不能只看第一条。
+                 */
+                const priceTip = d.suggestions.find((s) => s.suggestedPrice)
                 return (
                   <div key={d.id} className="rounded-2xl bg-surface p-3 shadow-card">
                     <div className="flex items-center gap-2.5">
@@ -247,6 +281,17 @@ export default function Resale({ embedded = false }: { embedded?: boolean } = {}
                           {tip.title}
                         </div>
                         <p className="mt-0.5 text-[9.5px] leading-relaxed text-muted">{tip.detail}</p>
+                        {/*
+                         * 第一条建议未必是降价（先图后价）。当降价是「并列建议」时，
+                         * 也要把这句话写出来，否则卡片上写着「先换封面」、按钮却是「降到 ¥150」，
+                         * 用户不知道这个价是怎么来的。
+                         */}
+                        {priceTip && priceTip !== tip && (
+                          <p className="mt-1 text-[9.5px] leading-relaxed text-muted">
+                            同时价格也偏高，建议降到{' '}
+                            <span className="text-accent">{money(priceTip.suggestedPrice!)}</span>
+                          </p>
+                        )}
                         {tip.suggestedPrice && (
                           <div className="mt-1 text-[9.5px] text-accent">
                             建议降到 {money(tip.suggestedPrice)}
@@ -255,14 +300,49 @@ export default function Resale({ embedded = false }: { embedded?: boolean } = {}
                       </div>
                     )}
 
-                    {d.garmentId && (
+                    {/*
+                     * 建议价原来只是「写着看看」——用户还得点进去、自己再输一遍数字。
+                     * 有真实档案的（garmentId 存在）就直接给一键降价；
+                     * 演示数据没有可写的档案，只留跳转。
+                     */}
+                    {d.garmentId && priceTip?.suggestedPrice ? (
+                      <div className="mt-2 flex gap-2">
+                        <button
+                          onClick={() => {
+                            updateGarment(d.garmentId!, { resalePrice: priceTip.suggestedPrice! })
+                            setDropped((prev) => ({ ...prev, [d.id]: priceTip.suggestedPrice! }))
+                          }}
+                          disabled={d.id in dropped}
+                          className={cn(
+                            'flex flex-1 items-center justify-center gap-1 rounded-full py-1.5 text-[10.5px] font-medium active:scale-[0.98]',
+                            d.id in dropped ? 'bg-mint-soft text-mint' : 'bg-accent text-white',
+                          )}
+                        >
+                          {d.id in dropped ? (
+                            <>
+                              <Check size={10} /> 已降到 {money(dropped[d.id])}
+                            </>
+                          ) : (
+                            <>
+                              <TrendingDown size={10} /> 降到 {money(priceTip.suggestedPrice)}
+                            </>
+                          )}
+                        </button>
+                        <button
+                          onClick={() => navigate(`/listing/${d.garmentId}`)}
+                          className="flex shrink-0 items-center justify-center gap-1 rounded-full bg-ink/[0.055] px-3 py-1.5 text-[10.5px] font-medium text-muted active:scale-[0.98]"
+                        >
+                          改挂牌 <ArrowRight size={10} />
+                        </button>
+                      </div>
+                    ) : d.garmentId ? (
                       <button
                         onClick={() => navigate(`/listing/${d.garmentId}`)}
                         className="mt-2 flex w-full items-center justify-center gap-1 rounded-full bg-accent-soft py-1.5 text-[10.5px] font-medium text-accent active:scale-[0.98]"
                       >
                         去改挂牌 <ArrowRight size={10} />
                       </button>
-                    )}
+                    ) : null}
                   </div>
                 )
               })}

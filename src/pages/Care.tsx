@@ -607,7 +607,7 @@ export default function Care() {
                 ].map((x) => (
                   <div key={x.t} className="rounded-xl bg-paper px-2 py-1.5 text-center">
                     <div className="tabular truncate text-[11px] font-medium">{x.v}</div>
-                    <div className="text-[8.5px] text-faint">{x.t}</div>
+                    <div className="text-[9.5px] text-faint">{x.t}</div>
                   </div>
                 ))}
               </div>
@@ -663,7 +663,7 @@ export default function Care() {
                     style={{ left: `calc(${acc.t * 100}% - 1.5px)` }}
                   />
                 </div>
-                <div className="mt-1 flex justify-between text-[8.5px] text-faint">
+                <div className="mt-1 flex justify-between text-[9.5px] text-faint">
                   <span>慢 · 低价</span>
                   <span>正常行情</span>
                   <span>快 · 加价</span>

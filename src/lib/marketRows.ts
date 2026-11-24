@@ -185,11 +185,16 @@ export function rowToCartItem(r: Row) {
 export const LAYER_ORDER = ['top', 'bottom', 'onepiece', 'outer'] as const
 export type TryLayer = (typeof LAYER_ORDER)[number]
 
+/*
+ * 试穿间左栏只有 74px 宽，原来写单字（上/下/连/外）。未选中的没有底色，
+ * 三个孤零零的字悬在白色半透明底上，看不出是可点的分层开关。
+ * 改成完整短名后，配上每一项的浅底色，才读得出这是一组互斥选项。
+ */
 export const LAYER_SHORT: Record<TryLayer, string> = {
-  top: '上',
-  bottom: '下',
-  onepiece: '连',
-  outer: '外',
+  top: '上衣',
+  bottom: '下装',
+  onepiece: '连衣裙',
+  outer: '外套',
 }
 
 /**

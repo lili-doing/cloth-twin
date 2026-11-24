@@ -282,7 +282,7 @@ function TradeCard({ trade, onOpen }: { trade: Trade; onOpen: () => void }) {
                       </div>
                       <span
                         className={cn(
-                          'text-[8.5px]',
+                          'text-[9.5px]',
                           now ? 'font-medium text-ink' : done ? 'text-muted' : 'text-faint',
                         )}
                       >

@@ -22,11 +22,16 @@ import { cn, hexToHsl, hueDistance, isNeutral, uid } from '../lib/utils'
 import type { PoseName } from '../three/viewer'
 
 const LAYERS: GarmentLayer[] = ['top', 'bottom', 'onepiece', 'outer']
+/*
+ * 这一列只有 66px 宽，原来写单字（上/下/连/外），未选中的那三个没有底色，
+ * 视觉上就是三个孤零零的字挂在半空，看不出是能点的筛选。
+ * 改成两三个字的短名 + 每项都有浅底色，才读得出「这是一组分层的开关」。
+ */
 const LAYER_SHORT: Record<GarmentLayer, string> = {
-  top: '上',
-  bottom: '下',
-  onepiece: '连',
-  outer: '外',
+  top: '上衣',
+  bottom: '下装',
+  onepiece: '连衣裙',
+  outer: '外套',
 }
 
 /**
@@ -267,8 +272,10 @@ export default function Dashboard() {
                 key={l}
                 onClick={() => setLayer(l)}
                 className={cn(
-                  'h-[20px] rounded-xl text-[9.5px] transition-colors',
-                  layer === l ? 'bg-ink font-medium text-white' : 'text-muted',
+                  'h-[24px] rounded-xl text-[9.5px] leading-none transition-colors',
+                  layer === l
+                    ? 'bg-ink font-medium text-white'
+                    : 'bg-ink/[0.045] text-muted active:bg-ink/10',
                 )}
               >
                 {LAYER_SHORT[l]}
@@ -351,11 +358,15 @@ export default function Dashboard() {
             </div>
             <div className="mt-1.5 flex items-center justify-between">
               <span className="text-[12px] font-semibold text-accent">{rec?.score ?? '—'}</span>
+              {/*
+               * 这个按钮只负责「把推荐换上身」，不记账；底下那个「就穿这套」才是
+               * 记账并存的。原来两个都叫「穿」，用户分不清点哪个才会被记录下来。
+               */}
               <button
                 onClick={() => rec && setTryOn(rec.garmentIds)}
-                className="rounded-full bg-ink px-2.5 py-1 text-[9px] font-medium text-white active:scale-95"
+                className="rounded-full bg-ink px-2.5 py-1 text-[10px] font-medium text-white active:scale-95"
               >
-                穿
+                上身
               </button>
             </div>
           </div>

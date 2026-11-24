@@ -672,10 +672,18 @@ function MarketActionBar({ target, onChat }: { target: BuyTarget; onChat: () => 
   const addToCart = useStore((s) => s.addToCart)
   /*
    * 收藏原来是个本地 useState——刷新就没了，换个商品再回来也没了。
-   * 现在进 store 持久化，集市列表的「心愿单」筛选和「我的」里的入口读的是同一份。
+   * 现在进 store 持久化，列表页的「心愿单」筛选读的是同一份。
+   *
+   * 分两本账：商城的一手货（CATALOG 里的 p1/p2…）记 shopFavorites，
+   * 集市的二手记 favorites。合成一本的话，商城收藏会算进集市的
+   * 「心愿单（N）」，但集市列表筛不出那件商品，数字和列表对不上。
+   * 判断口径和下面 add() 里的 unique 一致，都用 CATALOG 认一手货。
    */
-  const favorites = useStore((s) => s.favorites)
-  const toggleFavorite = useStore((s) => s.toggleFavorite)
+  const isCatalogItem = CATALOG.some((p) => p.id === target.id)
+  const favorites = useStore((s) => (isCatalogItem ? s.shopFavorites : s.favorites))
+  const toggleFavorite = useStore((s) =>
+    isCatalogItem ? s.toggleShopFavorite : s.toggleFavorite,
+  )
   const liked = favorites.includes(target.id)
   const [added, setAdded] = useState(false)
 

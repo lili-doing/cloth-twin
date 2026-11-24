@@ -58,6 +58,7 @@ const SHIP_FEE = 12
 export default function SellNew() {
   const navigate = useNavigate()
   const addGarment = useStore((s) => s.addGarment)
+  const sizeProfile = useStore((s) => s.sizeProfile)
 
   const [step, setStep] = useState(1)
   const [board, setBoard] = useState<BoardKey | null>(null)
@@ -65,7 +66,7 @@ export default function SellNew() {
   const [spec, setSpec] = useState<GarmentSpec>(BASE_SPEC)
   const [name, setName] = useState('')
   const [brand, setBrand] = useState('')
-  const [size, setSize] = useState('M')
+  const [size, setSize] = useState(sizeProfile.top)
   const [originalPrice, setOriginalPrice] = useState(299)
 
   const [photos, setPhotos] = useState<Record<string, boolean>>({})
@@ -120,6 +121,11 @@ export default function SellNew() {
     const first = boardCategories(k)[0]
     setCategory(first)
     setSpec((s) => ({ ...s, ...CATEGORY_DEFAULTS[first], category: first }))
+    /*
+     * 尺码默认值跟着「常穿尺码」档案走：上衣/下装/连衣裙/外套各有一档，
+     * 原来是写死的 M，用户每次转让都要手动改一遍。
+     */
+    setSize(sizeProfile[k])
     if (!name.trim()) setName(`全新 ${CATEGORY_LABEL[first]}`)
   }
 

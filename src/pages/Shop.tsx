@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Check,
+  Heart,
   ScanLine,
   Search,
   Shirt,
@@ -59,6 +60,7 @@ export default function Shop() {
   const [params, setParams] = useSearchParams()
   const garments = useStore((s) => s.garments)
   const cart = useStore((s) => s.cart)
+  const shopFavorites = useStore((s) => s.shopFavorites)
 
   /** 右上角「数字档案」说明弹层 */
   const [archiveOpen, setArchiveOpen] = useState(false)
@@ -76,6 +78,8 @@ export default function Shop() {
   const materials = (params.get('mat') ?? '').split(',').filter(Boolean) as MaterialKind[]
   const seasons = (params.get('sea') ?? '').split(',').filter(Boolean) as Season[]
   const band = (params.get('price') as Band) || null
+  /** 只看心愿单：和集市同一个参数名，两个页面的「心愿单」行为一致 */
+  const favOnly = params.get('fav') === '1'
 
   /** 关键词单独留一份本地态：受控输入框直接读 URL 会打断中文输入法的组合态 */
   const [q, setQ] = useState(() => params.get('q') ?? '')
@@ -91,6 +95,7 @@ export default function Shop() {
   }
 
   const setBoard = (k: BoardKey | null) => patch({ board: k })
+  const setFavOnly = (v: boolean) => patch({ fav: v ? '1' : null })
 
   function toggled<T>(list: T[], v: T) {
     return list.includes(v) ? list.filter((x) => x !== v) : [...list, v]
@@ -149,7 +154,7 @@ export default function Shop() {
 
   /* ---- 搜索 / 筛选管道。一手的货没有「能不能试穿」这一说，所以只留三组条件 ---- */
   const activeFilters =
-    materials.length + seasons.length + (band ? 1 : 0)
+    materials.length + seasons.length + (band ? 1 : 0) + (favOnly ? 1 : 0)
   const searching = q.trim() !== '' || activeFilters > 0
 
   /**
@@ -163,6 +168,7 @@ export default function Shop() {
     const kw = q.trim().toLowerCase()
     const priceTest = band ? BANDS.find((b) => b.key === band)?.test : null
     return newFeed.filter((i) => {
+      if (favOnly && !shopFavorites.includes(i.id)) return false
       if (materials.length && !materials.includes(i.spec.material)) return false
       if (seasons.length && !seasons.some((s) => seasonsOf(i.spec).includes(s))) return false
       if (priceTest && !priceTest(i.price)) return false
@@ -172,7 +178,7 @@ export default function Shop() {
       }`.toLowerCase()
       return hay.includes(kw)
     })
-  }, [newFeed, q, materials, seasons, band])
+  }, [newFeed, q, materials, seasons, band, favOnly, shopFavorites])
 
   const newCounts = useMemo(() => countByBoard(scoped), [scoped])
 
@@ -187,7 +193,7 @@ export default function Shop() {
 
   function clearAll() {
     setQ('')
-    patch({ q: null, mat: null, sea: null, price: null, board: null })
+    patch({ q: null, mat: null, sea: null, price: null, board: null, fav: null })
   }
 
   /*
@@ -322,18 +328,53 @@ export default function Shop() {
               {BANDS.find((b) => b.key === band)?.label}
             </FilterChip>
           )}
+          {favOnly && (
+            <FilterChip onClear={() => setFavOnly(false)}>
+              心愿单（{shopFavorites.length}）
+            </FilterChip>
+          )}
         </div>
       )}
 
-      <div className="px-4">
+      {/*
+       * 品类条 + 心愿单。
+       *
+       * 心愿单不放进 CategoryBoards 里面跟着横滑，而是固定在行尾：
+       * 品类有四个，横滑时它会被推到屏幕外，用户找不到。固定之后
+       * 无论品类条滚到哪儿，心愿单始终在右手边，一眼看得见。
+       */}
+      <div className="mt-3 flex items-center gap-2 px-4">
         <CategoryBoards
           value={board}
           onChange={(k) => setBoard(board === k ? null : k)}
           counts={newCounts}
           variant="strip"
-          className="mt-3"
+          className="min-w-0 flex-1"
         />
+        <button
+          onClick={() => setFavOnly(!favOnly)}
+          aria-pressed={favOnly}
+          className={cn(
+            'flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 transition-all active:scale-[0.97]',
+            favOnly ? 'border-danger bg-danger/10 text-danger' : 'border-line bg-surface text-ink',
+          )}
+        >
+          <Heart size={12} className={favOnly ? 'fill-danger' : 'text-faint'} />
+          <span className="text-[12px] font-medium leading-none">心愿单</span>
+          {shopFavorites.length > 0 && (
+            <span
+              className={cn(
+                'tabular text-[10px] leading-none',
+                favOnly ? 'text-danger/70' : 'text-faint',
+              )}
+            >
+              {shopFavorites.length}
+            </span>
+          )}
+        </button>
+      </div>
 
+      <div className="px-4">
           {/* 原来这里横着一条「出厂即带数字档案 · 申请接入」，已挪到页头右上角图标 */}
 
           {/*
@@ -350,8 +391,10 @@ export default function Shop() {
               ))}
             </div>
           ) : (
-            <div className="mt-4 rounded-2xl border border-dashed border-line py-12 text-center text-[11.5px] text-faint">
-              没找到。换个词，或者把条件清掉。
+            <div className="mt-4 rounded-2xl border border-dashed border-line px-6 py-12 text-center text-[11.5px] text-faint">
+              {favOnly && shopFavorites.length === 0
+                ? '心愿单还是空的。逛到喜欢的，点卡片右下角的心收起来。'
+                : '没找到。换个词，或者把条件清掉。'}
             </div>
           )}
 
@@ -544,6 +587,8 @@ function NewCard({ item }: { item: NewItem }) {
   const addToCart = useStore((s) => s.addToCart)
   const picked = useStore((s) => s.marketPick.includes(item.id))
   const toggleMarketPick = useStore((s) => s.toggleMarketPick)
+  const fav = useStore((s) => s.shopFavorites.includes(item.id))
+  const toggleShopFavorite = useStore((s) => s.toggleShopFavorite)
   const [added, setAdded] = useState(false)
 
   /** 卡片上直接加购：想买的人不该被迫先点进详情页 */
@@ -583,6 +628,28 @@ function NewCard({ item }: { item: NewItem }) {
               我的转让
             </span>
           )}
+          {/*
+           * 收藏放图片右下角，不放价格行：那一行已经有价格、加购、试穿+
+           * 三个元素，198px 宽的卡片塞第四个会挤成一团。
+           *
+           * 按钮在 Link 内部，所以必须拦掉默认行为和冒泡，否则点收藏
+           * 会顺带跳进商品详情。
+           */}
+          <button
+            onClick={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              toggleShopFavorite(item.id)
+            }}
+            aria-pressed={fav}
+            aria-label={fav ? '移出心愿单' : '加入心愿单'}
+            className={cn(
+              'absolute bottom-2 right-2 grid h-7 w-7 place-items-center rounded-full backdrop-blur transition-all active:scale-90',
+              fav ? 'bg-white text-danger' : 'bg-white/80 text-ink/45',
+            )}
+          >
+            <Heart size={13} className={fav ? 'fill-danger' : ''} />
+          </button>
         </div>
         <div className="px-3 pt-2.5">
           <div className="truncate text-[12px] font-medium leading-snug">{item.name}</div>

@@ -42,6 +42,11 @@ const GROUPS = [
        * 洗护 / 购物 / 挂售 / 交易——一个入口进得去，一条 tab 切得开。
        */
       { to: '/publish', label: '发布闲置', desc: '拍照、定价、挂到橱窗', icon: Recycle },
+      /*
+       * 「我的心愿单」入口已删。它指向的是带筛选参数的集市，点下去只是
+       * 跳转、没有独立页面，也就没有可返回的层级；而集市分类行末尾本就有
+       * 「♡ 心愿单」胶囊，两处入口做同一件事，留一个即可。
+       */
       { to: '/deals', label: '我的交易', desc: '洗护、购物、挂售、成交都在这', icon: Receipt },
     ],
   },
@@ -74,6 +79,8 @@ const CHARITY_ITEMS = [
 export default function Me() {
   const navigate = useNavigate()
   const [opsOpen, setOpsOpen] = useState(false)
+  const [resetAsk, setResetAsk] = useState(false)
+  const resetAll = useStore((s) => s.resetAll)
   const body = useStore((s) => s.body)
   const garments = useStore((s) => s.garments)
   const orders = useStore((s) => s.orders)
@@ -249,6 +256,47 @@ export default function Me() {
       </div>
       <div className="mt-2 px-5 text-[10px] leading-relaxed text-faint">
         所有体型、衣物与订单数据保存在本地 IndexedDB，不会上传服务器。
+      </div>
+
+      {/*
+       * 演示前的复位键。store 里一直有 resetAll，但没有任何入口——演示时
+       * 手滑点出一堆订单、把衣服卖掉，就只能清浏览器数据重来。
+       * 二次确认，避免误触把现场清空。
+       */}
+      <div className="mt-5 px-4">
+        {resetAsk ? (
+          <div className="rounded-2xl border border-danger/25 bg-danger/[0.06] px-4 py-3">
+            <p className="text-[11.5px] leading-relaxed text-ink">
+              会清空衣橱改动、订单、收藏、圈子动态与聊天记录，恢复到初始演示数据。确定吗？
+            </p>
+            <div className="mt-2.5 flex gap-2">
+              <button
+                onClick={() => setResetAsk(false)}
+                className="h-9 flex-1 rounded-full bg-white text-[12px] font-medium text-muted"
+              >
+                再想想
+              </button>
+              <button
+                onClick={() => {
+                  resetAll()
+                  setResetAsk(false)
+                  // 圈子的状态不在 store 里，清完得重新挂载一次才能读到默认值
+                  window.location.reload()
+                }}
+                className="h-9 flex-1 rounded-full bg-danger text-[12px] font-medium text-white"
+              >
+                清空并重置
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            onClick={() => setResetAsk(true)}
+            className="w-full rounded-full border border-line bg-surface py-2.5 text-[11.5px] text-muted active:scale-[0.99]"
+          >
+            重置演示数据
+          </button>
+        )}
       </div>
     </div>
   )

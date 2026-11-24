@@ -126,6 +126,18 @@ export interface SizeProfile {
   outer: string
 }
 
+/**
+ * 洗护完成后的服务评价。
+ *
+ * 挂在订单上而不是衣物上：同一件衣服洗三次，该有三次评价，
+ * 而且评价说的是「这一次的取送与工艺」，不是这件衣服好不好。
+ */
+export interface CareRating {
+  stars: number
+  text: string
+  at: string
+}
+
 const DEFAULT_SIZE_PROFILE: SizeProfile = {
   top: 'M',
   bottom: 'M',
@@ -163,8 +175,18 @@ interface AppState {
   soldIds: string[]
   /** 心愿单：集市里点过心的商品 id，和「试穿清单」是两回事 */
   favorites: string[]
+  /**
+   * 商城心愿单：一手商品 id（目录里是 p1/p2…，自己挂的全新转让用 garment id）。
+   *
+   * 和集市的 favorites 分开存，不合并。原因是两边列表各自按自己的 id 过滤：
+   * 合成一个数组的话，商城里收的 p1 会算进集市的「心愿单（N）」，但集市
+   * 筛不出这件商品，数字和列表对不上。分开存，各自独立，互不干扰。
+   */
+  shopFavorites: string[]
   /** 常穿尺码，试穿/结算/发布时自动带出 */
   sizeProfile: SizeProfile
+  /** 洗护订单评价：orderId → 评分 */
+  careRatings: Record<string, CareRating>
 
   setReady: (v: boolean) => void
   updateBody: (patch: Partial<BodyParams>) => void
@@ -207,7 +229,11 @@ interface AppState {
 
   /** 心愿单：先记着，等降价或等想清楚，和「试穿清单」的语义分开 */
   toggleFavorite: (id: string) => void
+  /** 商城心愿单：一手商品「先收着，等打折或等想清楚」 */
+  toggleShopFavorite: (id: string) => void
   setSizeProfile: (patch: Partial<SizeProfile>) => void
+  /** 洗护完成后的评价，一个订单只能评一次（再评就覆盖） */
+  rateCare: (orderId: string, stars: number, text: string) => void
 
   resetAll: () => void
 }
@@ -234,7 +260,9 @@ export const useStore = create<AppState>()(
       purchases: [],
       soldIds: [],
       favorites: [],
+      shopFavorites: [],
       sizeProfile: DEFAULT_SIZE_PROFILE,
+      careRatings: {},
 
       setReady: (v) => set({ ready: v }),
       updateBody: (patch) => set((s) => ({ body: { ...s.body, ...patch } })),
@@ -482,10 +510,48 @@ export const useStore = create<AppState>()(
             ? s.favorites.filter((x) => x !== id)
             : [...s.favorites, id],
         })),
+      toggleShopFavorite: (id) =>
+        set((s) => ({
+          shopFavorites: s.shopFavorites.includes(id)
+            ? s.shopFavorites.filter((x) => x !== id)
+            : [...s.shopFavorites, id],
+        })),
       setSizeProfile: (patch) =>
         set((s) => ({ sizeProfile: { ...s.sizeProfile, ...patch } })),
 
-      resetAll: () =>
+      rateCare: (orderId, stars, text) =>
+        set((s) => ({
+          careRatings: {
+            ...s.careRatings,
+            [orderId]: {
+              stars: Math.max(1, Math.min(5, Math.round(stars))),
+              text: text.trim(),
+              at: new Date().toISOString(),
+            },
+          },
+        })),
+
+      /*
+       * 圈子那几个状态没走 zustand，是用 usePersistentState 直接写 localStorage 的。
+       * 只重置 store 的话，点赞、加入的圈子、自己发的帖子、聊天记录全都会留下来，
+       * 「重置演示数据」就变成了半个重置——演示前清场最容易被这个坑到。
+       */
+      resetAll: () => {
+        if (typeof window !== 'undefined') {
+          for (const k of [
+            'ct_circle_liked',
+            'ct_circle_joined',
+            'ct_circle_extra',
+            'ct_circle_msgs',
+            'ct_circle_convs',
+          ]) {
+            try {
+              window.localStorage.removeItem(k)
+            } catch {
+              /* 隐私模式下 localStorage 可能不可写，重置本身不该因此失败 */
+            }
+          }
+        }
         set({
           body: DEFAULT_BODY,
           garments: seedGarments(),
@@ -501,8 +567,11 @@ export const useStore = create<AppState>()(
           purchases: [],
           soldIds: [],
           favorites: [],
+          shopFavorites: [],
           sizeProfile: DEFAULT_SIZE_PROFILE,
-        }),
+          careRatings: {},
+        })
+      },
     }),
     {
       name: 'clothtwin-v1',
@@ -619,7 +688,9 @@ export const useStore = create<AppState>()(
         donations: s.donations,
         // 心愿单和常穿尺码：一次填好、到处带出，刷新丢了就白填
         favorites: s.favorites,
+        shopFavorites: s.shopFavorites,
         sizeProfile: s.sizeProfile,
+        careRatings: s.careRatings,
       }),
       onRehydrateStorage: () => (state) => {
         state?.setReady(true)

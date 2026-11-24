@@ -34,7 +34,13 @@ export default function Outfits() {
 
   function wear(ids: string[]) {
     setTryOn(ids)
-    navigate('/try-on')
+    /*
+     * 必须是 /fitting。原来写的是 /try-on，那是早期路由留下的历史重定向
+     * （App.tsx 里 Navigate to="/"），所以「试穿这套」点下去会直接掉回首页，
+     * 用户看到的是首页而不是试衣间。这里带的是 store 里的 tryOnIds，
+     * TryOnRoom 自己会读，不需要走 URL 参数。
+     */
+    navigate('/fitting')
   }
 
   return (

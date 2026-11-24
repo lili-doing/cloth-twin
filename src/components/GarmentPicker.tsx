@@ -4,7 +4,7 @@ import { Check, ChevronLeft, Store, Shirt } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { GarmentFlat } from './GarmentFlat'
 import { CATALOG } from '../data/catalog'
-import { SECONDHAND } from '../data/secondhand'
+import { SECONDHAND, TRADED_GARMENT_IDS } from '../data/secondhand'
 import { baseWearGarments } from '../three/basewear'
 import { layerOf, type Garment, type GarmentLayer, type GarmentSpec } from '../types'
 import { cn, money, uid } from '../lib/utils'
@@ -72,6 +72,7 @@ export function GarmentPicker({
   const garments = useStore((s) => s.garments)
   const body = useStore((s) => s.body)
   const addGarment = useStore((s) => s.addGarment)
+  const soldIds = useStore((s) => s.soldIds)
 
   const [host, setHost] = useState<HTMLElement | null>(null)
   const [source, setSource] = useState<Source>(initialSource)
@@ -99,6 +100,11 @@ export function GarmentPicker({
     [wardrobe, layer],
   )
 
+  /*
+   * 已卖掉的和已经进了交易流程的二手，不能再出现在「挑一件上身」里。
+   * 这个选择器是照同款建档用的，如果还能选到别人已经买走的孤品，
+   * 用户点完会得到一件根本不存在的衣服——和集市列表的口径也对不上。
+   */
   const shopAll = useMemo(
     () => [
       ...CATALOG.map((p) => ({
@@ -109,16 +115,18 @@ export function GarmentPicker({
         spec: p.spec,
         kind: '一手' as const,
       })),
-      ...SECONDHAND.map((p) => ({
-        id: p.id,
-        name: p.name,
-        brand: p.brand,
-        price: p.price,
-        spec: p.spec,
-        kind: '二手' as const,
-      })),
+      ...SECONDHAND.filter((p) => !soldIds.includes(p.id) && !TRADED_GARMENT_IDS.has(p.id)).map(
+        (p) => ({
+          id: p.id,
+          name: p.name,
+          brand: p.brand,
+          price: p.price,
+          spec: p.spec,
+          kind: '二手' as const,
+        }),
+      ),
     ],
-    [],
+    [soldIds],
   )
   const shopList = useMemo(
     () => shopAll.filter((p) => layerOf(p.spec.category) === layer),

@@ -35,8 +35,9 @@ import { cn, money } from '../lib/utils'
  * 跟闲鱼最大的不同是「衣服必须从衣橱出」——只有建档过的衣物才带版型参数、
  * 穿着次数和健康分，买家才能点「试穿+」把衣服送进试穿间上身。
  *
- * 分类只做六个：上衣 / 下装 / 连衣裙 / 外套 对应衣橱的四层，
- * 帽子和「其他」留给自由发布的杂货。六个正好排成 3×2，不用横滑。
+ * 分类展示五个：上衣 / 下装 / 连衣裙 / 外套 对应衣橱的四层，
+ * 帽子并进「配饰」，和包、鞋、杂货同一类——一行五个加心愿单正好排开，
+ * 不用横滑。数据层仍是 Cat6 的六种，只在展示层归并。
  */
 export default function CircleMarket() {
   const navigate = useNavigate()
@@ -69,8 +70,19 @@ export default function CircleMarket() {
   const [seasons, setSeasons] = useState<Season[]>([])
   const [band, setBand] = useState<Band | null>(null)
   const [tryableOnly, setTryableOnly] = useState(false)
-  /** 只看心愿单里的——和「可试穿」并列，都是逛的时候才用得上的筛选 */
-  const [favOnly, setFavOnly] = useState(false)
+  /**
+   * 只看心愿单里的——和「可试穿」并列，都是逛的时候才用得上的筛选。
+   *
+   * 也写进 URL（?fav=1）：从这儿点进商品详情再退回来，筛选不会丢；
+   * 集市分类行末尾的「♡ 心愿单」胶囊是唯一入口（「我的」里那个重复入口已删）。
+   */
+  const favOnly = params.get('fav') === '1'
+  const setFavOnly = (v: boolean) => {
+    const next = new URLSearchParams(params)
+    if (v) next.set('fav', '1')
+    else next.delete('fav')
+    setParams(next, { replace: true })
+  }
   const [filterOpen, setFilterOpen] = useState(false)
   const [publishOpen, setPublishOpen] = useState(false)
 
@@ -102,11 +114,33 @@ export default function CircleMarket() {
     return c
   }, [rows])
 
+  /*
+   * 展示层五个胶囊，不是六个：帽子并入「配饰」，和包、鞋、杂货同一类。
+   *
+   * 六个品类加心愿单是七个胶囊，440px 一行装不下，心愿单被挤到横滑区最右边。
+   * 那一行没有可见的滚动提示，用户不知道右边还有东西，等于点不到。
+   * 帽子本来就和包鞋同属配件，合并零信息损失，一行六个正好排开。
+   *
+   * 数据层的 Cat6 保持不动（'hat' 仍然存在），只在渲染和过滤时归并，
+   * 避免动到 buildMarketRows 与 store。
+   */
+  const CAT_ROW = [
+    { key: 'top' as const, label: '上衣', n: counts.top },
+    { key: 'bottom' as const, label: '下装', n: counts.bottom },
+    { key: 'onepiece' as const, label: '连衣裙', n: counts.onepiece },
+    { key: 'outer' as const, label: '外套', n: counts.outer },
+    { key: 'other' as const, label: '配饰', n: counts.other + counts.hat },
+  ]
+
   const shown = useMemo(() => {
     const kw = q.trim().toLowerCase()
     const priceTest = band ? BANDS.find((b) => b.key === band)?.test : null
     return rows.filter((r) => {
-      if (cat && r.cat !== cat) return false
+      /*
+       * 「配饰」这个胶囊要同时收下 'other' 和 'hat' 两种数据。
+       * 上面合并了展示，这里补上过滤口径，否则帽子挂出来点「配饰」看不到。
+       */
+      if (cat && r.cat !== cat && !(cat === 'other' && r.cat === 'hat')) return false
       if (tryableOnly && !r.tryable) return false
       if (favOnly && !favorites.includes(r.id)) return false
       if (materials.length && (!r.material || !materials.includes(r.material))) return false
@@ -254,11 +288,14 @@ export default function CircleMarket() {
         </div>
       )}
 
-      {/* ---- 六个分类：一行横滑 ----
+      {/* ---- 五个分类 + 心愿单：一行排开，不靠横滑 ----
           原来是 3×2 的大卡片，占掉近 140px。分类是"过滤条件"，不是"内容"，
-          不该比商品本身还占地方。压成一行胶囊，省下的高度直接还给商品流。 */}
-      <div className="no-scrollbar mt-3 flex gap-1.5 overflow-x-auto px-4">
-        {CAT6.map((c) => {
+          不该比商品本身还占地方。压成一行胶囊，省下的高度直接还给商品流。
+          六个品类时这一行溢出，心愿单落在滑不到的位置；合并帽子后不再溢出，
+          所以渐隐遮罩一并去掉——内容不溢出时留着遮罩，反而会把末位胶囊的
+          右边缘淡化，看起来像渲染坏了。 */}
+      <div className="no-scrollbar mt-3 flex gap-1 overflow-x-auto px-4">
+        {CAT_ROW.map((c) => {
           const on = cat === c.key
           return (
             <button
@@ -271,13 +308,13 @@ export default function CircleMarket() {
             >
               <span className="text-[11.5px] font-medium leading-none">{c.label}</span>
               <span className={cn('tabular text-[9.5px] leading-none', on ? 'text-accent/70' : 'text-faint')}>
-                {counts[c.key]}
+                {c.n}
               </span>
             </button>
           )
         })}
 
-        {/* 心愿单和六个品类并排：逛集市时最常用的两种收窄方式，不值得藏进筛选面板 */}
+        {/* 心愿单和五个品类并排：逛集市时最常用的两种收窄方式，不值得藏进筛选面板 */}
         <button
           onClick={() => setFavOnly(!favOnly)}
           className={cn(

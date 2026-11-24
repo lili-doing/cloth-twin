@@ -485,7 +485,7 @@ export function seedGarments(): Garment[] {
       wearCount: 6,
       listedForResale: true,
       listingKind: 'used',
-      listedAt: iso(12),
+      listedAt: iso(62),
       resalePrice: 168,
       archived: true,
       issues: [],

@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Check, Droplets, Plus, Search, Shirt, WashingMachine } from 'lucide-react'
+import { Check, Clock, Droplets, Plus, Search, Shirt, WashingMachine } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { GarmentCard } from '../components/GarmentCard'
 import { PageHeader } from '../components/Shell'
 import { Badge, Button, Empty, inputCls } from '../components/ui'
 import { layerOf, type Garment, type GarmentLayer } from '../types'
-import { cn, isSameDay, money } from '../lib/utils'
+import { cn, daysAgo, isSameDay, money } from '../lib/utils'
 
 type Tab = 'clothes' | 'care'
 type Filter = 'all' | GarmentLayer
@@ -108,6 +108,9 @@ export default function Wardrobe() {
             </div>
 
             <FilterRow value={filter} onChange={setFilter} counts={garments} />
+
+            {/* 只在「全部 + 没搜索」时出现：一旦在筛某类或搜索，这条提示就是干扰 */}
+            {filter === 'all' && !q.trim() && <IdleNudge garments={garments} />}
 
             {list.length === 0 ? (
               <div className="mt-4">
@@ -217,6 +220,67 @@ export default function Wardrobe() {
  * 于是「该洗了」的排序、闲置预警、二手成色反推全都有了真实依据。
  * 之前只有试穿间的「今天穿这套」能加次数，单件衣服永远停在建档时的 0。
  */
+/**
+ * 「压箱底」提示。
+ *
+ * 衣橱里最久没穿的那一件，往往就是要不要留的分水岭：再穿一次能续上，
+ * 一直不穿就该挂出去。原来这些判断全靠用户自己翻 35 张卡。
+ * 只在「全部 + 没搜索」时出现，且必须超过 30 天才提，避免变成噪音。
+ */
+function IdleNudge({ garments }: { garments: Garment[] }) {
+  const navigate = useNavigate()
+  const wearGarment = useStore((s) => s.wearGarment)
+  const tryOnIds = useStore((s) => s.tryOnIds)
+
+  const top = useMemo(() => {
+    /*
+     * 排除正在身上试的那几件：首页模型穿着它，这里却说「一直没穿过」，
+     * 两句话对不上。等它被脱下来再提示。
+     */
+    const pool = garments.filter(
+      (g) => !g.isBase && !g.listedForResale && !tryOnIds.includes(g.id),
+    )
+    if (!pool.length) return null
+    let best: { g: Garment; days: number; never: boolean } | null = null
+    for (const g of pool) {
+      // 从没穿过的，用「建档 / 购入」起算——它闲置的时间比最后一次穿更久
+      const ref = g.lastWornAt ?? g.purchasedAt ?? g.createdAt
+      const days = daysAgo(ref)
+      if (!best || days > best.days) best = { g, days, never: !g.lastWornAt }
+    }
+    return best && best.days >= 30 ? best : null
+  }, [garments, tryOnIds])
+
+  if (!top) return null
+  const { g, days, never } = top
+
+  return (
+    <div className="mt-3 flex items-center gap-2.5 rounded-2xl border border-line bg-surface px-3 py-2.5 shadow-card">
+      <div className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-warn/10 text-warn">
+        <Clock size={14} />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[11.5px] font-medium">{g.name}</div>
+        <div className="mt-0.5 truncate text-[10px] text-faint">
+          {never ? '建档之后一直没穿过' : `已经 ${days} 天没穿了`}
+        </div>
+      </div>
+      <button
+        onClick={() => wearGarment(g.id)}
+        className="shrink-0 rounded-full bg-ink/[0.055] px-2.5 py-1 text-[10px] font-medium text-muted active:scale-95"
+      >
+        今天穿了
+      </button>
+      <button
+        onClick={() => navigate(`/publish?g=${g.id}`)}
+        className="shrink-0 rounded-full bg-accent-soft px-2.5 py-1 text-[10px] font-medium text-accent active:scale-95"
+      >
+        挂出去
+      </button>
+    </div>
+  )
+}
+
 function WearButton({ garment }: { garment: Garment }) {
   const wearGarment = useStore((s) => s.wearGarment)
   const wornToday =

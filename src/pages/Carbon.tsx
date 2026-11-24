@@ -49,12 +49,18 @@ export default function Carbon() {
 
           <div className="mt-4 flex gap-2">
             <div className="flex-1 rounded-2xl bg-white/10 px-3 py-2.5 backdrop-blur">
-              <div className="tabular text-[15px] font-semibold leading-none">{ledger.carKm}</div>
-              <div className="mt-1 text-[9.5px] text-white/55">相当于少开车 km</div>
+              <div className="tabular text-[15px] font-semibold leading-none">
+                {ledger.carKm}
+                <span className="ml-0.5 text-[10px] font-normal text-white/60">km</span>
+              </div>
+              <div className="mt-1 text-[9.5px] text-white/55">相当于少开车</div>
             </div>
             <div className="flex-1 rounded-2xl bg-white/10 px-3 py-2.5 backdrop-blur">
-              <div className="tabular text-[15px] font-semibold leading-none">{ledger.trees}</div>
-              <div className="mt-1 text-[9.5px] text-white/55">相当于种树（年）</div>
+              <div className="tabular text-[15px] font-semibold leading-none">
+                {ledger.trees}
+                <span className="ml-0.5 text-[10px] font-normal text-white/60">棵</span>
+              </div>
+              <div className="mt-1 text-[9.5px] text-white/55">相当于种树一年</div>
             </div>
           </div>
         </div>

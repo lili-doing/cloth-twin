@@ -271,10 +271,14 @@ export default function CareHome() {
                   </span>
                 </span>
                 <span className="shrink-0 text-right">
-                  <span className="tabular block text-[16px] font-semibold text-accent">
+                  {/*
+                   * 「起」原来用 block 掉到价格下面单独一行，右侧只剩一个孤零零的字，
+                   * 看着像排版错位。改成和价格同一基线的行内小字。
+                   */}
+                  <span className="tabular text-[16px] font-semibold text-accent">
                     {money(price.lo)}
                   </span>
-                  <span className="block text-[9px] text-faint">起</span>
+                  <span className="ml-[3px] align-baseline text-[9.5px] text-faint">起</span>
                 </span>
               </button>
             )
@@ -297,7 +301,7 @@ export default function CareHome() {
                     {i + 1}
                   </span>
                   <div className="mt-1.5 whitespace-nowrap text-[10px] font-medium">{f.t}</div>
-                  <div className="whitespace-nowrap text-[8.5px] text-faint">{f.d}</div>
+                  <div className="whitespace-nowrap text-[9.5px] text-faint">{f.d}</div>
                 </div>
                 {i < 3 && <ChevronRight size={11} className="mx-auto shrink-0 text-faint" />}
               </div>

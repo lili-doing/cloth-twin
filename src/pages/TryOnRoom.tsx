@@ -278,8 +278,10 @@ export default function TryOnRoom() {
                   key={l}
                   onClick={() => setLayer(l)}
                   className={cn(
-                    'relative h-[20px] rounded-xl text-[9.5px] transition-colors',
-                    layer === l ? 'bg-ink font-medium text-white' : 'text-muted',
+                    'relative h-[24px] rounded-xl text-[9.5px] leading-none transition-colors',
+                    layer === l
+                      ? 'bg-ink font-medium text-white'
+                      : 'bg-ink/[0.045] text-muted active:bg-ink/10',
                   )}
                 >
                   {LAYER_SHORT[l]}
@@ -298,7 +300,7 @@ export default function TryOnRoom() {
 
           <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,#000_90%,transparent)]">
             {railEmpty && (
-              <div className="rounded-xl bg-white/62 px-1.5 py-2.5 text-center text-[8.5px] leading-tight text-faint">
+              <div className="rounded-xl bg-white/62 px-1.5 py-2.5 text-center text-[9.5px] leading-tight text-faint">
                 这一层还没有
                 <br />
                 可试的衣服
@@ -343,7 +345,7 @@ export default function TryOnRoom() {
         </div>
 
         {/* ---- 右栏：你选的（= 现在穿在身上的） ---- */}
-        <div className="absolute right-2.5 top-[36px] z-20 w-[118px]">
+        <div className="absolute right-2.5 top-[36px] z-20 w-[126px]">
           <div className="rounded-2xl bg-white/88 p-2 shadow-card backdrop-blur-xl">
             <div className="flex items-baseline justify-between">
               <span className="text-[9px] text-faint">身上</span>
@@ -352,7 +354,7 @@ export default function TryOnRoom() {
 
             <div className="no-scrollbar mt-1 max-h-[232px] space-y-1 overflow-y-auto">
               {worn.length === 0 && (
-                <div className="rounded-lg bg-studio/50 py-3 text-center text-[8.5px] leading-tight text-faint">
+                <div className="rounded-lg bg-studio/50 py-3 text-center text-[9.5px] leading-tight text-faint">
                   左边点一件穿上
                 </div>
               )}
@@ -362,7 +364,7 @@ export default function TryOnRoom() {
                   onClick={() => toggleWear(p)}
                   className="flex w-full items-center gap-1.5 rounded-lg bg-accent-soft p-1 text-left transition-colors"
                 >
-                  <span className="relative flex h-10 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-studio/70">
+                  <span className="relative flex h-9 w-7 shrink-0 items-center justify-center overflow-hidden rounded-md bg-studio/70">
                     {p.photo ? (
                       <img src={p.photo} alt={p.name} className="h-full w-full object-cover" />
                     ) : (
@@ -373,12 +375,12 @@ export default function TryOnRoom() {
                     </span>
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="line-clamp-2 text-[8.5px] leading-[1.15] text-ink/85">
+                    <span className="line-clamp-2 text-[9px] leading-[1.15] text-ink/85">
                       {p.name}
                     </span>
                     <span
                       className={cn(
-                        'tabular mt-0.5 block text-[8.5px] leading-tight',
+                        'tabular mt-0.5 block text-[9px] leading-tight',
                         p.source === 'wardrobe' ? 'text-mint' : 'text-faint',
                       )}
                     >
@@ -466,7 +468,7 @@ export default function TryOnRoom() {
           <div className="text-[11.5px] font-medium">试穿间怎么用</div>
           <ul className="mt-2 space-y-2">
             {[
-              ['挑', '左栏有你自己衣橱里的，也有商城/集市里勾的，按「上/下/连/外」分层挑'],
+              ['挑', '左栏是你衣橱和集市里勾的，上面四个标签按穿着层次分开'],
               ['换', '点一下穿上，再点一下脱下；同层的会自动换掉，不用先脱'],
               ['买', '满意了直接去购买。自己衣橱里的不用付钱，只结还没买的那几件'],
             ].map(([k, v]) => (
@@ -519,7 +521,7 @@ function RoomHeader({
 
 function RailLabel({ children, icon }: { children: React.ReactNode; icon?: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-0.5 px-1 pt-0.5 text-[8px] text-faint">
+    <div className="flex items-center gap-0.5 px-1 pt-0.5 text-[9px] text-faint">
       {icon}
       {children}
     </div>
@@ -552,7 +554,7 @@ function RailCard({
       </div>
       <div className="mt-0.5 truncate px-0.5 text-[9px] leading-tight text-ink/80">{item.name}</div>
       {item.source === 'market' && (
-        <div className="tabular px-0.5 text-[8px] leading-tight text-faint">{money(item.price)}</div>
+        <div className="tabular px-0.5 text-[9px] leading-tight text-faint">{money(item.price)}</div>
       )}
       {on && (
         <span className="absolute right-1 top-1 grid h-3.5 w-3.5 place-items-center rounded-full bg-accent text-white">

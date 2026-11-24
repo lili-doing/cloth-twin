@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowRight, MapPin, Package, User } from 'lucide-react'
+import { ArrowRight, MapPin, Package, Star, User } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { GarmentFlat } from '../components/GarmentFlat'
 import { PageHeader } from '../components/Shell'
@@ -258,6 +258,9 @@ export default function Orders({
               })}
             </div>
 
+            {/* 洗完才评得上：评价说的是这一次的取送和工艺，不是这件衣服 */}
+            {order.status === 'done' && <CareRatingBlock orderId={order.id} />}
+
             <div className="rounded-3xl bg-paper p-4">
               <div className="mb-2.5 flex items-center gap-1.5 text-[12px] font-medium">
                 <Package size={13} /> 衣物
@@ -358,6 +361,93 @@ export default function Orders({
           </div>
         )}
       </Sheet>
+    </div>
+  )
+}
+
+/**
+ * 洗护完成后的服务评价。
+ *
+ * 洗完这一单就算结束了，用户没有任何反馈出口——评的是「这次取送与工艺」，
+ * 不是衣服本身，所以挂在订单上，和衣物档案分开。
+ */
+function CareRatingBlock({ orderId }: { orderId: string }) {
+  const rating = useStore((s) => s.careRatings[orderId])
+  const rateCare = useStore((s) => s.rateCare)
+  const [editing, setEditing] = useState(false)
+  const [stars, setStars] = useState(5)
+  const [note, setNote] = useState('')
+
+  if (rating && !editing) {
+    return (
+      <div className="rounded-3xl bg-paper p-4">
+        <div className="flex items-center gap-1.5 text-[12px] font-medium">
+          <Star size={13} className="fill-warn text-warn" /> 你的评价
+        </div>
+        <div className="mt-2 flex items-center gap-1">
+          {[1, 2, 3, 4, 5].map((n) => (
+            <Star
+              key={n}
+              size={14}
+              className={n <= rating.stars ? 'fill-warn text-warn' : 'text-line'}
+            />
+          ))}
+          <span className="ml-1 text-[10.5px] text-faint">{dateTime(rating.at)}</span>
+        </div>
+        {rating.text && (
+          <p className="mt-1.5 text-[11px] leading-relaxed text-muted">{rating.text}</p>
+        )}
+        <button
+          onClick={() => {
+            setStars(rating.stars)
+            setNote(rating.text)
+            setEditing(true)
+          }}
+          className="mt-2 text-[10.5px] text-accent"
+        >
+          修改评价
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="rounded-3xl bg-paper p-4">
+      <div className="flex items-center gap-1.5 text-[12px] font-medium">
+        <Star size={13} className="text-warn" /> 这次服务怎么样？
+      </div>
+      <p className="mt-1 text-[10.5px] text-faint">评的是取送和工艺，跟衣服本身无关</p>
+
+      <div className="mt-2 flex gap-1.5">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button
+            key={n}
+            onClick={() => setStars(n)}
+            aria-label={`${n} 星`}
+            className="active:scale-90"
+          >
+            <Star size={22} className={n <= stars ? 'fill-warn text-warn' : 'text-line'} />
+          </button>
+        ))}
+      </div>
+
+      <textarea
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        rows={2}
+        placeholder="取件准时吗？衣服洗得怎么样？（选填）"
+        className="mt-2.5 w-full resize-none rounded-xl bg-white px-3 py-2 text-[11.5px] leading-relaxed outline-none placeholder:text-faint"
+      />
+
+      <button
+        onClick={() => {
+          rateCare(orderId, stars, note)
+          setEditing(false)
+        }}
+        className="mt-2 flex h-9 w-full items-center justify-center rounded-full bg-ink text-[12px] font-medium text-white active:scale-[0.98]"
+      >
+        提交评价
+      </button>
     </div>
   )
 }

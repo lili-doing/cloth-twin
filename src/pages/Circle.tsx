@@ -434,14 +434,19 @@ export default function Circle() {
       {tab === 'market' && <CircleMarket />}
 
       {tab === 'feed' && (
-        <div className="mt-3 px-4">
-          <div className="flex gap-1 rounded-[18px] bg-ink/[0.055] p-1">
+        <div className="mt-3 flex px-4">
+          {/*
+           * 二级切换做成小号胶囊，不再和上面「推荐 / 集市 / 消息」那条等宽等高。
+           * 原来两层完全同尺寸的分段控件上下叠着，看上去像两个同级导航打架，
+           * 用户分不清哪层管什么。缩小 + 左对齐之后，层级一眼能读出来。
+           */}
+          <div className="flex gap-0.5 rounded-full bg-ink/[0.045] p-0.5">
             {(['moments', 'circles'] as const).map((d) => (
               <button
                 key={d}
                 onClick={() => setDtab(d)}
                 className={cn(
-                  'flex-1 rounded-[14px] py-2 text-[12px] transition-all',
+                  'rounded-full px-3.5 py-[5px] text-[11.5px] leading-none transition-all',
                   dtab === d ? 'bg-surface font-medium text-ink shadow-card' : 'text-muted',
                 )}
               >
