@@ -2,6 +2,7 @@ import type { CareQuote, Garment, MaterialKind, MaterialReading, OutfitSuggestio
 import { layerOf } from '../../types'
 import { CATEGORY_BASE, MATERIAL_FACTOR } from '../../data/care'
 import { hexToHsl, hueDistance, isNeutral } from '../../lib/utils'
+import { renderScore } from '../../lib/render'
 import type { AiProvider, CareInput, MaterialInput, OutfitInput } from './types'
 
 const CARE_LABEL: Record<MaterialKind, { labels: string[]; temp: number; notes: string[] }> = {
@@ -209,8 +210,29 @@ export const localProvider: AiProvider = {
         const occasionScore = 100 - Math.abs(fa - fb) * 110
         if (occasionScore > 82) reasons.push('正式度接近，场景统一')
 
+        /*
+         * 第五个维度：上身还原度。
+         *
+         * 衣橱里只有三件是 AI 生成的真网格（aiGlb），其余是按长度/围度参数
+         * 拼出来的基础体——同样的参数，拼出来的衬衫下摆会盖过臀部，穿上像
+         * 裙子。纯按颜色图案打分，第一名往往正好是这种「配色合理但版型失真」
+         * 的组合，用户点进试衣间第一眼看到的就是塌掉的模型。
+         *
+         * 所以把「这条搭配能不能被真实还原」当成评分维度参与加权，而不是
+         * 事后加个固定分：加权平均天然锁在 0–100，不会出现 105 分这种越界；
+         * 同时分数差控制在个位数，第一名不会比第二名高出一大截显得假。
+         */
+        const fidelity = (renderScore(top) + renderScore(bottom)) / 2
+        if (top.displayModel === 'aiGlb' && bottom.displayModel === 'aiGlb') {
+          reasons.push('两件都有写实 3D 模型，上身版型可还原')
+        }
+
         const score = Math.round(
-          colorScore * 0.42 + patternScore * 0.26 + conditionScore * 0.16 + occasionScore * 0.16,
+          colorScore * 0.25 +
+            patternScore * 0.15 +
+            conditionScore * 0.1 +
+            occasionScore * 0.1 +
+            fidelity * 0.4,
         )
 
         results.push({
@@ -222,6 +244,69 @@ export const localProvider: AiProvider = {
       }
     }
 
-    return results.sort((x, y) => y.score - x.score).slice(0, input.limit ?? 4)
+    /*
+     * 第一张卡片是「基础款兜底」，不按综合分选。
+     *
+     * 综合分是搭配美学分，它天然偏爱有层次的组合——针织配牛仔、条纹配纯色。
+     * 但第一张卡片是用户第一眼看到的，稳妥比巧思重要：纯白 T 配直筒牛仔裤，
+     * 颜色不打架、版型不翻车，是最不会出错的一套。
+     * 所以第一条按「基础度」选，并在界面上用标签代替分数，明说它是兜底款，
+     * 不会出现「84 分排在 90 分前面」的观感矛盾。
+     *
+     * 基础度里也带上上身效果：同样是「白 T + 长裤」，真网格的牛仔裤
+     * 比参数化西裤更值得放在第一眼，这一条和衣橱排序用的是同一个分。
+     */
+    const byId = new Map<string, Garment>()
+    for (const g of [...tops, ...bottoms]) byId.set(g.id, g)
+    const BASIC_CAT = new Set(['tee', 'pants'])
+    const basicsOf = (id: string) => {
+      const g = byId.get(id)
+      if (!g) return 0
+      // 注意：牛仔要看 material，不是 pattern——蓝色喇叭牛仔裤的
+      // pattern 记的是 'solid'（布面没有图案），只有 material 是 'denim'
+      const denim = g.spec.material === 'denim' || g.spec.pattern === 'denim'
+      return (
+        // 牛仔蓝和黑白灰一样算基础色，搭配里不抢戏
+        (isNeutral(g.spec.color) || denim ? 25 : 0) +
+        // 牛仔布的百搭度独一档：几乎能配任何上衣
+        (denim ? 5 : 0) +
+        (g.spec.pattern === 'solid' || denim ? 20 : 0) +
+        (BASIC_CAT.has(g.category) ? 20 : 0) +
+        renderScore(g) * 0.3
+      )
+    }
+    const basicsKey = (s: OutfitSuggestion) =>
+      s.garmentIds.reduce((n, id) => n + basicsOf(id), 0)
+
+    const ranked = results.sort((x, y) => y.score - x.score)
+    const basics = [...ranked].sort((x, y) => basicsKey(y) - basicsKey(x))[0]
+
+    /*
+     * 每件衣服最多进榜两次。
+     *
+     * 牛仔裤和灰色针织衫是真网格，上身还原度那一维度会把它们顶到前面，
+     * 结果六条推荐里五条配的都是同一条裤子（或者同一件上衣），列表看起来
+     * 像引擎只会算一种搭配。这里做一次轻量的多样性约束：按分数从高到低取，
+     * 任意一件用满两次就跳过。
+     */
+    const limit = input.limit ?? 4
+    const used = new Map<string, number>()
+    const picked: OutfitSuggestion[] = []
+    if (basics) {
+      basics.garmentIds.forEach((id) => used.set(id, 1))
+      picked.push({
+        ...basics,
+        kind: 'basics',
+        reasons: ['纯色基础款，颜色和版型都不会出错', ...basics.reasons].slice(0, 3),
+      })
+    }
+    for (const s of ranked) {
+      if (picked.length >= limit) break
+      if (s === basics) continue
+      if (s.garmentIds.some((id) => (used.get(id) ?? 0) >= 2)) continue
+      s.garmentIds.forEach((id) => used.set(id, (used.get(id) ?? 0) + 1))
+      picked.push({ ...s, kind: 'scored' })
+    }
+    return picked
   },
 }

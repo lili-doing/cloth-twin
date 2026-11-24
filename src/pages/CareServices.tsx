@@ -19,6 +19,7 @@ import {
   WASH_METHODS,
   WASH_METHOD_META,
   careEstimate,
+  carePlans,
   recommendedMethod,
   type CareService,
   type WashMethod,
@@ -119,7 +120,7 @@ export default function CareServices() {
             三类服务，先估好价再洗
           </h2>
           <p className="mt-1.5 text-[11.5px] leading-relaxed text-[#17151F]/75">
-            拍照识别面料，AI 给出价格区间；选好工艺后提交洗护订单，全程跟进到送回。
+            拍照识别面料，AI 给出三档固定价；选好方案后提交洗护订单，全程跟进到送回。
           </p>
           <button
             onClick={() => navigate('/care/quote')}
@@ -147,6 +148,8 @@ export default function CareServices() {
             const detail = SERVICE_DETAIL[s.key]
             const Icon = SERVICE_ICON[s.key]
             const price = priceOf(s.key)
+            /* 起价取三档里的基础档，和估价页第一档是同一个数 */
+            const from = carePlans(price)[0].price
             return (
               <div
                 key={s.key}
@@ -197,11 +200,11 @@ export default function CareServices() {
                   <div className="min-w-0">
                     <div className="flex items-baseline gap-1 text-[#FF6A00]">
                       <span className="text-[10px] font-medium">¥</span>
-                      <span className="tabular-nums text-[19px] font-semibold leading-none">{price.lo}</span>
+                      <span className="tabular-nums text-[19px] font-semibold leading-none">{from}</span>
                       <span className="text-[10px] text-faint">起</span>
                     </div>
                     <div className="mt-1 truncate text-[9.5px] text-faint">
-                      参考区间 ¥{price.lo}–{price.hi} · 含取送 ¥{PICKUP_FEE}
+                      三档方案，价格固定 · 含取送 ¥{PICKUP_FEE}
                     </div>
                   </div>
                   <button
@@ -224,7 +227,7 @@ export default function CareServices() {
           <div className="flex items-center justify-between gap-1">
             {[
               { t: '拍照识别', d: '识别面料' },
-              { t: 'AI 估价', d: '给区间' },
+              { t: 'AI 估价', d: '定三档价' },
               { t: '上门取件', d: '附近接单' },
               { t: '洗后归档', d: '记录回写' },
             ].map((f, i) => (

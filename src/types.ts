@@ -324,6 +324,11 @@ export interface OutfitSuggestion {
   score: number
   reasons: string[]
   occasion: string
+  /**
+   * 'basics' 表示这是「基础款兜底」那一条，它按基础度挑出来，不按综合分，
+   * 界面上用标签代替分数，避免出现「84 分排在 90 分前面」的观感矛盾。
+   */
+  kind?: 'basics' | 'scored'
 }
 
 export const CATEGORY_LABEL: Record<Category, string> = {

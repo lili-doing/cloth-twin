@@ -186,7 +186,11 @@ export function careEstimate(input: CareEstimateInput): CareEstimate {
   const subtotal = base * materialFactor * serviceFactor * methodFactor * conditionFactor * sizeFactor * damageFactor
   const mid = Math.round(subtotal + PICKUP_FEE)
   return {
-    // 只给区间，不给单一报价：同城同类订单的成交价本来就有浮动
+    /*
+     * lo / hi 仍然保留，但不再展示给用户选价。
+     * 它们是 mid 的上下浮动，服务大厅和价目页用 lo 做「起价」，
+     * 估价页则改用 carePlans() 的三档固定价。留着是为了不牵动那两个页面。
+     */
     lo: Math.round(mid * 0.9),
     hi: Math.round(mid * 1.12),
     base,
@@ -200,6 +204,69 @@ export function careEstimate(input: CareEstimateInput): CareEstimate {
     pickup: PICKUP_FEE,
     mid,
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* 三档方案：价格由平台给定，不给用户定价权                               */
+/* ------------------------------------------------------------------ */
+
+export type CarePlanKey = 'basic' | 'standard' | 'premium'
+
+export interface CarePlan {
+  key: CarePlanKey
+  label: string
+  tagline: string
+  /** 这一档包含什么，逐条列出来给用户比对 */
+  includes: string[]
+  /** 固定价（元），已含上门取送。不是区间，用户不能改 */
+  price: number
+  eta: string
+  recommended?: boolean
+}
+
+/** 取整到 5 元。真实价目表不会出现 ¥67 这种数字，会显得像现算的 */
+const to5 = (n: number) => Math.max(5, Math.round(n / 5) * 5)
+
+/**
+ * 把估价折成三档固定价。
+ *
+ * 为什么不再让用户拖滑块：洗护是标准化服务，用户没有能力判断「洗一件
+ * 羊毛大衣值多少钱」。把定价权交给他，结果一定是全滑到最低价，然后没人接单。
+ * 平台给定三档、每档价格写死，用户只在「省钱」和「讲究」之间做选择——
+ * 这是他能做的决策，也是他愿意做的决策。
+ *
+ * 三档的差别落在增值工艺上，不落在基础清洗上：同一件衣服，三档都洗干净，
+ * 差别是去球上光、除氧护理、防蛀包装这些看得见的工序。
+ */
+export function carePlans(est: CareEstimate): CarePlan[] {
+  const m = est.mid
+  return [
+    {
+      key: 'basic',
+      label: '基础洗护',
+      tagline: '洗干净，能穿就行',
+      includes: ['标准清洗工艺', '烘干整理', '折叠送回'],
+      price: to5(m * 0.86),
+      eta: '3 天送回',
+    },
+    {
+      key: 'standard',
+      label: '精细护理',
+      tagline: '按面料选工艺，护形护色',
+      includes: ['标准清洗工艺', '去球上光', '定型挂装'],
+      price: to5(m),
+      eta: '4 天送回',
+      recommended: true,
+    },
+    {
+      key: 'premium',
+      label: '焕新养护',
+      tagline: '发黄、发暗、久放的衣服',
+      includes: ['标准清洗工艺', '除氧护理', '防蛀处理', '独立包装'],
+      price: to5(m * 1.38),
+      eta: '6 天送回',
+    },
+  ]
 }
 
 /* ------------------------------------------------------------------ */

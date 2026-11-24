@@ -5,6 +5,7 @@ import {
   ArrowRight,
   BadgeCheck,
   Camera,
+  Check,
   Droplets,
   Info,
   Loader2,
@@ -13,7 +14,6 @@ import {
   WashingMachine,
   Wind,
   X,
-  Zap,
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { care as careApi } from '../lib/api'
@@ -29,16 +29,16 @@ import {
   CARE_SERVICES,
   CARE_SERVICE_META,
   FLAW_LABEL,
-  ONLINE_AGENTS,
   PICKUP_FEE,
   WASH_METHODS,
   WASH_METHOD_META,
-  acceptanceAt,
   cannotWater,
   careEstimate,
+  carePlans,
   methodAvailable,
   recommendedMethod,
   severityFromFlaws,
+  type CarePlanKey,
   type CareService,
   type WashMethod,
 } from '../data/care'
@@ -85,7 +85,8 @@ export default function Care() {
 
   /* ---- 估价 ---- */
   const [estimating, setEstimating] = useState(false)
-  const [price, setPrice] = useState(0)
+  /** 选中的方案档位。价格由档位决定，用户不参与定价 */
+  const [planKey, setPlanKey] = useState<CarePlanKey>('standard')
   const [address, setAddress] = useState('桃李苑 6 号楼 412')
 
   const topRef = useRef<HTMLDivElement>(null)
@@ -156,16 +157,13 @@ export default function Care() {
       })
     : null
 
-  /* 区间变了就把游标放回中位；用户拖过之后只要区间不变就不覆盖 */
-  const lo = est?.lo ?? 0
-  const hi = est?.hi ?? 0
-  useEffect(() => {
-    if (lo > 0) setPrice(Math.round((lo + hi) / 2))
-  }, [lo, hi])
-
-  const acc = est ? acceptanceAt(price > 0 ? price : Math.round((lo + hi) / 2), est.lo, est.hi) : null
-  /** 首帧 price 还没被 effect 填上，用区间中位兜底，避免闪一下 ¥0 */
-  const activePrice = price > 0 ? price : Math.round((lo + hi) / 2)
+  /*
+   * 三档固定价。est 一变（改了面料、成色、瑕疵），三档价格跟着重算，
+   * 但用户选的那一档不重置——他从「精细护理」进来，改完信息还是「精细护理」。
+   */
+  const plans = useMemo(() => (est ? carePlans(est) : []), [est])
+  const plan = plans.find((p) => p.key === planKey) ?? plans[1] ?? plans[0]
+  const activePrice = plan?.price ?? 0
 
   function go(next: number) {
     setStep(next)
@@ -191,7 +189,7 @@ export default function Care() {
   }
 
   function placeOrder() {
-    if (!garment || !est) return
+    if (!garment || !est || !plan) return
     // M2：下单同步写后端；本地 useStore 仍照常更新，保证两种模式下 UI 一致
     if (remoteEnabled) {
       void remote(() =>
@@ -208,7 +206,7 @@ export default function Care() {
       service,
       garmentIds: [garment.id],
       address,
-      note: `${CARE_SERVICE_META[service].label} · ${WASH_METHOD_META[method].label} · ${size} 码 · ${CONDITION_LABEL[condition]}`,
+      note: `${plan.label} · ${WASH_METHOD_META[method].label} · ${size} 码 · ${CONDITION_LABEL[condition]}`,
       price: activePrice,
       pickupWindow: '明天 18:00–20:00',
       method: WASH_METHOD_META[method].label,
@@ -337,7 +335,7 @@ export default function Care() {
             <div className="mt-5 flex items-start gap-2 rounded-2xl bg-studio/70 px-4 py-3">
               <Info size={13} className="mt-0.5 shrink-0 text-muted" />
               <p className="text-[10px] leading-relaxed text-muted">
-                洗护订单按件计价。选中衣物后会先做面料识别，再给区间报价——
+                洗护订单按件计价。选中衣物后会先做面料识别，再给三档固定价——
                 中间任何一步觉得不对，都可以退回去改。
               </p>
             </div>
@@ -548,8 +546,8 @@ export default function Care() {
           </>
         )}
 
-        {/* ==================== 3 估价 ==================== */}
-        {step === 3 && garment && est && acc && (
+        {/* ==================== 3 选方案 ==================== */}
+        {step === 3 && garment && est && plan && (
           <>
             {/* 随时返回修改：这是估价页唯一的"后悔药"，要显眼 */}
             <button
@@ -572,7 +570,7 @@ export default function Care() {
               <div className="flex items-start justify-between">
                 <div>
                   <div className="text-[11px] text-faint">
-                    AI 估价区间 · {CARE_SERVICE_META[service].label} ·{' '}
+                    预估价 · {CARE_SERVICE_META[service].label} ·{' '}
                     {WASH_METHOD_META[method].label}
                   </div>
                   <div className="mt-1 flex items-baseline gap-1.5">
@@ -583,12 +581,9 @@ export default function Care() {
                     ) : (
                       <>
                         <span className="tabular text-[27px] font-medium leading-none tracking-tight">
-                          {money(est.lo)}
+                          {money(activePrice)}
                         </span>
-                        <span className="text-[13px] text-faint">–</span>
-                        <span className="tabular text-[27px] font-medium leading-none tracking-tight">
-                          {money(est.hi)}
-                        </span>
+                        <span className="text-[10px] text-faint">含上门取送</span>
                       </>
                     )}
                   </div>
@@ -613,91 +608,93 @@ export default function Care() {
               </div>
 
               <p className="mt-2.5 text-[9.5px] leading-relaxed text-faint">
-                区间来自同城同类订单的成交价，已含上门取送 {money(PICKUP_FEE)}。只给区间，不给单一口价。
+                按面料、工艺、成色算出来的固定价，不是区间。已含上门取送 {money(PICKUP_FEE)}。
               </p>
             </Card>
 
-            {/* ---- 区间内自选价格 ---- */}
-            <Card className="mt-3">
-              <div className="flex items-baseline justify-between">
-                <span className="text-[12px] font-medium">你来定价</span>
-                <span className="tabular text-[22px] font-semibold">{money(activePrice)}</span>
-              </div>
-              <input
-                type="range"
-                min={est.lo}
-                max={est.hi}
-                step={1}
-                value={activePrice}
-                onChange={(e) => setPrice(Number(e.target.value))}
-                className="mt-3 w-full accent-[#6C5CE7]"
-              />
-              <div className="mt-1 flex justify-between text-[9.5px] text-faint">
-                <span>{money(est.lo)} · 区间下沿</span>
-                <span>{money(est.hi)} · 区间上沿</span>
-              </div>
-              <p className="mt-2 text-[10px] leading-relaxed text-muted">
-                只能在区间内选。定得高接单快，定得低可能要等——和打车一个道理。
-              </p>
-            </Card>
-
-            {/* ---- 接单速度 ---- */}
-            <Card className="mt-3">
-              <div className="flex items-center gap-2">
-                <Zap size={14} className="text-accent" />
-                <span className="text-[12px] font-medium">接单速度</span>
-                <span className="ml-auto text-[9.5px] text-faint">
-                  附近 {ONLINE_AGENTS} 位洗护师在线
-                </span>
+            {/*
+             * 三档方案。价格写死在卡片上，用户只在档位之间选。
+             *
+             * 原来的「你来定价 + 滑块 + 接单速度」已经拿掉：洗护是标准化服务，
+             * 用户没有能力判断洗一件羊毛大衣该多少钱，把定价权交出去，
+             * 结果一定是全滑到最低价，然后没人接单。三档固定价才是能成交的模型。
+             */}
+            <div className="mt-4">
+              <div className="mb-2 flex items-baseline justify-between">
+                <span className="text-[13px] font-medium">选一个方案</span>
+                <span className="text-[9.5px] text-faint">价格已定，含上门取送</span>
               </div>
 
-              <div className="mt-3">
-                <div className="relative h-2 overflow-hidden rounded-full bg-ink/[0.07]">
-                  <div className="absolute inset-y-0 left-0 w-[35%] bg-warn/25" />
-                  <div className="absolute inset-y-0 left-[35%] w-[35%] bg-accent/25" />
-                  <div className="absolute inset-y-0 left-[70%] right-0 bg-mint/30" />
-                </div>
-                <div className="relative -mt-3 h-4">
-                  <div
-                    className="absolute top-0 h-4 w-[3px] rounded-full bg-ink transition-[left] duration-200"
-                    style={{ left: `calc(${acc.t * 100}% - 1.5px)` }}
-                  />
-                </div>
-                <div className="mt-1 flex justify-between text-[9.5px] text-faint">
-                  <span>慢 · 低价</span>
-                  <span>正常行情</span>
-                  <span>快 · 加价</span>
-                </div>
-              </div>
+              <div className="space-y-2">
+                {plans.map((p) => {
+                  const on = p.key === planKey
+                  return (
+                    <button
+                      key={p.key}
+                      onClick={() => setPlanKey(p.key)}
+                      aria-pressed={on}
+                      className={cn(
+                        'w-full rounded-2xl border px-3.5 py-3 text-left transition-all active:scale-[0.99]',
+                        on
+                          ? 'border-accent bg-accent-soft/60 shadow-card'
+                          : 'border-line bg-surface',
+                      )}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <span
+                          className={cn(
+                            'mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border',
+                            on ? 'border-accent bg-accent' : 'border-line bg-transparent',
+                          )}
+                        >
+                          {on && <Check size={10} className="text-white" strokeWidth={3} />}
+                        </span>
 
-              <div
-                className={cn(
-                  'mt-3 rounded-xl px-3 py-2.5',
-                  acc.tone === 'warn' && 'bg-warn/[0.08]',
-                  acc.tone === 'accent' && 'bg-accent-soft',
-                  acc.tone === 'mint' && 'bg-mint-soft',
-                )}
-              >
-                <div
-                  className={cn(
-                    'text-[11.5px] font-medium',
-                    acc.tone === 'warn' && 'text-warn',
-                    acc.tone === 'accent' && 'text-accent',
-                    acc.tone === 'mint' && 'text-mint',
-                  )}
-                >
-                  {acc.label}
-                </div>
-                <div className="mt-0.5 text-[10px] leading-relaxed text-muted">{acc.hint}</div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[12.5px] font-medium">{p.label}</span>
+                            {p.recommended && <Badge tone="accent">推荐</Badge>}
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-muted">{p.tagline}</div>
+                          <div className="mt-1.5 flex flex-wrap gap-x-1.5 gap-y-1">
+                            {p.includes.map((x) => (
+                              <span
+                                key={x}
+                                className={cn(
+                                  'rounded-md px-1.5 py-0.5 text-[9.5px]',
+                                  on ? 'bg-white/70 text-accent' : 'bg-paper text-muted',
+                                )}
+                              >
+                                {x}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 text-right">
+                          <div
+                            className={cn(
+                              'tabular text-[17px] font-semibold leading-none',
+                              on ? 'text-accent' : 'text-ink',
+                            )}
+                          >
+                            {money(p.price)}
+                          </div>
+                          <div className="mt-1 text-[9.5px] text-faint">{p.eta}</div>
+                        </div>
+                      </div>
+                    </button>
+                  )
+                })}
               </div>
-            </Card>
+            </div>
 
             {/* ---- 明细 ---- */}
             <Card className="mt-3">
               <div className="text-[12px] font-medium">费用明细</div>
               <div className="mt-2.5 space-y-2">
                 <Row
-                  label={`${CARE_SERVICE_META[service].label} · ${WASH_METHOD_META[method].label}`}
+                  label={`${CARE_SERVICE_META[service].label} · ${plan.label}`}
                   value={money(Math.max(0, activePrice - PICKUP_FEE))}
                 />
                 <Row label="上门取送 + 分拣消毒" value={money(PICKUP_FEE)} />
@@ -731,12 +728,12 @@ export default function Care() {
             </Button>
             {step === 2 ? (
               <Button size="lg" className="flex-1" onClick={() => go(3)}>
-                确认无误，去估价
+                确认无误，选方案
                 <ArrowRight size={16} />
               </Button>
             ) : (
               <Button size="lg" className="flex-1" disabled={!est || estimating} onClick={placeOrder}>
-                确认下单 · {money(activePrice)}
+                {plan?.label ?? '确认下单'} · {money(activePrice)}
               </Button>
             )}
           </div>

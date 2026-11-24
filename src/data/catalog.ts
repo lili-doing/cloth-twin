@@ -22,6 +22,13 @@ export interface Product {
   tag: string
   /** 品牌官方卖点，一手商品没有卖家自己写的 headline */
   blurb: string
+  /**
+   * 商品实拍图（白底平铺）。
+   *
+   * 目录里没有照片时只能画矢量轮廓，那只是几个色块拼出的形状，
+   * 放在商城首屏一眼就能看出是占位图。12 件都有对应的一张。
+   */
+  photo: string
 }
 
 const base: GarmentSpec = {
@@ -48,16 +55,17 @@ export const CATALOG: Product[] = [
     id: 'p1',
     name: '桑蚕丝圆领短袖',
     brand: 'Theory',
-    price: 790,
+    price: 459,
     spec: { ...base, category: 'tee', color: '#E8DFD2', material: 'silk', sleeve: 24, length: 62, ease: 6 },
     tag: '真丝',
     blurb: '19 姆米桑蚕丝，凉感不粘身',
+    photo: '/wardrobe/catalog/p1.png',
   },
   {
     id: 'p2',
     name: '水洗麻质宽松衬衫',
     brand: 'MUJI Labo',
-    price: 329,
+    price: 259,
     spec: {
       ...base,
       category: 'shirt',
@@ -69,12 +77,13 @@ export const CATALOG: Product[] = [
     },
     tag: '亚麻',
     blurb: '亚麻混纺，越洗越软',
+    photo: '/wardrobe/catalog/p2.png',
   },
   {
     id: 'p3',
     name: '复古插肩袖卫衣',
     brand: 'Carhartt WIP',
-    price: 559,
+    price: 429,
     spec: {
       ...base,
       category: 'hoodie',
@@ -87,12 +96,13 @@ export const CATALOG: Product[] = [
     },
     tag: '重磅',
     blurb: '400g 毛圈布，插肩袖不挑肩宽',
+    photo: '/wardrobe/catalog/p3.png',
   },
   {
     id: 'p4',
     name: '美利奴圆领打底衫',
     brand: 'Uniqlo',
-    price: 199,
+    price: 149,
     spec: {
       ...base,
       category: 'sweater',
@@ -106,12 +116,13 @@ export const CATALOG: Product[] = [
     },
     tag: '打底',
     blurb: '17.5 微米美利奴，贴身不扎',
+    photo: '/wardrobe/catalog/p4.png',
   },
   {
     id: 'p5',
     name: '亨利领长袖 T',
     brand: 'Everlane',
-    price: 399,
+    price: 249,
     spec: {
       ...base,
       category: 'tee',
@@ -123,6 +134,7 @@ export const CATALOG: Product[] = [
     },
     tag: '基础款',
     blurb: '有机棉，领口三颗扣',
+    photo: '/wardrobe/catalog/p5.png',
   },
 
   /* ---------------- 下装 ---------------- */
@@ -130,7 +142,7 @@ export const CATALOG: Product[] = [
     id: 'p6',
     name: '高腰锥形休闲裤',
     brand: 'COS',
-    price: 690,
+    price: 359,
     spec: {
       ...base,
       category: 'pants',
@@ -143,12 +155,13 @@ export const CATALOG: Product[] = [
     },
     tag: '通勤',
     blurb: '九分锥形，裤线压得挺',
+    photo: '/wardrobe/catalog/p6.png',
   },
   {
     id: 'p7',
     name: '卡其斜纹工装长裤',
     brand: 'Dickies',
-    price: 599,
+    price: 329,
     spec: {
       ...base,
       category: 'pants',
@@ -160,12 +173,13 @@ export const CATALOG: Product[] = [
     },
     tag: '耐穿',
     blurb: '874 版型，厚实斜纹布',
+    photo: '/wardrobe/catalog/p7.png',
   },
   {
     id: 'p8',
     name: '短款百褶网球裙',
     brand: 'Nike',
-    price: 459,
+    price: 299,
     spec: {
       ...base,
       category: 'skirt',
@@ -179,6 +193,7 @@ export const CATALOG: Product[] = [
     },
     tag: '运动',
     blurb: '内衬安全裤，速干面料',
+    photo: '/wardrobe/catalog/p8.png',
   },
 
   /* ---------------- 连衣裙 ---------------- */
@@ -186,7 +201,7 @@ export const CATALOG: Product[] = [
     id: 'p9',
     name: '醋酸缎面吊带裙',
     brand: '& Other Stories',
-    price: 590,
+    price: 349,
     spec: {
       ...base,
       category: 'dress',
@@ -199,12 +214,13 @@ export const CATALOG: Product[] = [
     },
     tag: '约会',
     blurb: '醋酸缎面，垂坠有光泽',
+    photo: '/wardrobe/catalog/p9.png',
   },
   {
     id: 'p10',
     name: '泡泡纱收腰连衣裙',
     brand: 'ZARA',
-    price: 399,
+    price: 259,
     spec: {
       ...base,
       category: 'dress',
@@ -217,6 +233,7 @@ export const CATALOG: Product[] = [
     },
     tag: '夏日',
     blurb: '泡泡纱肌理，自带蓬度不闷',
+    photo: '/wardrobe/catalog/p10.png',
   },
 
   /* ---------------- 外套 ---------------- */
@@ -224,7 +241,7 @@ export const CATALOG: Product[] = [
     id: 'p11',
     name: '短款羊羔绒夹克',
     brand: 'UGG',
-    price: 1290,
+    price: 599,
     spec: {
       ...base,
       category: 'coat',
@@ -238,12 +255,13 @@ export const CATALOG: Product[] = [
     },
     tag: '保暖',
     blurb: '羊羔绒内里，短款显腿长',
+    photo: '/wardrobe/catalog/p11.png',
   },
   {
     id: 'p12',
     name: '落肩牛仔夹克',
     brand: 'Levi’s',
-    price: 699,
+    price: 459,
     spec: {
       ...base,
       category: 'coat',
@@ -258,5 +276,6 @@ export const CATALOG: Product[] = [
     },
     tag: '经典',
     blurb: 'Type III 版型，硬挺有型',
+    photo: '/wardrobe/catalog/p12.png',
   },
 ]

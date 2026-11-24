@@ -144,6 +144,7 @@ function resolveShowcase(
       price: product.price,
       size: 'M',
       blurb: product.blurb,
+      photo: product.photo,
       cover: 'flat',
       views: DEFAULT_VIEWS,
     }
@@ -364,7 +365,15 @@ export default function Listing() {
 
           {active === 'flat' && (
             <div className="flex h-full items-center justify-center">
-              <GarmentFlat spec={item.spec} size={210} />
+              {item.photo ? (
+                <img
+                  src={item.photo}
+                  alt={item.name}
+                  className="h-full w-full object-contain"
+                />
+              ) : (
+                <GarmentFlat spec={item.spec} size={210} />
+              )}
             </div>
           )}
 

@@ -45,6 +45,8 @@ interface NewItem {
   tag: string
   blurb: string
   mine: boolean
+  /** 商品图。目录货是白底平铺图，自己的转让用建档时拍的那张 */
+  photo?: string
 }
 
 function countByBoard(items: { spec: GarmentSpec }[]) {
@@ -125,6 +127,7 @@ export default function Shop() {
         tag: '全新转让',
         blurb: g.display?.headline ?? '未拆封 · 个人转让',
         mine: true,
+        photo: g.photos[0],
       }))
 
     /*
@@ -144,6 +147,7 @@ export default function Shop() {
       tag: p.tag,
       blurb: p.blurb,
       mine: false,
+      photo: p.photo,
     })).sort(
       (a, b) => Number(owned.has(b.spec.category)) - Number(owned.has(a.spec.category)),
     )
@@ -351,16 +355,25 @@ export default function Shop() {
           variant="strip"
           className="min-w-0 flex-1"
         />
+        {/*
+         * 心愿单只放图标不放文字。
+         *
+         * 品类有四个、每个都带图标和件数，这一行本来就满；加上「心愿单」
+         * 三个字之后，最后一个品类会被挤出可视区，只剩「外」一个字。
+         * 收成心形图标后让出的宽度，刚好够四个品类完整显示。
+         * 文字说明留在筛选面板里（那里写着「只看心愿单」）。
+         */}
         <button
           onClick={() => setFavOnly(!favOnly)}
           aria-pressed={favOnly}
+          aria-label="只看心愿单"
+          title="只看心愿单"
           className={cn(
-            'flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 transition-all active:scale-[0.97]',
+            'flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1.5 transition-all active:scale-[0.97]',
             favOnly ? 'border-danger bg-danger/10 text-danger' : 'border-line bg-surface text-ink',
           )}
         >
-          <Heart size={12} className={favOnly ? 'fill-danger' : 'text-faint'} />
-          <span className="text-[12px] font-medium leading-none">心愿单</span>
+          <Heart size={13} className={favOnly ? 'fill-danger' : 'text-faint'} />
           {shopFavorites.length > 0 && (
             <span
               className={cn(
@@ -608,16 +621,26 @@ function NewCard({ item }: { item: NewItem }) {
   return (
     <Card padded={false} className="overflow-hidden">
       <Link to={`/listing/${item.id}`} className="block">
-        <div className="relative flex h-[132px] items-center justify-center bg-studio">
+        <div className="relative flex h-[132px] items-center justify-center overflow-hidden bg-studio">
           {/*
-           * 白色单品放在浅紫底上几乎看不见（第一件就是白 T），
-           * 所以给平铺图加一层很淡的投影，让它从背景上"浮"起来。
+           * 有商品图就用图。白底平铺图本身留了充足白边，
+           * object-cover 裁掉的是白边，不会切到衣服主体。
+           * 没有图才回退到矢量轮廓——那种只能算占位，不能算商品图。
            */}
-          <GarmentFlat
-            spec={item.spec}
-            size={92}
-            className="drop-shadow-[0_2px_7px_rgba(23,21,31,0.13)]"
-          />
+          {item.photo ? (
+            <img
+              src={item.photo}
+              alt={item.name}
+              loading="lazy"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <GarmentFlat
+              spec={item.spec}
+              size={92}
+              className="drop-shadow-[0_2px_7px_rgba(23,21,31,0.13)]"
+            />
+          )}
           {item.tag && (
             <span className="absolute left-2 top-2 rounded-full bg-white/85 px-2 py-0.5 text-[9px] font-medium text-ink backdrop-blur">
               {item.tag}

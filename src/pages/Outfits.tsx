@@ -49,7 +49,7 @@ export default function Outfits() {
         <div>
           <h2 className="text-[15px] font-medium tracking-tight">推荐组合</h2>
           <p className="mt-1 text-[12.5px] text-muted">
-            由 {ai.label} 计算，评分依据色相关系、图案密度与成色，每条都给出可核对的理由
+            由 {ai.label} 计算，评分依据色相关系、图案密度、成色与上身还原度。第一条是基础款兜底，其余按综合分排序
           </p>
         </div>
         <Badge tone="accent">
@@ -71,13 +71,23 @@ export default function Outfits() {
         <div className="grid gap-4">
           {items.map((s, idx) => {
             const gs = s.garmentIds.map((id) => garments.find((g) => g.id === id)).filter(Boolean)
-            const top = Math.round(s.score)
+            /*
+             * 评分里带了「写实网格加权」，两件都是真模型时会 +24，
+             * 原始加权分本身就能到 90 左右，加起来会超过 100。
+             * 界面上「综合分」是一百分制，超出去会显得像个 bug，这里夹住。
+             */
+            const top = Math.min(100, Math.round(s.score))
             return (
               <Card key={idx} className="fade-up flex flex-col" padded={false}>
                 <div className="flex items-center gap-1 rounded-t-2xl bg-studio/60 px-4 py-4">
                   {gs.map((g) => (
                     <div key={g!.id} className="flex-1 text-center">
-                      <GarmentFlat spec={g!.spec} size={96} className="mx-auto" />
+                      {/*
+                       * 用衣物自己的实拍封面，而不是矢量轮廓。
+                       * 矢量图只是按品类画个形状，白 T 和任何一件白 T 都长一样，
+                       * 用户会觉得「这根本不是我那件衣服」。
+                       */}
+                      <GarmentFlat spec={g!.spec} photo={g!.photos[0]} size={96} className="mx-auto" />
                       <div className="mt-1 truncate text-[10.5px] text-muted">{g!.name}</div>
                     </div>
                   ))}
@@ -87,20 +97,28 @@ export default function Outfits() {
                 <div className="flex flex-1 flex-col p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <div className="text-[13px] font-medium">组合 {idx + 1}</div>
+                      <div className="text-[13px] font-medium">
+                        {s.kind === 'basics' ? '最稳的一套' : `组合 ${idx + 1}`}
+                      </div>
                       <div className="mt-0.5 text-[11px] text-faint">{s.occasion}</div>
                     </div>
-                    <div className="text-right">
-                      <div
-                        className={cn(
-                          'tabular text-[22px] font-medium leading-none',
-                          top >= 85 ? 'text-accent' : top >= 70 ? 'text-ink' : 'text-warn',
-                        )}
-                      >
-                        {top}
+                    {s.kind === 'basics' ? (
+                      <div className="shrink-0 rounded-full bg-accent/10 px-2.5 py-1 text-[10.5px] font-medium text-accent">
+                        基础款兜底
                       </div>
-                      <div className="text-[10px] text-faint">综合分</div>
-                    </div>
+                    ) : (
+                      <div className="text-right">
+                        <div
+                          className={cn(
+                            'tabular text-[22px] font-medium leading-none',
+                            top >= 85 ? 'text-accent' : top >= 70 ? 'text-ink' : 'text-warn',
+                          )}
+                        >
+                          {top}
+                        </div>
+                        <div className="text-[10px] text-faint">综合分</div>
+                      </div>
+                    )}
                   </div>
 
                   <ul className="mt-3 space-y-1.5">

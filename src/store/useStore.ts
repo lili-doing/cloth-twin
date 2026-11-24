@@ -575,7 +575,7 @@ export const useStore = create<AppState>()(
     }),
     {
       name: 'clothtwin-v1',
-      version: 8,
+      version: 10,
       storage: createJSONStorage(() => idbStorage),
       // v2：新增连衣裙/外套品类，把对应种子衣物合并进已有档案（按 id 查重）
       // v3：引入分层渲染，基础贴身服饰成为可穿脱的衣橱条目，老档案补上
@@ -661,6 +661,32 @@ export const useStore = create<AppState>()(
                 return { ...g, listedAt: new Date(Date.now() - 45 * 86400_000).toISOString() }
               }
               return g
+            }),
+          }
+        }
+        if (version < 10) {
+          /*
+           * v9/v10：白 T 的档案参数写错了。
+           *
+           * 它的封面照是一件合身的标准款圆领 T（胸围 96 上下、下摆落在裤腰上沿），
+           * 但 spec 写的是胸围 106 / 衣长 68，等于一件宽松长版，3D 上身像罩衫，
+           * 和照片根本不是一件衣服。v9 先收到 60，实测下摆还压着裤腰，v10 定在 52。
+           * 两个版本合并成一个分支，没跟上 v9 的浏览器也能一次补齐。
+           *
+           * 同时把种子衣物的标价整体下调到学生区间：原来 34 件资产 ¥22,708，
+           * 平均一件 668，一进衣橱就像在看奢牌。价格只在种子里改是没用的——
+           * 老用户的 IndexedDB 里存着旧价，所以按 id 同步一遍。
+           * 不在种子里的衣物（用户自己买的、集市淘的）保持原价不动。
+           */
+          const seedMap = new Map(seedGarments().map((g) => [g.id, g]))
+          next = {
+            ...next,
+            garments: (next.garments ?? []).map((g) => {
+              const s = seedMap.get(g.id)
+              if (!s) return g
+              return g.id === 'g_tee_white'
+                ? { ...g, price: s.price, spec: s.spec }
+                : { ...g, price: s.price }
             }),
           }
         }

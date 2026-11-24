@@ -32,12 +32,24 @@ const SILHOUETTE: Record<string, string> = {
 
 export function GarmentFlat({
   spec,
+  photo,
   className,
   size = 120,
+  fit = 'contain',
 }: {
   spec: GarmentSpec
+  /**
+   * 实拍图。传了就显示照片，没传回退到矢量轮廓。
+   *
+   * 矢量轮廓是给「没有照片」的场景兜底的（比如用户刚建档还没上传），
+   * 但它只是几个几何色块，放在商品卡里一眼就能看出是占位图。
+   * 有实拍图就用实拍图，这是买家判断成色和版型的唯一依据。
+   */
+  photo?: string | null
   className?: string
   size?: number
+  /** contain 保留完整轮廓；cover 裁切填满（商品卡图片区用这个） */
+  fit?: 'contain' | 'cover'
 }) {
   const raw = useId()
   const pid = `p${raw.replace(/[:]/g, '')}`
@@ -45,6 +57,24 @@ export function GarmentFlat({
   const dark = shade(base, 0.78)
   const light = shade(base, 1.14)
   const d = SILHOUETTE[spec.category] ?? SILHOUETTE.tee
+
+  const h = Math.round((size * 140) / 120)
+
+  if (photo) {
+    return (
+      <img
+        src={photo}
+        alt=""
+        draggable={false}
+        className={cn(
+          'select-none',
+          fit === 'cover' ? 'object-cover' : 'object-contain',
+          className,
+        )}
+        style={{ width: size, height: h }}
+      />
+    )
+  }
 
   return (
     <svg

@@ -7,6 +7,7 @@ import { PageHeader } from '../components/Shell'
 import { Badge, Button, Empty, inputCls } from '../components/ui'
 import { layerOf, type Garment, type GarmentLayer } from '../types'
 import { cn, daysAgo, isSameDay, money } from '../lib/utils'
+import { byRenderThenNewest } from '../lib/render'
 
 type Tab = 'clothes' | 'care'
 type Filter = 'all' | GarmentLayer
@@ -45,7 +46,7 @@ export default function Wardrobe() {
         const key = `${g.name}${g.brand}${g.tagCode}`.toLowerCase()
         return key.includes(q.trim().toLowerCase())
       })
-      .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
+      .sort(byRenderThenNewest)
   }, [garments, filter, q])
 
   /* 洗护里健康分低的排前面——排序不是筛选，每一件都能点 */
