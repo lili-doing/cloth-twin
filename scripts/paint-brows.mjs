@@ -22,12 +22,12 @@ const BROWS = [
 // 半厚度随 t 变化：t=0 眉尾(细) → t≈0.45 眉峰(最粗) → t=1 眉头(略细)
 const halfThickness = (t) => {
   const keys = [
-    [0.0, 0.38],
-    [0.1, 1.2],
-    [0.28, 1.8],
-    [0.5, 2.0],
-    [0.75, 1.75],
-    [1.0, 1.45],
+    [0.0, 0.3],
+    [0.1, 0.95],
+    [0.28, 1.45],
+    [0.5, 1.62],
+    [0.75, 1.42],
+    [1.0, 1.18],
   ]
   for (let i = 0; i < keys.length - 1; i++) {
     const [t0, v0] = keys[i]
@@ -40,7 +40,7 @@ const halfThickness = (t) => {
   return keys[keys.length - 1][1]
 }
 
-const BROW_COLOR = [50, 39, 32] // 深棕黑，比纯黑自然
+const BROW_COLOR = [82, 68, 58] // 深棕黑，比纯黑自然
 const SOFT = 1.5 // 边缘柔化宽度（px）
 
 function bez(p0, c1, c2, p3, t) {
@@ -113,6 +113,32 @@ for (const brow of BROWS) {
       buf[i] = Math.round(buf[i] + (BROW_COLOR[0] - buf[i]) * a)
       buf[i + 1] = Math.round(buf[i + 1] + (BROW_COLOR[1] - buf[i + 1]) * a)
       buf[i + 2] = Math.round(buf[i + 2] + (BROW_COLOR[2] - buf[i + 2]) * a)
+    }
+  }
+}
+
+// 清理：资产自带的淡橄榄色眉带在眉毛上方留下一层绿色晕影。
+// 判据：r-g 很小（偏黄绿）+ 亮度高（不是我们画的深色眉）+ 蓝通道偏低。
+// 处理：按 alpha 拉回肤色，避免出现一条绿灰色的横带。
+const SKIN = [232, 197, 169]
+for (const brow of BROWS) {
+  const bx0 = Math.min(brow.p0[0], brow.p3[0]) - 3
+  const bx1 = Math.max(brow.p0[0], brow.p3[0]) + 3
+  const by0 = Math.min(brow.p0[1], brow.c1[1], brow.c2[1], brow.p3[1]) - 2
+  const by1 = Math.max(brow.p0[1], brow.c1[1], brow.c2[1], brow.p3[1]) + 7
+  for (let y = Math.floor(by0); y <= Math.ceil(by1); y++) {
+    for (let x = Math.floor(bx0); x <= Math.ceil(bx1); x++) {
+      if (x < 0 || y < 0 || x >= W || y >= H) continue
+      const i = (y * W + x) * 3
+      const r = buf[i], g = buf[i + 1], b = buf[i + 2]
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b
+      if (lum < 165) continue // 保护画好的深色眉
+      const rg = r - g
+      if (rg > 16 || b > 196) continue // 正常肤色不动
+      const a = 0.9
+      buf[i] = Math.round(r + (SKIN[0] - r) * a)
+      buf[i + 1] = Math.round(g + (SKIN[1] - g) * a)
+      buf[i + 2] = Math.round(b + (SKIN[2] - b) * a)
     }
   }
 }
