@@ -264,20 +264,20 @@ export class TwinViewer {
   }
 
   /**
-   * 眼球贴图换成「白色瞳仁 + 黑色瞳孔」版（黑眉已画在 body-skin 贴图上）。
-   * 资产自带眼睛是灰绿色虹膜，用户明确要白瞳仁、黑瞳孔。眼睛是独立 eyes 子网格，
-   * 只换它的 map，不动皮肤贴图与骨架。flipY=false 与 GLB 内嵌纹理保持一致，
-   * 否则虹膜会上下颠倒。
+   * 眼球贴图换成「白色眼白 + 深棕虹膜 + 黑色瞳孔」版（眉毛已画在 body-skin 贴图上）。
+   * 资产自带眼睛是灰绿色虹膜，用户要求白眼球、深棕虹膜、黑瞳孔。眼睛是独立
+   * eyes 子网格，只换它的 map，不动皮肤贴图与骨架。flipY=false 与 GLB 内嵌
+   * 纹理保持一致，否则虹膜会上下颠倒。
    *
-   * 贴图由 tmp/paint_eye_white.mjs 生成：虹膜半径 50px、瞳孔半径 18px，
-   * 圆心按渲染实测下移到 (256,242)——贴图 v 方向与 body 相反，圆心必须偏上，
+   * 贴图由 scripts/paint-eye.mjs 生成：虹膜半径 50px、瞳孔半径 18px，
+   * 圆心按渲染实测放在 (256,242)——眼睛贴图 v 方向与 body 相反，圆心必须偏上，
    * 瞳孔才会落在可见眼裂中央（cy=256 时瞳孔被上眼睑切掉）。
    */
   private applyEyeTexture() {
     const eyes = this.body?.children.find((c) => c.name === 'eyes') as THREE.Mesh | undefined
     if (!eyes) return
     const base = import.meta.env.BASE_URL || '/'
-    new THREE.TextureLoader().load(`${base}models/eye-white.png`, (tex) => {
+    new THREE.TextureLoader().load(`${base}models/eye-iris.png`, (tex) => {
       if (!eyes.parent) return
       tex.colorSpace = THREE.SRGBColorSpace
       tex.flipY = false

@@ -96,29 +96,34 @@
 - 全脱光只显示内衣，**不能露裸身**。内衣是从已蒙皮人体顶点派生的壳（`underwear.ts`）。
 - 基础服饰是衣橱普通衣物（`base-top` / `base-bottom`），围度跟着体型重算。
 
-### 2.4 面部贴图（黑眉 / 白瞳仁黑瞳孔，2026-11-25 定稿）
+### 2.4 面部贴图（有形状的眉 / 白眼球深棕虹膜，2026-11-25 定稿）
 
 - 眉毛画在皮肤贴图 `public/models/body-skin.jpg`（`avatar.ts` 硬编码加载）；
   瞳孔在**独立 eyes 网格**的贴图上（`avatar.ts` 不覆盖 eyes 贴图）。
 - **关键坑：`body-skin.jpg` 是「预翻转」贴图**（配合 three.js `flipY = false`），
   图像上下与 3D 相反。3D 上眉毛要在眼睛上方 → 贴图上必须在眼睛**下方**
-  （实测贴图眼睛 y≈687，眉毛区 y≈696–702）。画反了 3D 上眉毛会跑到眼睛下方。
-- **眉形不要重画**：用户要的是「把原来的浅色眉毛改成黑色，形状不变」。
-  资产自带眉毛是**淡白/淡绿的低彩度横带**，正确做法是**颜色键压暗**：
-  `scripts/paint-brows-darken.mjs` 用「色相 30–50 + 彩度 ≤66 + 亮度 ≥172」建软掩膜，
-  3×3 盒式模糊平滑后按 alpha 把原像素压向深棕黑（`GAIN≈1.1`）。
-  这样眉形、粗细、边缘柔化全部沿用原贴图，不会像画上去的贴纸。
-  包围盒实测：左眉 x750–782 / 右眉 x794–826、y694–703（x826+ 是拖尾要切掉）。
-- 眼球贴图 `public/models/eye-white.png` 由 `scripts/paint-eye-white.mjs` 程序化生成：
-  虹膜半径 50px、瞳孔半径 18px、外加淡灰角膜缘环（否则白虹膜和眼白糊成一片、
-  只剩一个小黑点像空洞）。`viewer.ts::applyEyeTexture()` 在 `useRealBody` 里替换
-  eyes 子网格的 `map`（必须 `flipY = false` 与 GLB 内嵌一致）。
+  （实测贴图眼睛 y≈687，眉毛区 y≈694–701）。画反了 3D 上眉毛会跑到眼睛下方。
+- **眉形用 `scripts/paint-brows.mjs` 画**（沿三次贝塞尔中心线 + 变厚度 + 软边）：
+  - 每条眉从「外侧眉尾」到「内侧眉头」，半厚度按 `0.38 → 2.0（眉峰）→ 1.45（眉头）`
+    变化，边缘用 `SOFT=1.5px` 线性过渡，再叠一点高频细纹当毛发质感。
+  - 实测包围盒：左眉 x750–783、右眉 x795–828，y 约 694.6–701（贴图坐标）。
+    **眉长要跟眼宽相称**——画到 41px（眼宽约 22px）会明显过长，缩到 33px 才自然。
+  - 加粗到半厚 3.1 会变成「香蕉/蜡笔块」；1.9 左右最像真眉。
+  - `scripts/paint-brows-darken.mjs` 是另一条路线（不重画、只把资产自带淡色眉
+    颜色键压暗），用户改主意要「有形状」后不再使用，留作备选。
+- 眼球贴图 `public/models/eye-iris.png` 由 `scripts/paint-eye.mjs` 程序化生成：
+  **白色眼白 + 深棕虹膜（中心 `112,70,44` → 边缘 `58,34,19`，带放射纹理）
+  + 黑色瞳孔（r=18）+ 深色角膜缘环**。`viewer.ts::applyEyeTexture()` 在
+  `useRealBody` 里替换 eyes 子网格的 `map`（必须 `flipY = false` 与 GLB 内嵌一致）。
 - **眼睛贴图的 v 方向与 body 相反**：瞳孔圆心必须放在 (256, **242**) 而不是 256。
   放 256 时瞳孔被上眼睑切掉、看着像在往上瞟；cy 调大反而更往上跑（方向是反的）。
   改完必须用 `tmp/render_face_full.mjs back` 渲染验证——它会同时画 body + eyes。
 - 离线验证工具：`tmp/render_face_full.mjs`（body 用皮肤贴图、eyes 用眼球贴图、
   hair 纯色），模型是 **Z-up**（高度轴 = z），脸朝 ±y。
   原始贴图备份 `body-skin.orig.jpg`，原始眼球贴图 `tmp/shots/eye_orig.rgb`。
+- 贴图生成链路（都在 `scripts/`，可复现）：
+  `ffmpeg 解码 body-skin.orig.jpg → raw rgb` → `paint-brows.mjs` →
+  `ffmpeg 编码回 jpg`；眼球直接 `paint-eye.mjs → raw → png`。
 
 ### 2.5 形变实验隔离
 
