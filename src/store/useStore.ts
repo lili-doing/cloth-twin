@@ -575,7 +575,7 @@ export const useStore = create<AppState>()(
     }),
     {
       name: 'clothtwin-v1',
-      version: 11,
+      version: 12,
       storage: createJSONStorage(() => idbStorage),
       // v2：新增连衣裙/外套品类，把对应种子衣物合并进已有档案（按 id 查重）
       // v3：引入分层渲染，基础贴身服饰成为可穿脱的衣橱条目，老档案补上
@@ -690,17 +690,37 @@ export const useStore = create<AppState>()(
             }),
           }
         }
-        if (version < 11) {
-          // v11：茶歇裙（碎花连衣裙）补 fittedWaist 标记。老存档建档时还没有这个
-          // 字段，导致 buildDress 走 waistband 分支生成同色布腰带（"白色一圈"），
-          // 看不到棕色皮带、也没有收腰。只补碎花连衣裙，不动用户其他衣物。
-          next = {
-            ...next,
-            garments: (next.garments ?? []).map((g) => {
-              const s = g.spec
-              if (s?.category !== 'dress' || s.pattern !== 'floral' || s.details?.fittedWaist) return g
-              return { ...g, spec: { ...s, details: { ...s.details, fittedWaist: true } } }
-            }),
+        if (version < 12) {
+          // v11/v12：茶歇裙（g_dress_floral）的设计字段以种子为准。
+          //
+          // 这条裙子的存档是「加碎花、V 领、修身腰之前」建的，spec 里根本没有
+          // pattern / collar / details，3D 里就渲染成一条素色圆领裙 —— 碎花、
+          // 尖 V、棕色皮腰带全都看不到。注意 v11 曾用 `s.pattern === 'floral'`
+          // 做判据，而老存档恰恰缺 pattern，等于永远不触发，必须按 id 判断。
+          //
+          // 只合并「设计」字段（底色 / 图案 / 领型 / 细节），尺码与穿着记录
+          // （chest / waist / length / wearCount / careLog…）保留用户现状。
+          const seedDress = seedGarments().find((g) => g.id === 'g_dress_floral')
+          if (seedDress) {
+            const d = seedDress.spec
+            next = {
+              ...next,
+              garments: (next.garments ?? []).map((g) =>
+                g.id === 'g_dress_floral'
+                  ? {
+                      ...g,
+                      spec: {
+                        ...g.spec,
+                        color: d.color,
+                        pattern: d.pattern,
+                        patternScale: d.patternScale,
+                        collar: d.collar,
+                        details: { ...g.spec.details, ...d.details },
+                      },
+                    }
+                  : g,
+              ),
+            }
           }
         }
         return next
