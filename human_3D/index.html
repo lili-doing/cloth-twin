@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClothTwin · 角色资产测试场</title>
+<style>
+  :root{--bg:#0e1116;--panel:#171c24;--panel2:#1f2530;--line:#2b323d;--txt:#e8edf4;--muted:#98a2b3;--accent:#5b9dff}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;height:100vh;overflow:hidden}
+  #app{display:flex;height:100vh}
+  #side{width:340px;flex:0 0 340px;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column}
+  #head{padding:18px 18px 14px;border-bottom:1px solid var(--line)}
+  #head h1{margin:0;font-size:16px;font-weight:600}
+  #head p{margin:6px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
+  #verdict{margin-top:10px;padding:9px 11px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;font-size:12px;color:var(--muted);line-height:1.6}
+  #list{overflow-y:auto;flex:1;padding:10px}
+  .card{padding:11px 12px;margin-bottom:8px;background:var(--panel2);border:1px solid var(--line);border-radius:9px;cursor:pointer;transition:.15s}
+  .card:hover{border-color:var(--accent)}
+  .card.active{border-color:var(--accent);background:#1b2735}
+  .card .t{font-size:13px;font-weight:600;display:flex;justify-content:space-between;gap:8px;align-items:center}
+  .card .sub{font-size:11px;color:var(--muted);margin-top:4px}
+  .stars{font-size:11px;color:#ffc45b;white-space:nowrap}
+  .tag{display:inline-block;font-size:10px;color:var(--muted);border:1px solid var(--line);border-radius:5px;padding:1px 5px;margin:5px 4px 0 0}
+  #main{flex:1;position:relative;min-width:0}
+  canvas{display:block}
+  #hud{position:absolute;left:0;right:0;bottom:0;padding:12px 18px;background:linear-gradient(transparent,rgba(14,17,22,.92));pointer-events:none}
+  #hud .name{font-size:15px;font-weight:600}
+  #hud .meta{font-size:11px;color:var(--muted);margin-top:4px}
+  #tools{position:absolute;right:14px;top:14px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:420px}
+  .btn{font-size:11px;color:var(--txt);background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:6px 10px;cursor:pointer}
+  .btn:hover{border-color:var(--accent)}
+  .btn.on{background:var(--accent);border-color:var(--accent);color:#08101c;font-weight:600}
+  #loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px;pointer-events:none}
+  #err{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:40px;color:#ff9b9b;font-size:13px;line-height:1.8}
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/three.module.js",
+    "three/addons/": "./vendor/three/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <div id="head">
+      <h1>角色资产测试场</h1>
+      <p>独立于 ClothTwin · 11 个不同体系角色 · 同光照同机位对比。左键拖拽旋转，滚轮缩放，右键平移。</p>
+      <div id="verdict">写实度星级为快速主观标注：<b>5</b>=照片级扫描，<b>1</b>=卡通。真正好坏以你眼睛判断为准。</div>
+    </div>
+    <div id="list"></div>
+  </aside>
+  <main id="main">
+    <div id="tools">
+      <button class="btn on" data-act="light">灯光：影棚</button>
+      <button class="btn" data-act="rotate">自动旋转</button>
+      <button class="btn" data-act="wireframe">线框</button>
+      <button class="btn" data-act="reset">复位视角</button>
+    </div>
+    <div id="hud"><div class="name">加载中…</div><div class="meta"></div></div>
+    <div id="loading">正在加载角色资产…</div>
+    <div id="err"></div>
+  </main>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const main = document.getElementById('main');
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(main.clientWidth, main.clientHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+main.insertBefore(renderer.domElement, main.firstChild);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0e1116);
+const camera = new THREE.PerspectiveCamera(38, main.clientWidth/main.clientHeight, 0.01, 1000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.07;
+
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(8,64),
+  new THREE.MeshStandardMaterial({color:0x1a1f27,roughness:0.95,metalness:0})
+);
+ground.rotation.x = -Math.PI/2; ground.position.y = 0; ground.receiveShadow = true;
+scene.add(ground);
+const grid = new THREE.GridHelper(16,32,0x2b323d,0x242a33);
+grid.position.y = 0.001; scene.add(grid);
+
+const key = new THREE.DirectionalLight(0xffffff, 3.2);
+key.position.set(3,6,5); key.castShadow = true;
+key.shadow.mapSize.set(1024,1024); key.shadow.camera.near=0.1; key.shadow.camera.far=30;
+key.shadow.camera.left=-4; key.shadow.camera.right=4; key.shadow.camera.top=4; key.shadow.camera.bottom=-4;
+scene.add(key);
+const fill = new THREE.DirectionalLight(0x9dc4ff, 1.2); fill.position.set(-4,3,-2); scene.add(fill);
+const rim = new THREE.DirectionalLight(0xffd9b0, 1.6); rim.position.set(0,4,-6); scene.add(rim);
+const hemi = new THREE.HemisphereLight(0xffffff, 0x30343d, 0.9); scene.add(hemi);
+
+const loader = new GLTFLoader();
+let current = null, autoRotate = false, lightMode = 0;
+
+function setLights(mode){
+  if(mode===0){ key.intensity=3.2; fill.intensity=1.2; rim.intensity=1.6; hemi.intensity=0.9; key.color.set(0xffffff); }
+  else if(mode===1){ key.intensity=2.2; fill.intensity=2.2; rim.intensity=0.6; hemi.intensity=1.6; key.color.set(0xfff2e0); }
+  else { key.intensity=4.0; fill.intensity=0.3; rim.intensity=2.4; hemi.intensity=0.2; key.color.set(0xffffff); }
+}
+
+function dispose(obj){
+  obj.traverse(o=>{
+    if(o.geometry) o.geometry.dispose();
+    if(o.material){ const ms=Array.isArray(o.material)?o.material:[o.material]; ms.forEach(m=>{ for(const k in m){ if(m[k]&&m[k].isTexture) m[k].dispose(); } m.dispose(); }); }
+  });
+}
+
+function frameObject(obj){
+  const box = new THREE.Box3().setFromObject(obj);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const maxDim = Math.max(size.x,size.y,size.z) || 1;
+  obj.position.y -= box.min.y;
+  const dist = maxDim / (2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))) * 1.5;
+  camera.position.set(center.x, size.y*0.55, dist);
+  controls.target.set(center.x, size.y*0.5, center.z);
+  controls.update();
+  camera.near = dist/100; camera.far = dist*20; camera.updateProjectionMatrix();
+}
+
+async function load(ch){
+  document.getElementById('loading').style.display='flex';
+  document.getElementById('err').style.display='none';
+  try{
+    const gltf = await loader.loadAsync(ch.file);
+    if(current){ scene.remove(current); dispose(current); }
+    current = gltf.scene;
+    current.traverse(o=>{ if(o.isMesh){ o.castShadow=true; o.receiveShadow=true; } });
+    scene.add(current);
+    frameObject(current);
+    document.querySelector('#hud .name').textContent = ch.name;
+    document.querySelector('#hud .meta').textContent =
+      `${ch.origin}  |  ${ch.style}  |  写实度 ${'★'.repeat(ch.realism)}${'☆'.repeat(5-ch.realism)}  |  ${ch.license}`;
+  }catch(e){
+    document.getElementById('err').style.display='flex';
+    document.getElementById('err').innerHTML =
+      `加载失败：${e.message}<br>如果是 file:// 直接打开导致的 CORS 限制，请双击运行 <b>启动查看器.bat</b>（会用本地服务器打开）。`;
+    console.error(e);
+  }finally{
+    document.getElementById('loading').style.display='none';
+  }
+}
+
+let manifest;
+try{
+  const r = await fetch('./assets/manifest.json');
+  if(!r.ok) throw new Error('manifest HTTP '+r.status);
+  manifest = await r.json();
+}catch(e){
+  document.getElementById('err').style.display='flex';
+  document.getElementById('err').innerHTML =
+    `无法读取 manifest：${e.message}<br>请双击运行 <b>启动查看器.bat</b>，通过本地服务器打开（file:// 模式浏览器会阻止读取本地 JSON/GLB）。`;
+  throw e;
+}
+
+const list = document.getElementById('list');
+manifest.characters.forEach((ch,i)=>{
+  const el = document.createElement('div');
+  el.className='card'+(i===0?' active':'');
+  el.innerHTML = `<div class="t"><span>${ch.name}</span><span class="stars">${'★'.repeat(ch.realism)}${'☆'.repeat(5-ch.realism)}</span></div>
+    <div class="sub">${ch.route} · ${ch.style}</div>
+    <div>${ch.tags.map(t=>`<span class="tag">${t}</span>`).join('')}</div>
+    <div class="sub" style="margin-top:6px">${ch.highlight}</div>`;
+  el.onclick = ()=>{ document.querySelectorAll('.card').forEach(c=>c.classList.remove('active')); el.classList.add('active'); load(ch); };
+  list.appendChild(el);
+});
+load(manifest.characters[0]);
+
+document.querySelectorAll('.btn').forEach(b=>{
+  b.onclick = ()=>{
+    const a = b.dataset.act;
+    if(a==='light'){ lightMode=(lightMode+1)%3; setLights(lightMode); b.textContent='灯光：'+['影棚','柔和','硬光'][lightMode]; b.classList.toggle('on',lightMode===0); }
+    if(a==='rotate'){ autoRotate=!autoRotate; controls.autoRotate=autoRotate; controls.autoRotateSpeed=1.6; b.classList.toggle('on',autoRotate); }
+    if(a==='wireframe' && current){ current.traverse(o=>{ if(o.isMesh && o.material){ const ms=Array.isArray(o.material)?o.material:[o.material]; ms.forEach(m=>{ if('wireframe' in m) m.wireframe=!m.wireframe; }); } }); b.classList.toggle('on'); }
+    if(a==='reset' && current) frameObject(current);
+  };
+});
+
+addEventListener('resize',()=>{
+  camera.aspect=main.clientWidth/main.clientHeight; camera.updateProjectionMatrix();
+  renderer.setSize(main.clientWidth,main.clientHeight);
+});
+renderer.setAnimationLoop(()=>{ controls.update(); renderer.render(scene,camera); });
+</script>
+</body>
+</html>

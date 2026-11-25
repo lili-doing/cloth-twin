@@ -475,7 +475,7 @@ export function seedGarments(): Garment[] {
       brand: 'Simple Retro',
       sizeLabel: 'S',
       tagCode: 'CT-81F3-14',
-      spec: spec({ category: 'dress', color: '#F0EAE0', pattern: 'floral', patternScale: 0.7, material: 'polyester', length: 108, chest: 92, shoulder: 38, sleeve: 12, hem: 168, pleats: 8, ease: 6, collar: 'v' }),
+      spec: spec({ category: 'dress', color: '#EFE3D4', pattern: 'floral', patternScale: 0.7, material: 'polyester', length: 108, chest: 92, shoulder: 38, sleeve: 12, hem: 168, pleats: 8, ease: 6, collar: 'v', details: { fittedWaist: true } }),
       price: 179,
       purchasedAt: iso(80),
       createdAt: iso(70),

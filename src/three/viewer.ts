@@ -12,6 +12,7 @@ import { buildCap, disposeCap, measureHeadFit, wearCap, type HeadFit } from './a
 import { baseWearSpecs } from './basewear'
 import { BASE_FLUTTER, ClothSim, type PhysicsMode } from './cloth'
 import { proxyGlbUrl } from '../lib/glb'
+import { bindRiggedAiGarment, RIGGED_MODELS } from './riggedGarment'
 import type { BodyParams, GarmentSpec } from '../types'
 
 export type PoseName = 'a' | 't' | 'walk' | 'reach'
@@ -257,8 +258,36 @@ export class TwinViewer {
     this.body = mesh
     this.hairMesh = (mesh.children.find((c) => c.name === 'hair') as THREE.Mesh | undefined) ?? null
     this.model.add(mesh)
+    this.applyEyeTexture()
     // 写实人体的头比人台大一圈，换完之后帽子必须重新量、重新戴
     this.placeCap()
+  }
+
+  /**
+   * 眼球贴图换成「白色瞳仁 + 黑色瞳孔」版（黑眉已画在 body-skin 贴图上）。
+   * 资产自带眼睛是灰绿色虹膜，用户明确要白瞳仁、黑瞳孔。眼睛是独立 eyes 子网格，
+   * 只换它的 map，不动皮肤贴图与骨架。flipY=false 与 GLB 内嵌纹理保持一致，
+   * 否则虹膜会上下颠倒。
+   *
+   * 贴图由 tmp/paint_eye_white.mjs 生成：虹膜半径 50px、瞳孔半径 18px，
+   * 圆心按渲染实测下移到 (256,242)——贴图 v 方向与 body 相反，圆心必须偏上，
+   * 瞳孔才会落在可见眼裂中央（cy=256 时瞳孔被上眼睑切掉）。
+   */
+  private applyEyeTexture() {
+    const eyes = this.body?.children.find((c) => c.name === 'eyes') as THREE.Mesh | undefined
+    if (!eyes) return
+    const base = import.meta.env.BASE_URL || '/'
+    new THREE.TextureLoader().load(`${base}models/eye-white.png`, (tex) => {
+      if (!eyes.parent) return
+      tex.colorSpace = THREE.SRGBColorSpace
+      tex.flipY = false
+      tex.anisotropy = 4
+      const mat = (Array.isArray(eyes.material) ? eyes.material[0] : eyes.material) as THREE.MeshStandardMaterial
+      if (mat) {
+        mat.map = tex
+        mat.needsUpdate = true
+      }
+    })
   }
 
   setGarments(specs: GarmentSpec[]) {
@@ -381,6 +410,26 @@ export class TwinViewer {
   }
 
   private async attachAiGarment(group: THREE.Group, url: string, spec: GarmentSpec) {
+    // 原 GLB 立体版型 + 蒙皮：保留 AI 模型本来的 3D 褶皱/材质/纹理，
+    // 只把顶点绑到 19 骨骨架，袖子随胳膊、裤腿随腿动。失败才回退静态 GLB。
+    const riggedUrl = RIGGED_MODELS[url]
+    if (riggedUrl) {
+      const riggedScene = await this.loadAiScene(riggedUrl)
+      if (riggedScene && this.aiGroups.has(group) && !this.disposed && this.rig) {
+        const inst = riggedScene.clone(true)
+        const isBottom = spec.category === 'pants' || spec.category === 'shorts' || spec.category === 'skirt'
+        // 离线已经把顶点摆到归一化人体空间；这里只补原路径那条"髋带径向兜底"，
+        // 其余几何一字不动 —— 于是形状与用户认可的原始静态 GLB 逐点一致。
+        inst.scale.setScalar(this.rig.lm.H)
+        this.clampAiGarmentToBody(inst, isBottom)
+        this.model.updateMatrixWorld(true)
+        const rigged = bindRiggedAiGarment(inst, this.rig, this.model.matrixWorld)
+        if (rigged) {
+          group.add(rigged)
+          return
+        }
+      }
+    }
     const scene = await this.loadAiScene(url)
     if (!scene) {
       // 加载失败：记入失败名单并按参数化重建，保证身上一定有衣服
@@ -454,6 +503,67 @@ export class TwinViewer {
 
     inst.scale.set(sx, sy, sz)
     inst.position.set(-center.x * sx, anchorY - box.max.y * sy, -center.z * sz)
+    // 单 slab 缩放只在胸/臀线量了一次，腰线、下摆等高度的人体半径不同，
+    // 倍率不足以处处包住人体 → 局部穿模。逐顶点把埋进人体的点沿径向外推；
+    // 只推 r < 人体截面+4mm 的顶点，袖片/下摆天然在体外不受影响。
+    this.clampAiGarmentToBody(inst, isBottom)
+  }
+
+  /**
+   * 逐顶点径向 clamp：把仍走 aiGlb 静态网格的衣物（无完整参数、没被
+   * 仍走静态 GLB 的衣物上埋进人体的顶点沿中轴外推到 radiusAtTheta
+   * + FABRIC_CLEARANCE。与 buildGarment 同一条截面基线（MODELING_SPEC.md）。
+   *
+   * 只动高度带内且 r < need 的顶点；袖片/下摆天然在体外，不受影响。
+   * 下装只覆盖髋到腰（含后侧 θ=π），分腿点以下不碰——那里的 radiusAtTheta
+   * 是两腿凸包，按它推会把裤腿撑成一根圆筒。
+   */
+  private clampAiGarmentToBody(inst: THREE.Object3D, isBottom: boolean) {
+    const rig = this.rig!
+    const lm = rig.lm
+    const yLo = isBottom ? lm.crotchY - 0.08 : lm.hipY - 0.02
+    const yHi = isBottom ? lm.waistY + 0.05 : lm.shoulderY + 0.02
+    inst.updateMatrixWorld(true)
+    const v = new THREE.Vector3()
+    const inv = new THREE.Matrix4()
+    inst.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh || !mesh.geometry?.attributes?.position) return
+      // 缓存里的 geometry 是共享的，变形只作用于这一份实例
+      const geo = mesh.geometry.clone()
+      inv.copy(mesh.matrixWorld).invert()
+      const pos = geo.attributes.position as THREE.BufferAttribute
+      let touched = false
+      for (let i = 0; i < pos.count; i++) {
+        // 世界坐标（mesh.matrixWorld 已含 inst 的 scale/position）
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld)
+        const y = v.y
+        if (y < yLo || y > yHi) continue
+        const x = v.x
+        const z = v.z
+        const r = Math.hypot(x, z)
+        // 中缝/裆尖的顶点贴在人体中轴上（r 只有几毫米），按方向外推会放大几十倍
+        // 甩出一根尖刺。它们本来就埋在布里面，跳过。
+        if (r < 0.015) continue
+        const need = rig.radiusAtTheta(y, Math.atan2(x, z)) + FABRIC_CLEARANCE
+        if (r >= need) continue
+        const k = need / r
+        v.x = x * k
+        v.z = z * k
+        // 反算回局部坐标（非均匀缩放下矩阵求逆依然精确）
+        v.applyMatrix4(inv)
+        pos.setXYZ(i, v.x, v.y, v.z)
+        touched = true
+      }
+      if (!touched) {
+        geo.dispose()
+        return
+      }
+      pos.needsUpdate = true
+      geo.computeVertexNormals()
+      geo.userData.aiClone = true
+      mesh.geometry = geo
+    })
   }
 
   /**
@@ -825,10 +935,13 @@ export class TwinViewer {
       (s) => s.aiModelUrl && (s.category === 'pants' || s.category === 'shorts'),
     )
     const hasAiTopLike = list.some((s) => !!s.aiModelUrl && isTop(s.category))
+    // 连衣裙自带完整上衣（含袖子），里面的白 T 会从 V 领/薄袖口顶出来——藏掉。
+    // 短裤仍保留：连衣裙下摆是敞开的 A 字裙，需要贴身层打底。
+    const hasDress = list.some((s) => s.category === 'dress')
     const filtered = list.filter((s) => {
       if (!s.isBase) return true
       if (hasAiClosedBottom && s.category === 'shorts') return false
-      if (hasAiTopLike && s.category === 'tee') return false
+      if ((hasAiTopLike || hasDress) && s.category === 'tee') return false
       return true
     })
     return this.fitBaseSleeves(filtered)

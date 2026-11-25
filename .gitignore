@@ -64,3 +64,13 @@ MLB徽标图案装饰_棉_鸭舌帽/
 # cp node_modules/three/examples/jsm/libs/draco/gltf/* public/draco/
 public/draco/
 .tmp-shot/
+
+# 离线光栅化 / 三角化实验目录：triposr 权重与渲染图共 1.7GB，只留脚本
+human_3D/triposr/
+human_3D/assets/
+human_3D/inputs/
+human_3D/previews/
+human_3D/.tmp/
+human_3D/vendor/
+human_3D/*.onnx
+human_3D/*.tar.gz

@@ -298,6 +298,22 @@ export function buildRealBody(rig: BodyRig, template: BodyTemplate): THREE.Skinn
 
   const out = skinVertices(positions, joints, weights, mats, vertexCount)
 
+  // 围度：只作用在躯干（髋/腰/胸权重上），手臂和腿保持资产原样。
+  // 衣物读的是同一张 sliceProfile × girthAt，所以两层一起变，不会穿模。
+  for (let i = 0; i < vertexCount; i++) {
+    let torsoWeight = 0
+    for (let k = 0; k < 4; k++) {
+      const j = joints[i * 4 + k]
+      if (j <= 2) torsoWeight += weights[i * 4 + k]
+    }
+    if (torsoWeight < 1e-3) continue
+    const k = rig.girthAt(out[i * 3 + 1])
+    if (Math.abs(k - 1) < 1e-4) continue
+    const s = 1 + (k - 1) * torsoWeight
+    out[i * 3] *= s
+    out[i * 3 + 2] *= s
+  }
+
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(out, 3))
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
@@ -332,12 +348,16 @@ export function buildRealBody(rig: BodyRig, template: BodyTemplate): THREE.Skinn
   }
 
   if (template.scalp && headIndex >= 0) {
+    // 头皮壳跟着头走，不需要额外偏移
     mesh.add(
       buildHair(rig, template.scalp, mats[headIndex], headJoint, template.materials?.hair ?? null, 'scalp'),
     )
   }
   if (template.hair && headIndex >= 0) {
-    mesh.add(buildHair(rig, template.hair, mats[headIndex], headJoint, template.materials?.hair ?? null))
+    // 刘海挡眼睛：把整层头发往上抬 ~1.4cm（归一化 0.008 × H）
+    const hairMat = mats[headIndex].clone()
+    hairMat.elements[13] += 0.008 * H
+    mesh.add(buildHair(rig, template.hair, hairMat, headJoint, template.materials?.hair ?? null))
   }
   if (template.eyes) {
     mesh.add(buildEyes(rig, template.eyes, mats, template.materials?.eyes ?? null))
@@ -385,6 +405,26 @@ function buildEyes(
   srcMaterial: THREE.Material | null,
 ): THREE.SkinnedMesh {
   const pos = skinVertices(eyes.positions, eyes.joints, eyes.weights, mats, eyes.vertexCount)
+
+  // 眼球太大（资产里 ~9cm 宽，真实 ~2.4cm）且虹膜朝后：缩小 + 往脸里推
+  // 先算眼球中心（所有顶点的均值）
+  let cx = 0, cy = 0, cz = 0
+  const n = eyes.vertexCount
+  for (let i = 0; i < n; i++) {
+    cx += pos[i * 3]
+    cy += pos[i * 3 + 1]
+    cz += pos[i * 3 + 2]
+  }
+  cx /= n; cy /= n; cz /= n
+  const scale = 0.62
+  const pushBack = 0.004 // 往 -z 推 4mm，让眼皮盖住边缘
+  for (let i = 0; i < n; i++) {
+    const ix = i * 3
+    pos[ix]     = cx + (pos[ix]     - cx) * scale
+    pos[ix + 1] = cy + (pos[ix + 1] - cy) * scale
+    pos[ix + 2] = cz + (pos[ix + 2] - cz) * scale - pushBack
+  }
+
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(eyes.uvs, 2))
@@ -395,9 +435,9 @@ function buildEyes(
   geometry.computeBoundingSphere()
 
   const material = srcMaterial ? srcMaterial.clone() : new THREE.MeshStandardMaterial({ color: '#e9e9ea' })
-  if ('envMapIntensity' in material) {
-    ;(material as THREE.MeshStandardMaterial).envMapIntensity = 0.8
-  }
+  // 眼球是球体，背面也要画（虹膜可能在背面）；降低环境反射避免过亮
+  if ('side' in material) (material as THREE.MeshStandardMaterial).side = THREE.DoubleSide
+  if ('envMapIntensity' in material) (material as THREE.MeshStandardMaterial).envMapIntensity = 0.4
   const mesh = new THREE.SkinnedMesh(geometry, material)
   mesh.name = 'eyes'
   mesh.frustumCulled = false

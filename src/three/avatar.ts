@@ -3,6 +3,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { BodyMeta, BodyTemplate, EyesTemplate, HairTemplate, SliceRow } from './body'
 import { SLICE_ANG } from './body'
 import type { LandmarksAnchor, Vec2 } from './skeleton'
+
+const BASE = import.meta.env.BASE_URL || '/'
 /**
  * 人物资产提取：把第三方 GLB（Mixamo 骨架）转成 app 的 19 骨模板。
  *
@@ -688,6 +690,21 @@ export async function loadAvatarTemplate(url: string): Promise<AvatarBuildResult
   if (!bodyMesh) throw new Error('avatar glb: no mesh with material "body"')
   const hairMesh = findByMaterial(root, 'hair_inner')
   const eyeMesh = findByMaterial(root, 'eyes_inner')
+
+  // 用修改过的皮肤纹理覆盖 GLB 内嵌的（眉毛/瞳孔已染黑）
+  try {
+    const tex = await new THREE.TextureLoader().loadAsync(`${BASE}models/body-skin.jpg`)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.anisotropy = 4
+    tex.flipY = false // glTF 内嵌纹理不翻转，外部覆盖也要保持一致
+    const mat = Array.isArray(bodyMesh.material) ? bodyMesh.material[0] : bodyMesh.material
+    if (mat && 'map' in mat) {
+      ;(mat as THREE.MeshStandardMaterial).map = tex
+      ;(mat as THREE.MeshStandardMaterial).needsUpdate = true
+    }
+  } catch {
+    // 外部纹理加载失败就用 GLB 内嵌的，不影响主流程
+  }
 
   const bones = bodyMesh.skeleton.bones
   const bonePos = boneWorldPositions(bodyMesh)

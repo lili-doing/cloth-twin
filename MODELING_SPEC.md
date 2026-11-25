@@ -395,3 +395,226 @@ LandmarksAnchor    │                  length
 | `templateAnchors` | `src/three/avatar.ts` | L885+ |
 | `torsoProfile`（量取） | `src/three/avatar.ts` | L251+ |
 | 基础层 specs | `src/three/basewear.ts` | L25-65 |
+
+---
+
+## 九、实拍衣物 GLB 的蒙皮版（2026-11-23 新增）
+
+用户实拍衣物由 AI 生成的 GLB 是**真实 3D 衣服**（有袖筒、裤腿、3D 褶皱），
+但 `skins: 0`，袖子/裤腿不会随身体动。试穿时优先用蒙皮版，不用参数化网格、
+也不贴照片——后两种做法会丢掉原衣版型。
+
+### 9.1 产物契约
+
+| 项 | 约定 |
+|---|---|
+| 文件名 | `<原 id>-rigged.glb`，与原 GLB 同目录 |
+| 顶点空间 | **归一化人体空间**：身高=1、脚底 y=0；运行时按 `rig.lm.H` 等比缩放 |
+| 骨骼 | 19 根，顺序/命名与 `BodyRig.bones` 完全一致 |
+| 属性 | 保留 `POSITION/NORMAL/TEXCOORD_0`，追加 `JOINTS_0`（UNSIGNED_SHORT VEC4）+ `WEIGHTS_0`（FLOAT VEC4） |
+| 材质 | 原 GLB 的 material / texture / UV 原样保留，不重建、不替换 |
+| 运行时 | `src/three/riggedGarment.ts::bindRiggedAiGarment` 重绑到 `rig.skeleton`，`bindMatrix = 该网格绑骨那一刻的 matrixWorld`（含身高缩放与 `this.model` 的转台旋转）；失败回退原静态 GLB |
+
+### 9.2 生成链路
+
+```
+node scripts/export-rig-cache.mjs        # 从 avatar-f.glb + 默认身材导出 BodyRig 采样表（半径表 + 椭圆半轴 + 骨位）
+node scripts/build-rigged-garments.mjs   # 原 GLB → -rigged.glb
+node scripts/test-rigged-runtime.mjs     # Node 里验证 GLTFLoader 解析 + 绑定 + 静止零漂移 + 骨骼驱动
+node human_3D/scripts/render_rigged_final.mjs   # 离线光栅化出正/侧视图（含运行时那条髋带兜底）
+```
+
+### 9.3 对齐规则（2026-11-23 定稿：回到"原始整件摆放"）
+
+**核心原则：横向一律不逐点改写。** 形状必须与用户认可的原始静态 GLB 逐点一致，
+只允许"整件各向异性缩放 + 平移"这一种摆放，蒙皮只加权重、不改版型。
+
+摆放完全复刻 `viewer.fitAiGarment`（`originalPlacement()`）：
+
+| 参数 | 上装 | 下装 |
+|---|---|---|
+| 纵向 `sy` | 档案 `length` ÷ 模型高度，顶边锚 `shoulderY` | 档案 `length` ÷ 模型高度，顶边锚 `waistY + 0.01H` |
+| 横向 `sx` | 胸线带上实测模型宽 → 人体 `radiusAt(chestY).rx×2×1.05` | 臀线带上实测模型宽 → `radiusAt(hipY).rx×2×1.08` |
+| 深度 `sz` | 胸线带上实测模型深 → `radiusAt(chestY).rz×2×1.05` | 臀线带上实测模型深 → `radiusAt(hipY).rz×2×1.08` |
+| 上限 | `sx/sz ≤ 2.0`，只放大不缩小 | `sx/sz ≤ 1.6`，只放大不缩小 |
+
+这条路线保住了：喇叭裤脚、膝部褶皱、臀部曲线、针织衫的 V 领交叠与肩缝连续性。
+
+1. **不要按部位逐点映射。** 试过"裤腿逐高度对齐 `legAt()` + 躯干逐点缩放"和
+   "袖子沿轴压缩 + 袖山 blend"，都会把布料揉成积木/把袖子甩开，用户已否决。
+2. **上装可以叠一层保守贴身**（`TOP_CONFORM = 0.5`）：只把"离人体表面 + 4mm + 档案 ease
+   的悬空量"收掉一半，收的是**相对量**，所以同截面上褶皱的起伏只被等比压小、不会被抹平；
+   袖子整段跳过（袖轴不是人体中轴，按中轴收会把袖子压扁）。下装**不做**这层。
+3. **按语义区域生成权重**：袖子按袖轴 t 分配到 `shoulder/upperArm/foreArm/hand`，
+   裤腿按高度分配到 `thigh/shin/foot`，躯干才用 `hips/spine/chest`。
+   不能从人体顶点做 KDTree 继承——袖子会被误绑到躯干骨。
+4. **4mm 间隙兜底留在运行时**（`clampAiGarmentToBody`）：它要用 `radiusAtTheta`
+   （含分腿点以下的腿区凸包），离线算不出同一套值。带宽：上装 `[hipY-0.02, shoulderY+0.02]`，
+   下装 `[crotchY-0.08, waistY+0.05]`。
+   **必须带 `r < 0.015` 守卫**：中缝/裆尖顶点贴在人体中轴上（r 只有几毫米），
+   按方向外推会放大几十倍甩出一根尖刺。
+5. **静止必须零漂移**：`bindMatrix` 取 `matrixWorld`（attached 模式），静止时
+   `matrixWorld · bindMatrix⁻¹ · I · bindMatrix = matrixWorld`，渲染位置与未蒙皮逐点相同。
+   `test-rigged-runtime.mjs` 会断言 `restDriftMm = 0`，不为 0 就是 bindMatrix 配错了。
+6. **法线**：下装是纯仿射，法线按 `S⁻¹·R` 精确变换，保留原 GLB 的分缝/硬边；
+   上装叠了贴身修正（非仿射），只能重算。
+
+
+---
+
+## 十、基础黑短裤版型（2026-11-24 定稿）
+
+基础黑短裤（`base-bottom`，`spec.isBase && category==='shorts'`）是**最内层贴身件**，
+没有外衣要盖，也没有"从外衣腰口翻出来"的问题，因此**不复用**外衣那套兜底曲面。
+
+### 10.1 专用分支
+
+`buildPants()` 一进来就分流：
+
+```
+if (spec.isBase && spec.category === 'shorts') { buildBaseShorts(...); return }
+```
+
+`buildBaseShorts()` 复刻 `31cecec`/`284d6fa` 的简洁版型（离线渲染逐像素一致）：
+
+- **髋筒**：`r = radiusAtTheta(y, θ) + clear`（clear = ease + 4mm + outset），
+  一条光滑曲面从腰口到 `hipBottom`，**不叠加** `hipSurface` 的 `legTopOuter` 侧补。
+- **裤腿**：`rx = legAt(y).rx × flare + clear`、`rz = legAt(y).rz × flare + clear`
+  （`flare = 1 + 0.05t`），直接取实测腿型，**不叠加** `legFloor` / `rzCrotch` / `nearCrotch` 兜底。
+- 髋筒下端封盘、裤腿上下端封盘。
+
+### 10.2 为什么不能用外衣那套兜底
+
+外衣/宽松下装的 `buildPants` 为了"盖住内层 + 不穿模"叠加了
+`hipSurface`（含 `legTopOuter` 侧补、`side` 从 t=0.6 或 0.86 起外翻）、`waistband` 带、
+`legFloor`、`baseW2`、`rzCrotch` 等 5 层修正。用在最内层会在布面上留下
+一圈一圈的横向台阶、腰头凸环、髋筒下沿翻边——用户反馈的"面料不平整"就是这个。
+`HEAD` 相对 `aecda03` 把 `side` 的外翻区间从 `(t-0.6)/0.4` 收紧到 `(t-0.86)/0.14`，
+反而让翻边更集中在髋筒下沿。
+
+### 10.3 验证方式
+
+```bash
+node human_3D/scripts/render_base_shorts.mjs current   # 渲染当前黑短裤三视图
+node human_3D/scripts/render_base_shorts.mjs 31cecec   # 渲染历史好版本做对比
+# 两版 PNG 的 md5 应一致（edd9833d…），即布面回到平整版型
+```
+
+注意渲染脚本每次用 esbuild 重新打包源码；比对历史版本时会把该 commit 的
+`garment.ts` 取到独立目录，与当前 `builder.ts`/`mannequin.ts`/`skeleton.ts` 打包，
+保证只看曲面差异。
+
+---
+
+## 十一、茶歇裙（g_dress_floral）改良（2026-11-24）
+
+`g_dress_floral`「法式碎花茶歇裙」的三处定制，全部由档案 `details` 触发，
+不改动其他连衣裙的默认行为。
+
+### 11.1 碎花图案（fabric.ts）
+
+2026-11-25 按用户新参考图重画：底色从 `#F0EAE0` 调到米杏 `#EFE3D4`，
+`pattern:'floral'` 改为 6×6 网格、棕色系（`#8B6F5A`/`#A98B72`/`#C8B39C`/`#9C8570`），
+四种元素错落混排：**线描空心玫瑰**（三层弧瓣 + 花心圈）、实心叠瓣玫瑰、
+五瓣小花、浆果点簇 + 对生叶枝。不再有粉/红/绿饱和色，接近参考图的米棕线稿碎花。
+`patternScale=0.7`、`PATTERN_TILE_CM.floral=18` 不变，单花间距约 2cm。
+
+### 11.2 薄袖空筒（addSleeves 的 openSleeve）
+
+连衣裙短袖走 `openSleeve=true`：袖山顶与袖口**都不封盖**，袖子只是一层空布筒，
+从肩/袖口看进去是空的，像真实短袖；`domeFloor` 从 0.82 收到 0.68，让袖山入口贴肩，
+不留悬空横边。**不是挖肩/露肩**——肩线仍完整，只是袖子本身是薄的单层布。
+
+### 11.3 修身细腰（details.fittedWaist）
+
+`buildDress` 主筒身：启用时以腰线为中心的高斯窗
+（`0.012m × exp(-((y-waistY)/(0.085H))²)`）收窄布面，下限取
+`radiusAtTheta + 4mm` 防穿模。收腰款跳过腰节带（未收腰轮廓会凸出硬边）。
+
+### 11.4 藏基础白 T（viewer.ts effectiveSpecs）
+
+连衣裙自带完整上衣与袖子，里面基础白 T 会从 V 领/薄袖口顶出来。
+`effectiveSpecs` 增加 `hasDress` 判定：存在连衣裙时过滤掉 `isBase && tee`；
+黑短裤保留（A 字裙摆敞开，需要贴身层打底）。
+
+### 11.5 棕色皮质细腰带（替代腰节带）
+
+修身款的腰节不再是同色布带：`addLeatherBelt()` 走独立 `leather` builder +
+棕色皮革材质（2026-11-25 从 `#6B3F2A` 加深到 `#5B3522`），细带身半高
+`0.009H`（全宽约 3cm）。`lift` 曾为看得清抬到 `0.010`，但侧视像悬空的箍；
+按用户明确要求改为 `0.003`（只浮出 3mm，紧贴收腰后的衣身）。
+金色扣环/孔眼走 `metal` builder，但**连衣裙专用金色五金**
+（`dressBuckleMaterial()` `#D9AE45`，金属度 0.72；大衣带扣仍用银灰 `metalMaterial()`）。
+扣环 `0.022H × (2×halfH + 0.004H)`，即上下只比带身略长一点，不再是大挂扣；
+孔眼和扣环都只比带身浮出 2~3mm。`buildGarment` 的第三个结构件网格 `-belt`
+由 `viewer.rebuildGarments()` 正常挂载，不参与布料模拟（`userData.noCloth`）。
+
+### 11.6 对称尖 V 领（2026-11-25 按参考图定型，v32 最终版）
+
+用户明确纠偏两次：参考图的 V 领是「从**脖子与肩膀的交界点**到胸口前
+对称的**两条直线**」。不是贴脖子的钥匙孔，也不是圆弧、S 形。
+
+档案 `collar:'v'` 必须真的在三维上挖出 V 口，而不只是把领圈往前下方拉：
+主筒顶部按角度下挖，capRows 收口起点同步使用该 V 形顶部，V 口才透出皮肤
+而不是在胸前压出一道弧形折痕。
+
+**直线成立的数学条件（关键）**：正面投影要成直线，`x` 与 `y` 必须**同为
+`sinθ` 的线性函数**，且横向半径必须是**常数**：
+
+- `vShape(θ) = 1 - |sinθ|`（`cosθ>0` 的前半圈），纯线性，不用 smoothstep
+  （S 形）、不用 `cos^n`（圆弧）。`SEG 96` 保证折点采样细。
+- 领口圈横向用常数锚半径 `vAnchorR = lm.shoulderHalf × 0.62`，
+  于是 `x = sinθ · vAnchorR`；y 用 `vShape` 从 V 尖线性升到肩颈点，
+  代入后 `y = (shoulderY - vDepth) + (vDepth + rise)·sinθ`。
+  两者同为 `sinθ` 线性 → `y(x)` 是严格直线。
+  **绝不能用随角度变化的 `shR` 当等效半径**：`x` 变成二次量，斜边弯成弧。
+  也不能按 `vs` 插值领圈半径：`θ=±π/2` 处 `vs=0` 会把肩颈点退回颈根，
+  开口变窄成钥匙孔。
+- `vDepth=0.055H`（前中约 9.4cm），主筒下挖用
+  `smooth(clamp((t-0.82)/0.18,0,1))` 平滑摊到顶部约 9 行。**不能只挖最后
+  一行**：`vDepth≈0.09` 远大于行距 `≈0.02`，只挖一行会让最后一行 plunge
+  到倒数第二行下方，行序倒转、胸口拖出两道细裂缝；摊到多行后相邻行仍递增。
+- **主筒横向半径必须按下挖后的实际高度 `yDraw=y-vCut` 计算**（不能按原始
+  y）：原始 y 在肩线附近、壳半径偏小，若画到低处胸口（人体更宽）布就陷进
+  身体，皮肤从 V 口两侧穿出成两块椭圆缺布。v36 用 `yDraw` 取壳半径后缺口
+  消失。也不要把主筒顶横向收向 `vAnchorR`（旧的 `vRamp`）——同样会把 V
+  斜边外侧胸口布收掉露皮肤；侧视尖片的真因是 shoulder floor（见下一条），
+  主筒无需横向收窄。
+- capRows 的 V 区起点贴主筒顶行实际点（`mainTop.points[i]`），不要用肩宽
+  `shR`：shR≈0.14 比主筒顶 V 区 x≈0.02~0.08 宽一大截，中间折面会盖住 V
+  斜边（看着像浅领）并拖出细缝。非 V 区仍用 shR 撑三角肌。
+- V 区领圈**每一圈** z 都推到胸表面（`pz → cs·surfR`，权重 `vs`），
+  不能随 e 淡入：靠近 V 尖的前几圈若退回颈圈 z，就会从里侧盖住主筒下挖
+  露出的胸口，正面看成胸口两块悬空方布片。
+- V 领肩颈处的 shoulder floor 提前淡出（`vShoulderFade`，`|sinθ|→1` 侧方
+  且 `e>0.2`），否则 floor 在 `e≈0.44~0.56` 把 x 撑到比主筒顶还外、
+  随后又收回领圈，侧视形成一枚三角尖片。
+- V 区滚边退化（保持与领圈同点，不放大不抬高）：尖角处放大滚边会自交出
+  一条细白线；非 V 区仍用薄滚边，贴肤余量 5mm 不变。
+- 后领贴身：后半圈（cosθ<0）的领圈余量从 5mm 按 `1-0.7·|cosθ|` 收到
+  约 1.5mm，后领滚边高度也按同一权重减半；前领 V 区仍保留 5mm。
+
+验证坐标（`diag_v31.mjs` 实测）：V 尖 `(x=0, y=1.2947)`、肩颈锚点
+`(x=0.1086, y=1.4392)`、中点 `(x=0.0543, y=1.3670)` 与线性插值完全吻合。
+最终版 v36 叠加特写：V 口两侧缺布、细裂缝、肩颈尖片均消失，皮肤只在
+V 形三角区露出。
+
+**存档兼容（腰带，2026-11-25 v8 迁移）**：老存档的茶歇裙建档时还没有
+`details.fittedWaist`，`structureOf` 判定为 false → 走 `waistband` 分支生成
+同色布腰带（用户看到"白色一圈"），看不到棕色皮带。两处修复：
+① `structureOf.fittedWaist` 对 `category==='dress' && pattern==='floral'`
+兜底为 true，老存档不改数据也能拿到皮带+收腰；
+② store `version 8` 迁移给碎花连衣裙补 `details.fittedWaist`，非碎花裙不受影响。
+
+注意：参考照里左右襟**交叉叠压**的裹身细节未做，当前是对称尖 V；
+用户若明确要交叉襟线再单独加叠片。
+
+### 11.7 验证
+
+```bash
+node tmp/t/render_dress.mjs current-v36             # 三视图（tag 以 current 开头用工作树）
+node tmp/t/render_vneck_sides.mjs current-v36       # V 领高分辨率叠加特写（查缺布/裂缝）
+node tmp/t/render_dress_overlay.mjs                 # 人体+领口特写，确认 V 口与皮肤
+node tmp/t/check_belt_fallback.mjs                  # 验证旧存档 spec 腰带兜底
+npx tsc --noEmit                                    # 类型检查
+```

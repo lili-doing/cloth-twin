@@ -1,0 +1,20 @@
+#!/bin/sh
+# 自动记录提醒：改动核心建模/合身文件、但本次没更新知识库时，提示补记经验。
+# 只提醒、不阻断提交（exit 0）。规则见 AGENTS.md 第二节。
+# 启用：git config core.hooksPath .githooks
+
+changed=$(git diff --cached --name-only)
+key=$(printf '%s\n' "$changed" | grep -E '^src/three/(garment|fabric|viewer|avatar|body|skeleton)\.ts$|^src/data/seed\.ts$|^src/types\.ts$')
+
+if [ -n "$key" ]; then
+  if ! printf '%s\n' "$changed" | grep -q '^docs/KNOWLEDGE_BASE.md$'; then
+    echo ""
+    echo "⚠️  本次提交改动了核心建模/合身文件，但没有更新 docs/KNOWLEDGE_BASE.md："
+    printf '%s\n' "$key" | sed 's/^/    /'
+    echo "   若这次改动产生了可复用经验，请补记到对应章节（见 AGENTS.md 第二节）。"
+    echo "   快速追加：node scripts/log-knowledge.mjs --section=<1-4> --title=\"...\" --need=... --cause=... --fix=... --verify=..."
+    echo "   （仅提醒，不影响提交）"
+    echo ""
+  fi
+fi
+exit 0

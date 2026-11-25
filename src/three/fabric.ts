@@ -324,31 +324,135 @@ function drawPattern(ctx: CanvasRenderingContext2D, size: number, spec: GarmentS
       break
     }
     case 'floral': {
-      // 小碎花：在底色上散布多色小花。每朵花 = 中心 + 5 片花瓣，
-      // 颜色从粉/绿/黄/橙中随机，模拟茶歇裙的田园碎花。
-      const flowerColors = ['#D98C8C', '#7FA87A', '#E8C468', '#C97B5A', '#B07FA8']
+      // 按用户新参考图重绘：浅杏底上是棕灰色系的小碎花，
+      // 线描玫瑰（空心叠瓣）+ 实心棕玫瑰 + 五瓣小花 + 浆果点 + 对生叶枝，
+      // 大小错落、密布但不成网格。不再出现粉/红色。
+      const ink = '#8B6F5A'
+      const mid = '#A98B72'
+      const pale = '#C8B39C'
+      const leaf = '#9C8570'
       const step = size / 6
-      for (let gy = 0; gy < 6; gy++) {
-        for (let gx = 0; gx < 6; gx++) {
-          const cx = gx * step + step * (0.3 + rand() * 0.4)
-          const cy = gy * step + step * (0.3 + rand() * 0.4)
-          const petalColor = flowerColors[Math.floor(rand() * flowerColors.length)]
-          const petalR = step * 0.11
-          // 5 片花瓣
-          for (let p = 0; p < 5; p++) {
-            const a = (p / 5) * Math.PI * 2
-            const px = cx + Math.cos(a) * petalR * 0.9
-            const py = cy + Math.sin(a) * petalR * 0.9
-            ctx.fillStyle = petalColor
+
+      // 对生叶枝：细弯枝两侧排 3 对椭圆叶
+      const sprig = (r: number) => {
+        ctx.strokeStyle = leaf
+        ctx.lineWidth = Math.max(0.8, r * 0.08)
+        ctx.beginPath()
+        ctx.moveTo(-r * 1.5, 0)
+        ctx.quadraticCurveTo(0, r * 0.18, r * 1.5, -r * 0.06)
+        ctx.stroke()
+        ctx.fillStyle = leaf
+        for (let i = 0; i < 3; i++) {
+          const x = -r + i * r * 0.95
+          for (const side of [-1, 1]) {
             ctx.beginPath()
-            ctx.arc(px, py, petalR * 0.7, 0, Math.PI * 2)
+            ctx.ellipse(x, side * r * 0.32, r * 0.34, r * 0.15, side * 0.5, 0, Math.PI * 2)
             ctx.fill()
           }
-          // 花心
-          ctx.fillStyle = lightOnDark ? '#F5E6A8' : '#C9A84A'
+        }
+      }
+      // 线描玫瑰：三层空心弧瓣 + 花心圈，参考图里最多的那种
+      const outlineRose = (r: number) => {
+        ctx.strokeStyle = ink
+        ctx.lineWidth = Math.max(0.9, r * 0.11)
+        const layers = [
+          { n: 6, rad: 1.0, phase: 0 },
+          { n: 5, rad: 0.68, phase: 0.3 },
+          { n: 4, rad: 0.4, phase: 0.6 },
+        ]
+        for (const L of layers) {
+          for (let p = 0; p < L.n; p++) {
+            const a = (p / L.n) * Math.PI * 2 + L.phase
+            ctx.beginPath()
+            ctx.ellipse(
+              Math.cos(a) * r * L.rad,
+              Math.sin(a) * r * L.rad,
+              r * 0.42 * L.rad,
+              r * 0.33 * L.rad,
+              a,
+              0,
+              Math.PI * 2,
+            )
+            ctx.stroke()
+          }
+        }
+        ctx.beginPath()
+        ctx.arc(0, 0, r * 0.15, 0, Math.PI * 2)
+        ctx.stroke()
+      }
+      // 实心玫瑰：外淡内深三层叠瓣
+      const solidRose = (r: number) => {
+        const layers = [
+          { n: 7, rad: 1.0, col: pale },
+          { n: 6, rad: 0.7, col: mid },
+          { n: 5, rad: 0.42, col: ink },
+        ]
+        for (const L of layers) {
+          ctx.fillStyle = L.col
+          for (let p = 0; p < L.n; p++) {
+            const a = (p / L.n) * Math.PI * 2
+            ctx.beginPath()
+            ctx.ellipse(
+              Math.cos(a) * r * L.rad,
+              Math.sin(a) * r * L.rad,
+              r * 0.43 * L.rad,
+              r * 0.35 * L.rad,
+              a,
+              0,
+              Math.PI * 2,
+            )
+            ctx.fill()
+          }
+        }
+      }
+      const tinyFlower = (r: number) => {
+        ctx.fillStyle = mid
+        for (let p = 0; p < 5; p++) {
+          const a = (p / 5) * Math.PI * 2
           ctx.beginPath()
-          ctx.arc(cx, cy, petalR * 0.45, 0, Math.PI * 2)
+          ctx.ellipse(Math.cos(a) * r * 0.5, Math.sin(a) * r * 0.5, r * 0.42, r * 0.3, a, 0, Math.PI * 2)
           ctx.fill()
+        }
+        ctx.fillStyle = ink
+        ctx.beginPath()
+        ctx.arc(0, 0, r * 0.18, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      const berries = (r: number) => {
+        ctx.strokeStyle = leaf
+        ctx.lineWidth = Math.max(0.8, r * 0.09)
+        ctx.beginPath()
+        ctx.moveTo(-r, r * 0.5)
+        ctx.quadraticCurveTo(0, 0, r, -r * 0.5)
+        ctx.stroke()
+        ctx.fillStyle = mid
+        for (const [x, y, s] of [
+          [-r * 0.7, r * 0.35, 0.2],
+          [-r * 0.1, r * 0.05, 0.24],
+          [r * 0.55, -r * 0.3, 0.19],
+          [r * 0.9, -r * 0.48, 0.15],
+        ]) {
+          ctx.beginPath()
+          ctx.arc(x, y, r * s, 0, Math.PI * 2)
+          ctx.fill()
+        }
+      }
+      for (let gy = 0; gy < 6; gy++) {
+        for (let gx = 0; gx < 6; gx++) {
+          const cx = gx * step + step * (0.2 + rand() * 0.6)
+          const cy = gy * step + step * (0.2 + rand() * 0.6)
+          const r = step * (0.17 + rand() * 0.08)
+          ctx.save()
+          ctx.translate(cx, cy)
+          ctx.rotate(rand() * Math.PI * 2)
+          const pick = rand()
+          if (pick < 0.32) outlineRose(r)
+          else if (pick < 0.56) solidRose(r * 0.92)
+          else if (pick < 0.82) {
+            sprig(r * 1.1)
+            tinyFlower(r * 0.5)
+          } else berries(r)
+          ctx.restore()
         }
       }
       break

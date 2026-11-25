@@ -68,6 +68,11 @@ export interface Landmarks {
    * 肩部截面（米，含三角肌），只覆盖肩线附近几厘米。没有时退化成 sliceProfile。
    */
   shoulderProfile: { y: number; r: number[] }[] | null
+  /**
+   * 围度缩放曲线（y 米 → 系数）。资产给形状、用户给围度：
+   * k = 用户三围 / 资产实测三围，人体截面和衣服截面都乘同一个值。
+   */
+  girth: { y: number; k: number }[] | null
 }
 
 export interface SkinWeight {
@@ -161,8 +166,32 @@ export function landmarks(p: BodyParams, anchor?: LandmarksAnchor | null): Landm
   const shoulderHalf = p.shoulder / 100 / 2
 
   if (anchor) {
-    // 位置一律取资产实测比例；围度也跟随资产，人体顶点退化成纯缩放。
-    //
+    // 资产给形状，用户给围度：把三围的比值算成一条随高度变化的缩放曲线。
+    // 之前这里直接沿用资产围度，所以滑杆怎么拖人都不变——等于把"换身材"关掉了。
+    const perimeter = (r: Vec2) => {
+      const a = Math.max(1e-4, r.rx)
+      const b = Math.max(1e-4, r.rz)
+      const h = ((a - b) / (a + b)) ** 2
+      return Math.PI * (a + b) * (1 + (3 * h) / (10 + Math.sqrt(4 - 3 * h)))
+    }
+    const girthOf = (targetCm: number, r: Vec2) => clamp((targetCm / 100) / perimeter(r), 0.86, 1.24)
+    const kChest = girthOf(p.chest, chestR)
+    const kWaist = girthOf(p.waist, waistR)
+    const kHip = girthOf(p.hip, hipR)
+    chestR.rx *= kChest
+    chestR.rz *= kChest
+    waistR.rx *= kWaist
+    waistR.rz *= kWaist
+    hipR.rx *= kHip
+    hipR.rz *= kHip
+    // 裆与颈根各放一个 1.0 的锚点，缩放不会在腰以下/肩上突然截断
+    const girth = [
+      { y: anchor.crotchY * H, k: 1 },
+      { y: anchor.hipY * H, k: kHip },
+      { y: anchor.waistY * H, k: kWaist },
+      { y: anchor.chestY * H, k: kChest },
+      { y: anchor.neckY * H, k: 1 },
+    ]
     // 手臂这一段必须和模板严格对齐：buildRealBody 给每根骨算一个
     // M_j = T(骨位) · S · T(-模板骨位)，同一根骨上是一个纯缩放；但相邻两根骨
     // 的平移量不同，权重过渡区就会被拉出折痕。原先 rig 把肘放在 0.47、腕放在
@@ -194,6 +223,7 @@ export function landmarks(p: BodyParams, anchor?: LandmarksAnchor | null): Landm
       neckY: anchor.neckY * H,
       headCenterY: anchor.headCenterY * H,
       headR: anchor.headR * H,
+      girth,
       armLen: anchor.armLen * H,
       armOriginX,
       armOriginY: anchor.shoulderY * H,
@@ -240,6 +270,7 @@ export function landmarks(p: BodyParams, anchor?: LandmarksAnchor | null): Landm
     neckY: crotchY + 0.385 * H,
     headCenterY: crotchY + 0.455 * H,
     headR: 0.044 * H,
+    girth: null,
     armLen: clamp(p.arm / 100, 0.24 * H, 0.42 * H),
     armOriginX: shoulderHalf * 0.78,
     armOriginY: crotchY + 0.345 * H - 0.014 * H,
@@ -399,8 +430,9 @@ export class BodyRig {
   radiusAt(y: number): Vec2 {
     const prof = this.bodyProfile ?? this.profile
     const { y: ys, rx, rz } = prof
-    if (y <= ys[0]) return { rx: rx[0], rz: rz[0] }
-    if (y >= ys[ys.length - 1]) return { rx: rx[rx.length - 1], rz: rz[rz.length - 1] }
+    const k = this.girthAt(y)
+    if (y <= ys[0]) return { rx: rx[0] * k, rz: rz[0] * k }
+    if (y >= ys[ys.length - 1]) return { rx: rx[rx.length - 1] * k, rz: rz[rz.length - 1] * k }
     let lo = 0
     let hi = ys.length - 1
     while (hi - lo > 1) {
@@ -409,7 +441,28 @@ export class BodyRig {
       else hi = mid
     }
     const f = (y - ys[lo]) / (ys[hi] - ys[lo] || 1)
-    return { rx: rx[lo] + (rx[hi] - rx[lo]) * f, rz: rz[lo] + (rz[hi] - rz[lo]) * f }
+    return {
+      rx: (rx[lo] + (rx[hi] - rx[lo]) * f) * k,
+      rz: (rz[lo] + (rz[hi] - rz[lo]) * f) * k,
+    }
+  }
+
+  /** 围度缩放系数（1 = 资产原样）。查询都是 O(log n)，够快 */
+  girthAt(y: number): number {
+    const g = this.lm.girth
+    if (!g || g.length < 2) return 1
+    if (y <= g[0].y) return 1
+    const last = g[g.length - 1]
+    if (y >= last.y) return 1
+    let lo = 0
+    let hi = g.length - 1
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1
+      if (g[mid].y <= y) lo = mid
+      else hi = mid
+    }
+    const f = (y - g[lo].y) / (g[hi].y - g[lo].y || 1)
+    return g[lo].k + (g[hi].k - g[lo].k) * f
   }
 
   /**
@@ -521,7 +574,7 @@ export class BodyRig {
    */
   bodyRadiusAt(y: number, theta: number): number {
     if (!this.slice) return this.ellipseRadiusAt(y, theta)
-    return BodyRig.lookupSlice(this.slice, y, theta)
+    return BodyRig.lookupSlice(this.slice, y, theta) * this.girthAt(y)
   }
 
   /**
@@ -534,7 +587,7 @@ export class BodyRig {
    */
   shoulderRadiusAt(y: number, theta: number): number {
     if (!this.shoulderSlice) return this.bodyRadiusAt(y, theta)
-    return BodyRig.lookupSlice(this.shoulderSlice, y, theta)
+    return BodyRig.lookupSlice(this.shoulderSlice, y, theta) * this.girthAt(y)
   }
 
   /** 椭圆近似（没有实测表时的兜底） */

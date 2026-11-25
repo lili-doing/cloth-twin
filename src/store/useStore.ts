@@ -575,7 +575,7 @@ export const useStore = create<AppState>()(
     }),
     {
       name: 'clothtwin-v1',
-      version: 10,
+      version: 11,
       storage: createJSONStorage(() => idbStorage),
       // v2：新增连衣裙/外套品类，把对应种子衣物合并进已有档案（按 id 查重）
       // v3：引入分层渲染，基础贴身服饰成为可穿脱的衣橱条目，老档案补上
@@ -687,6 +687,19 @@ export const useStore = create<AppState>()(
               return g.id === 'g_tee_white'
                 ? { ...g, price: s.price, spec: s.spec }
                 : { ...g, price: s.price }
+            }),
+          }
+        }
+        if (version < 11) {
+          // v11：茶歇裙（碎花连衣裙）补 fittedWaist 标记。老存档建档时还没有这个
+          // 字段，导致 buildDress 走 waistband 分支生成同色布腰带（"白色一圈"），
+          // 看不到棕色皮带、也没有收腰。只补碎花连衣裙，不动用户其他衣物。
+          next = {
+            ...next,
+            garments: (next.garments ?? []).map((g) => {
+              const s = g.spec
+              if (s?.category !== 'dress' || s.pattern !== 'floral' || s.details?.fittedWaist) return g
+              return { ...g, spec: { ...s, details: { ...s.details, fittedWaist: true } } }
             }),
           }
         }

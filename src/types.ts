@@ -95,6 +95,8 @@ export interface GarmentDetails {
   ribbedHem: boolean
   /** 袖口罗纹收口 */
   ribbedCuffs: boolean
+  /** 修身细腰：腰线处高斯收窄（茶歇裙等收腰款） */
+  fittedWaist?: boolean
 }
 
 /** 穿着层级：一体装与外套有独立的叠穿规则 */
