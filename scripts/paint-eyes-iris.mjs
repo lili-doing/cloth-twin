@@ -16,7 +16,7 @@ const buf = fs.readFileSync(srcPath)
 // 眼球 UV 岛中心与半径（贴图像素）
 const CX = 10.5
 const CY = 29.5
-const R = 5.4
+const R = 4.2
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
 const smooth = (t) => t * t * (3 - 2 * t)
