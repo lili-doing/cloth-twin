@@ -51,6 +51,7 @@ work/
 .tmp_asar/
 .tools/
 .stickers/
+.workbuddy-ai/
 
 # 开发期截图：不入库，避免仓库里堆满一次性验证图
 /cap-*.png

@@ -161,7 +161,7 @@ src/
 
 ## 协作约定
 
-仓库：<https://gitee.com/lilili_22/clothes-digital-twin-archive>
+仓库：<https://github.com/lili-doing/cloth-twin>
 
 - 主干是 `main`，**不要直接往 main 推**。每人开 `feat/xxx`、`fix/xxx` 分支，走 Pull Request。
 - 提交信息用 `feat:` / `fix:` / `docs:` / `refactor:` / `chore:` 前缀。
@@ -172,8 +172,8 @@ src/
 ### 队友首次上手
 
 ```bash
-git clone https://gitee.com/lilili_22/clothes-digital-twin-archive.git
-cd clothes-digital-twin-archive
+git clone https://github.com/lili-doing/cloth-twin.git
+cd cloth-twin
 npm install
 npm run dev          # 打开 http://localhost:5180
 ```
